@@ -68,11 +68,60 @@ const recipes = new Map<string, Attributes>(
 /** What the button recipe of the main window's panels gives every button, which these two replace. */
 const BUTTON = ["hover", "press", "padding-top", "padding-right", "padding-bottom", "padding-left"] as const
 
+const PEEK_CLOSE = nativeStyle(
+	{
+		layout: "row",
+		justify: "center",
+		width: 28,
+		height: 28,
+		radius: 7,
+		foreground: "muted",
+		hover: "hover",
+		press: "pressed",
+		hoverForeground: "text",
+	},
+	false,
+)
+
+const tsTag = (n: Node | undefined) => n?.attrs.get("data-ts")
+const tsOption = (n: Node | undefined, name: string) => n?.attrs.get(`data-${name}`)
+const inPeekCard = (n: Node) => {
+	for (let up = n.parent; up !== undefined; up = up.parent) if (up.has("peek-card")) return true
+	return false
+}
+
 /** A part of Peek or of a Little Arc's toolbar. `a` holds what the panels' shared recipes gave it. */
 export function peekLittleStyle(n: Node, a: Attributes, { width: w }: Size, state: BrowserState | null) {
 	const classes = n.style?.classes ?? []
 	const has = (name: string) => classes.includes(name)
 	const inside = (name: string) => Boolean(n.parent?.has(name))
+	if (inPeekCard(n)) {
+		const t = tsTag(n)
+		if (t === "stack" && n.parent?.has("peek-card")) {
+			Object.assign(a, recipes.get("peek-header"))
+			return
+		}
+		if (t === "stack" && tsTag(n.parent) === "stack" && n.parent?.parent?.has("peek-card")) {
+			Object.assign(a, recipes.get("peek-heading"), { clip: "1" })
+			return
+		}
+		if (t === "text") {
+			if (tsOption(n, "strong") !== undefined) {
+				Object.assign(a, recipes.get("peek-title"), { clip: "1", shrink: "1" })
+				if (tsOption(n, "tone") === "muted") a.opacity = "0.6"
+				return
+			}
+			if (tsOption(n, "tone") === "muted") {
+				Object.assign(a, recipes.get("peek-address"))
+				return
+			}
+		}
+		if (t === "button") {
+			for (const key of BUTTON) delete a[key]
+			Object.assign(a, PEEK_CLOSE)
+			return
+		}
+	}
 	if (has("little-arc")) {
 		// The page's frame: its shadow shows around the page the shell lays over it.
 		const { side, radius } = PAGE

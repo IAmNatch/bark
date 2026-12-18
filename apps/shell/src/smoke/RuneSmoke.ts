@@ -573,8 +573,8 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		overlayIn.click("site-backdrop")
 		yield* until(() => browser.state().overlay === null)
 		browser.runUserAction("ShowSettings", "Ui")
-		yield* check("settings-content")
-		yield* check("settings-select")
+		yield* check("ts-scroll")
+		yield* check("ts-select")
 		// Settings is a sheet too. A reader finds its sections and a switch, and works the switch. The switch
 		// is one near the top of General: a reader meets only what the sheet shows, and Chromium's General has
 		// rows of its own that push the Layout group's below it.

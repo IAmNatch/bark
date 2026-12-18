@@ -14,16 +14,13 @@ import {
 	ThemeMode,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { type IconName, UI } from "@mapletechlabs/tessera"
 import { Match, Schema } from "effect"
-import { type Glyph, Icon } from "../Icon.ts"
 import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
-import { RadioButton } from "../SheetControls.ts"
+import { ThemeSwatch } from "../tessera/extensions.ts"
 import { shownTheme } from "../theme.ts"
-import { ActionButton, activeProfileOf, Group, Page, Row, Segmented, Switch } from "./parts.ts"
-import { settingsPart } from "./part.ts"
-import { ariaFlag } from "../aria.ts"
+import { activeProfileOf, TsActionButton, TsGroup, TsPage, TsRow, TsSegmented, TsSwitch } from "./ts-parts.ts"
 
 const AppearanceMessage = UiSchema.TaggedEnum({
 	ClickedAction: { id: ActionId },
@@ -35,7 +32,7 @@ const AppearanceMessage = UiSchema.TaggedEnum({
 	ClickedDarkenInDarkAppearance: { enabled: Schema.Boolean },
 })
 
-const AppearanceDef = Html.component({
+const AppearanceDef = UI.core({
 	name: "AppearanceSettings",
 	props: BrowserState,
 	model: Schema.Struct({}),
@@ -45,30 +42,29 @@ type H = Component.Helper<typeof AppearanceDef>
 
 const clicked = (id: ActionId) => AppearanceMessage.ClickedAction({ id })
 
-const MODES: ReadonlyArray<{ readonly value: ThemeMode; readonly label: string; readonly glyph: Glyph }> = [
-	{ value: "Auto", label: "Auto", glyph: "auto" },
-	{ value: "Light", label: "Light", glyph: "sun" },
-	{ value: "Dark", label: "Dark", glyph: "moon" },
+const MODES: ReadonlyArray<{ readonly value: ThemeMode; readonly label: string; readonly icon: IconName }> = [
+	{ value: "Auto", label: "Auto", icon: "dashboard" },
+	{ value: "Light", label: "Light", icon: "sun" },
+	{ value: "Dark", label: "Dark", icon: "moon" },
 ]
 
 const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 	const selected = theme.id === browser.themeId
-	return h.li.attrs(settingsPart("settings-theme", { selected })).children(
-		h.button
-			.attrs(settingsPart("settings-theme-pick"))
-			.attrs({ "aria-pressed": ariaFlag(selected), title: theme.name })
-			.on("click", AppearanceMessage.ClickedTheme({ id: theme.id }))
-			.children(
-				h.span.attrs(settingsPart("settings-theme-swatch")).attr("data-theme", theme.id),
-				h.span.attrs(settingsPart("settings-theme-name")).children(theme.name),
-			),
-		theme.origin !== "Preset" &&
-			h.button
-				.attrs(settingsPart("settings-theme-delete"))
-				.attrs({ "aria-label": `Delete ${theme.name}`, title: `Delete ${theme.name}` })
-				.on("click", AppearanceMessage.ClickedDeleteTheme({ id: theme.id }))
-				.children(Icon(h, "close")),
-	)
+	return h.item
+		.key(theme.id)
+		.title(theme.name)
+		.selected(selected)
+		.leading(h.extension(ThemeSwatch, { themeId: theme.id }))
+		.actions(
+			theme.origin !== "Preset" &&
+				h.button
+					.variant("ghost")
+					.icon("close")
+					.iconOnly()
+					.label(`Delete ${theme.name}`)
+					.on("press", () => AppearanceMessage.ClickedDeleteTheme({ id: theme.id })),
+		)
+		.on("press", () => AppearanceMessage.ClickedTheme({ id: theme.id }))
 }
 
 /** What the window opacity's row says: what it does, or why the desktop does not show through yet. */
@@ -91,26 +87,15 @@ const windowOpacityDetail = (browser: BrowserState) =>
 const WindowOpacity = (h: H, browser: BrowserState) => {
 	const percent = Math.round(browser.windowOpacity * 100)
 	const unsupported = browser.windowTranslucency === "Unsupported"
-	return h.div.attrs(settingsPart("settings-range")).children(
-		h.input
-			.attrs({
-				type: "range",
-				min: String(Math.round(MIN_WINDOW_OPACITY * 100)),
-				max: "100",
-				step: "5",
-				"aria-label": "Window opacity",
-				"aria-valuetext": `${percent}%`,
-				disabled: unsupported ? "" : undefined,
-			})
-			.value(String(percent))
-			.on("input", ({ value }) =>
-				AppearanceMessage.ChangedWindowOpacity({ opacity: Number(value) / 100 }),
-			),
-		h.span
-			.attrs(settingsPart("settings-range-value"))
-			.attr("aria-hidden", "true")
-			.children(`${percent}%`),
-	)
+	return h.slider
+		.label("Window opacity")
+		.min(Math.round(MIN_WINDOW_OPACITY * 100))
+		.max(100)
+		.step(5)
+		.value(percent)
+		.valueText(`${percent}%`)
+		.disabled(unsupported)
+		.on("change", ({ value }) => AppearanceMessage.ChangedWindowOpacity({ opacity: value / 100 }))
 }
 
 /**
@@ -130,59 +115,51 @@ export const appIconTitle = (icon: AppIcon) => {
 const AppIconGroup = (h: H, browser: BrowserState) => {
 	if (!supports(browser, "AppIcon")) return null
 	const chosen = browser.appIcon
-	const icons = APP_ICONS.map(({ id }) => id)
-	return h.section.attrs(settingsPart("settings-group")).children(
-		h.h3.attrs(settingsPart("settings-group-title")).children("App icon"),
-		h.div.attrs(settingsPart("settings-card")).children(
-			h.div.attrs(settingsPart("settings-row", { "icon-chosen": true })).children(
-				h.img
-					.key(chosen)
-					.attrs(settingsPart("settings-app-icon-hero"))
-					.attrs({ src: appIconPicture(chosen, browser.appearance), alt: "", draggable: "false" }),
-				h.div
-					.attrs(settingsPart("settings-row-text"))
+	return h.section
+		.style("sidebar")
+		.title("App icon")
+		.children(
+			h.frame.surface("card").children(
+				h.stack
+					.axis("horizontal")
+					.align("center")
 					.children(
-						h.span.attrs(settingsPart("settings-row-label")).children(appIconTitle(chosen)),
-						h.span
-							.attrs(settingsPart("settings-row-detail"))
-							.children("Shown in the Dock and app switcher."),
-					),
-				h.div.attrs(settingsPart("settings-row-control")).children(
-					h.button
-						.attrs(settingsPart("settings-button"))
-						.attrs({ disabled: chosen === "Default" ? "" : undefined })
-						.on("click", AppearanceMessage.ClickedAppIcon({ icon: "Default" }))
-						.children("Use default"),
-				),
-			),
-			h.div
-				.attrs(settingsPart("settings-app-icons"))
-				.attrs({ role: "radiogroup", "aria-label": "App icon" })
-				.children(
-					APP_ICONS.map(({ id, name }) =>
-						RadioButton(h, icons, id, chosen, (icon) =>
-							AppearanceMessage.ClickedAppIcon({ icon }),
-						)
-							.attrs(settingsPart("settings-app-icon", { selected: id === chosen }))
-							.attr("title", name)
+						h.image
+							.key(chosen)
+							.src(appIconPicture(chosen, browser.appearance))
+							.width(64)
+							.height(64),
+						h.stack
+							.density("tight")
 							.children(
-								h.span.attrs(settingsPart("settings-app-icon-picture")).children(
-									h.img.attrs({
-										src: appIconPicture(id, browser.appearance),
-										alt: "",
-										draggable: "false",
-									}),
-									id === chosen &&
-										h.span
-											.attrs(settingsPart("settings-app-icon-check"))
-											.children(Icon(h, "check")),
-								),
-								h.span.attrs(settingsPart("settings-app-icon-name")).children(name),
+								h.text.strong().children(appIconTitle(chosen)),
+								h.text.tone("muted").children("Shown in the Dock and app switcher."),
 							),
+						h.spacer,
+						h.button
+							.variant("secondary")
+							.disabled(chosen === "Default")
+							.label("Use default")
+							.on("press", () => AppearanceMessage.ClickedAppIcon({ icon: "Default" })),
 					),
-				),
-		),
-	)
+				h.choiceGroup
+					.style("cards")
+					.label("App icon")
+					.labelHidden()
+					.options(
+						APP_ICONS.map(({ id, name }) => ({
+							value: id,
+							label: name,
+							image: appIconPicture(id, browser.appearance),
+						})),
+					)
+					.selected([chosen])
+					.on("change", ({ selected }) => {
+						const icon = APP_ICONS.find((each) => each.id === selected[0])?.id
+						return icon === undefined ? undefined : AppearanceMessage.ClickedAppIcon({ icon })
+					}),
+			),
+		)
 }
 
 export const AppearanceSettings = AppearanceDef.make({
@@ -203,65 +180,62 @@ export const AppearanceSettings = AppearanceDef.make({
 		const browser = h.props
 		const { theme } = shownTheme(browser)
 		const profile = activeProfileOf(browser)
-		return Page(h).children(
-			Group(h, null, [
-				Row(
+		return TsPage(h).children(
+			TsGroup(h, null, [
+				TsRow(
 					h,
 					"Mode",
 					"Auto follows your system settings.",
-					Segmented(h, "Mode", MODES, modeOf(theme), (mode) =>
+					TsSegmented(h, "Mode", MODES, modeOf(theme), (mode) =>
 						AppearanceMessage.ClickedThemeMode({ mode }),
 					),
 				),
-				Row(h, "Window opacity", windowOpacityDetail(browser), WindowOpacity(h, browser)),
+				TsRow(h, "Window opacity", windowOpacityDetail(browser), WindowOpacity(h, browser)),
 				supports(browser, "AutoDarkMode") &&
-					Row(
+					TsRow(
 						h,
 						"Darken sites in Dark appearance",
 						`While your ${isMac(browser) ? "Mac" : "system"} is in Dark appearance, draws dark the sites you have not set in their site controls.`,
-						Switch(
+						TsSwitch(
 							h,
 							"Darken sites in Dark appearance",
 							browser.darkenInDarkAppearance,
-							AppearanceMessage.ClickedDarkenInDarkAppearance({
-								enabled: !browser.darkenInDarkAppearance,
-							}),
+							(enabled) => AppearanceMessage.ClickedDarkenInDarkAppearance({ enabled }),
 						),
 					),
-				Row(
+				TsRow(
 					h,
 					"Edit theme",
 					"Adjust colours, intensity and grain.",
-					ActionButton(h, browser, "EditTheme", clicked, "Edit…"),
+					TsActionButton(h, browser, "EditTheme", clicked, "Edit…"),
 				),
 			]),
 			AppIconGroup(h, browser),
 			profile?.private === true
-				? h.p
-						.attrs(settingsPart("settings-intro"))
-						.children("Private browsing always uses its own dark theme.")
-				: h.section.attrs(settingsPart("settings-group")).children(
-						h.h3
-							.attrs(settingsPart("settings-group-title"))
-							.children(`Theme for ${profile?.name ?? "this profile"}`),
-						h.ul
-							.attrs(settingsPart("settings-themes"))
-							.attrs({ role: "list", "aria-label": "Themes" })
-							.children(
-								pickableThemes(browser.themes).map((each) => ThemeCard(h, each, browser)),
-							),
-						h.div
-							.attrs(settingsPart("settings-group-foot"))
-							.children(
-								ActionButton(
-									h,
-									browser,
-									"ImportArcThemes",
-									clicked,
-									"Import themes from Arc…",
+				? h.text.tone("muted").children("Private browsing always uses its own dark theme.")
+				: h.section
+						.style("sidebar")
+						.title(`Theme for ${profile?.name ?? "this profile"}`)
+						.children(
+							h.grid
+								.columns("auto")
+								.children(
+									pickableThemes(browser.themes).map((each) => ThemeCard(h, each, browser)),
 								),
-							),
-					),
+							h.stack
+								.axis("horizontal")
+								.align("end")
+								.children(
+									h.spacer,
+									TsActionButton(
+										h,
+										browser,
+										"ImportArcThemes",
+										clicked,
+										"Import themes from Arc…",
+									),
+								),
+						),
 		)
 	},
 }).pipe(Component.provide(SendShellCommand.layer))

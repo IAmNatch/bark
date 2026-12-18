@@ -20,16 +20,15 @@ import {
 	MAX_THEME_COLORS,
 	modeOf,
 	ShellCommand,
-	type Theme,
 	ThemeId,
 	ThemeMode,
 	backdropOf,
 	pickableThemes,
 } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { HtmlSubscription } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Effect, Layer, Random, Schema, Stream } from "effect"
-import { type Glyph, Icon } from "./Icon.ts"
 import { closeOverlay, finishExit, THEME_EDITOR_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -43,8 +42,7 @@ import {
 	padPointOf,
 	shownTheme,
 } from "./theme.ts"
-import { NativeClass } from "./native-contract.ts"
-import { ariaFlag } from "./aria.ts"
+import { ThemeEditorOverlay } from "./tessera/panels.ts"
 
 const isNativeControl = Schema.is(
 	Schema.Struct({
@@ -75,7 +73,6 @@ const ThemeEditorMessage = UiSchema.TaggedEnum({
 	ClickedDeleteTheme: { id: ThemeId },
 	ClickedImportArcThemes: {},
 })
-type ThemeEditorMessage = typeof ThemeEditorMessage.Type
 
 const ThemeEditorModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
@@ -94,13 +91,11 @@ const ThemeEditorModel = Schema.Struct({
 })
 type ThemeEditorModel = typeof ThemeEditorModel.Type
 
-const ThemeEditorDef = Html.component({
+const ThemeEditorDef = UI.core({
 	name: "ThemeEditor",
 	model: ThemeEditorModel,
 	message: ThemeEditorMessage,
 })
-
-type H = Component.Helper<typeof ThemeEditorDef>
 
 /** Rolls the dice for the shuffle (`shuffledColors`). */
 class RollDice extends Command.Service<RollDice>()("theme/RollDice", {
@@ -146,12 +141,6 @@ const moveHandle = (model: ThemeEditorModel, index: number, point: { x: number; 
 
 const playHaptic = (pattern: HapticPattern) => send(ShellCommand.cases.PlayHaptic.make({ pattern }))
 
-const MODES: ReadonlyArray<{ readonly mode: ThemeMode; readonly glyph: Glyph; readonly label: string }> = [
-	{ mode: "Auto", glyph: "sparkle", label: "Auto: follow the system" },
-	{ mode: "Light", glyph: "sun", label: "Light" },
-	{ mode: "Dark", glyph: "moon", label: "Dark" },
-]
-
 /** How many places the themes' row has a page: the last place of all is the import. */
 const PAGE_SIZE = 8
 
@@ -168,184 +157,6 @@ const pageOfSelected = (browser: BrowserState) =>
 			pickableThemes(browser.themes).findIndex((each) => each.id === browser.themeId) / PAGE_SIZE,
 		),
 	)
-
-const Modes = (h: H, mode: ThemeMode) =>
-	h.div
-		.class("te-modes")
-		.attrs({ role: "group", "aria-label": "Appearance" })
-		.children(
-			MODES.map((each) =>
-				h.button
-					.class("te-mode", mode === each.mode && "selected")
-					.attrs({
-						"aria-label": each.label,
-						title: each.label,
-						"aria-pressed": ariaFlag(mode === each.mode),
-					})
-					.on("click", ThemeEditorMessage.ClickedMode({ mode: each.mode }))
-					.children(Icon(h, each.glyph)),
-			),
-		)
-
-const ColorPad = (h: H, backdrop: Backdrop, mode: ThemeMode, dragging: number | null) =>
-	h.div
-		.class(
-			NativeClass.tePad,
-			backdrop.scheme === "Dark" && NativeClass.dark,
-			dragging !== null && NativeClass.dragging,
-		)
-		.attrs({ role: "group", "aria-label": "Colors" })
-		.children(
-			Modes(h, mode),
-			backdrop.colors.map((color, index) => {
-				const { x, y } = padPointOf(color)
-				return h.span
-					.class("te-handle", index === 0 && NativeClass.primary, index === dragging && "active")
-					.attrs({ "aria-hidden": "true", title: color, "data-x": String(x), "data-y": String(y) })
-			}),
-			h.div.class("te-pad-buttons").children(
-				h.button
-					.class("te-pad-button")
-					.attrs({ "aria-label": "Remove a color", title: "Remove a color" })
-					.disabled(backdrop.colors.length <= 1)
-					.on("click", ThemeEditorMessage.ClickedRemoveColor())
-					.children(Icon(h, "minus")),
-				h.button
-					.class("te-pad-button")
-					.attrs({ "aria-label": "Add a color", title: "Add a color" })
-					.disabled(backdrop.colors.length >= MAX_THEME_COLORS)
-					.on("click", ThemeEditorMessage.ClickedAddColor())
-					.children(Icon(h, "plus")),
-				h.button
-					.class("te-pad-button")
-					.attrs({ "aria-label": "Shuffle colors", title: "Shuffle colors" })
-					.on("click", ThemeEditorMessage.ClickedShuffle())
-					.children(Icon(h, "shuffle")),
-			),
-		)
-
-/**
- * The intensity, as Arc's: how much of its colours the theme shows, from the plain neutral of its scheme
- * at none to the colours as picked at full. A handle slides along a faint track, trailing a wave that
- * calms as it slides down, flat at none.
- */
-const Wave = (h: H, value: number) =>
-	h.label
-		.class("te-wave")
-		.attr("title", "Intensity")
-		.children(
-			h.span.class("te-wave-track").attr("aria-hidden", "true"),
-			h.span.class("te-wave-line").attr("aria-hidden", "true"),
-			h.input
-				.attrs({ type: "range", min: "0", max: "100", step: "1", "aria-label": "Intensity" })
-				.value(String(Math.round(value * 100)))
-				.on("input", ({ value }) =>
-					ThemeEditorMessage.ChangedIntensity({ value: Number(value) / 100 }),
-				),
-		)
-
-/** The grain: a knob to turn, its ring of ticks lit up to where it points. */
-const Dial = (h: H, value: number) => {
-	const percent = String(Math.round(value * 100))
-	return h.div
-		.class(NativeClass.teDial)
-		.attrs({
-			role: "slider",
-			tabindex: "0",
-			title: "Grain",
-			"aria-label": "Grain",
-			"aria-valuemin": "0",
-			"aria-valuemax": "100",
-			"aria-valuenow": percent,
-			"data-value": value.toFixed(3),
-		})
-		.children(
-			h.span.class("te-dial-ticks").attr("aria-hidden", "true"),
-			h.span.class("te-dial-knob").attr("aria-hidden", "true"),
-			h.span.class("te-dial-pointer").attr("aria-hidden", "true"),
-		)
-}
-
-const Swatch = (h: H, theme: Theme, browser: BrowserState) => {
-	const backdrop = backdropOf(theme, browser.appearance)
-	const selected = theme.id === browser.themeId
-	return h.li.class("te-theme", selected && "selected").children(
-		h.button
-			.class(NativeClass.teSwatch)
-			.attrs({
-				"data-theme": theme.id,
-				"data-color": blendedColors(backdrop)[0],
-				title: theme.name,
-				"aria-label": theme.name,
-				"aria-pressed": ariaFlag(selected),
-			})
-			.on("click", ThemeEditorMessage.ClickedTheme({ id: theme.id })),
-		theme.origin !== "Preset" &&
-			h.button
-				.class("te-theme-delete")
-				.attrs({ "aria-label": `Delete ${theme.name}`, title: `Delete ${theme.name}` })
-				.on("click", ThemeEditorMessage.ClickedDeleteTheme({ id: theme.id }))
-				.children(Icon(h, "close")),
-	)
-}
-
-/** The themes, a page at a time between chevrons, with importing Arc's last. */
-const Themes = (h: H, browser: BrowserState, page: number) => {
-	const shown = clampPage(browser, page)
-	const places = [...pickableThemes(browser.themes).map((each) => Swatch(h, each, browser)), ImportPlace(h)]
-	return h.div.class("te-row").children(
-		h.button
-			.class("te-page")
-			.attrs({ "aria-label": "Previous themes", title: "Previous themes" })
-			.disabled(shown === 0)
-			.on("click", ThemeEditorMessage.ClickedPreviousThemes())
-			.children(Icon(h, "chevron-left")),
-		h.ul
-			.class("te-themes")
-			.attr("aria-label", "Themes")
-			.children(places.slice(shown * PAGE_SIZE, (shown + 1) * PAGE_SIZE)),
-		h.button
-			.class("te-page")
-			.attrs({ "aria-label": "More themes", title: "More themes" })
-			.disabled(shown >= pageCount(browser) - 1)
-			.on("click", ThemeEditorMessage.ClickedNextThemes())
-			.children(Icon(h, "chevron-right")),
-	)
-}
-
-const ImportPlace = (h: H) =>
-	h.li
-		.class("te-theme")
-		.children(
-			h.button
-				.class(NativeClass.teSwatch, "te-import")
-				.attrs({ title: "Import the themes of your Arc spaces", "aria-label": "Import from Arc" })
-				.on("click", ThemeEditorMessage.ClickedImportArcThemes())
-				.children(Icon(h, "import")),
-		)
-
-const Popover = (h: H, model: ThemeEditorModel, browser: BrowserState) => {
-	const { theme, backdrop } = shownTheme(browser)
-	return h.div
-		.class(NativeClass.tePopover, backdrop.scheme === "Dark" && NativeClass.dark)
-		.attr("inert", isOpen(model.browser) ? undefined : "")
-		.attrs({ role: "dialog", "aria-label": `Edit Theme: ${theme.name}` })
-		.children(
-			ColorPad(h, backdrop, modeOf(theme), model.dragging),
-			Themes(h, browser, model.page),
-			h.div.class("te-dials").children(Wave(h, backdrop.intensity), Dial(h, backdrop.grain)),
-		)
-}
-
-/**
- * The page, blank while the theme is edited, as Arc's is: the theme's colour with its colours glowing
- * through, so the theme shows on a page as well as round it.
- */
-const BlankPage = (h: H, backdrop: Backdrop) =>
-	h.div
-		.class(NativeClass.tePageBlank)
-		.attr("aria-hidden", "true")
-		.children(blendedColors(backdrop).map((color, index) => h.span.class("te-glow", `at-${index}`)))
 
 const ThemeEditorNoDeps = ThemeEditorDef.make({
 	init: () => ({ browser: null, leaving: null, dragging: null, page: 0, intensity: null, grain: null }),
@@ -464,15 +275,63 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 	view: (h, model) => {
 		const leaving = !isOpen(model.browser)
 		const browser = leaving ? model.leaving : model.browser
-		if (browser === null) return h.div
-		const { backdrop } = shownTheme(browser)
-		return h.div
-			.class("shown", leaving && NativeClass.leaving)
-			.children(
-				BlankPage(h, backdrop),
-				h.div.class(NativeClass.teOutside).on("pointerdown", ThemeEditorMessage.PressedOutside()),
-				Popover(h, model, browser),
-			)
+		const open = browser !== null
+		const shown = open ? shownTheme(browser) : null
+		const page = open ? clampPage(browser, model.page) : 0
+		const allPlaces = open
+			? [
+					...pickableThemes(browser.themes).map((theme) => ({
+						_tag: "Theme" as const,
+						id: theme.id,
+						name: theme.name,
+						color: blendedColors(backdropOf(theme, browser.appearance))[0] ?? "#888888",
+						selected: theme.id === browser.themeId,
+						deletable: theme.origin !== "Preset",
+					})),
+					{ _tag: "Import" as const },
+				]
+			: []
+		return h
+			.extension(ThemeEditorOverlay, {
+				open,
+				leaving: open && leaving,
+				themeName: shown?.theme.name ?? "",
+				dark: shown?.backdrop.scheme === "Dark",
+				dragging: model.dragging !== null,
+				glowCount: shown === null ? 0 : blendedColors(shown.backdrop).length,
+				mode: shown === null ? "Auto" : modeOf(shown.theme),
+				handles:
+					shown === null
+						? []
+						: shown.backdrop.colors.map((color, index) => {
+								const { x, y } = padPointOf(color)
+								return {
+									color,
+									x,
+									y,
+									primary: index === 0,
+									active: index === model.dragging,
+								}
+							}),
+				canRemoveColor: (shown?.backdrop.colors.length ?? 0) > 1,
+				canAddColor: (shown?.backdrop.colors.length ?? 0) < MAX_THEME_COLORS,
+				places: allPlaces.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE),
+				canPrevPage: page > 0,
+				canNextPage: open && page < pageCount(browser) - 1,
+				intensity: shown?.backdrop.intensity ?? 0,
+				grain: shown?.backdrop.grain ?? 0,
+			})
+			.on("dismiss", () => ThemeEditorMessage.PressedOutside())
+			.on("selectMode", ({ mode }) => ThemeEditorMessage.ClickedMode({ mode }))
+			.on("removeColor", () => ThemeEditorMessage.ClickedRemoveColor())
+			.on("addColor", () => ThemeEditorMessage.ClickedAddColor())
+			.on("shuffleColors", () => ThemeEditorMessage.ClickedShuffle())
+			.on("prevPage", () => ThemeEditorMessage.ClickedPreviousThemes())
+			.on("nextPage", () => ThemeEditorMessage.ClickedNextThemes())
+			.on("selectTheme", ({ id }) => ThemeEditorMessage.ClickedTheme({ id: ThemeId.make(id) }))
+			.on("deleteTheme", ({ id }) => ThemeEditorMessage.ClickedDeleteTheme({ id: ThemeId.make(id) }))
+			.on("importArcThemes", () => ThemeEditorMessage.ClickedImportArcThemes())
+			.on("changeIntensity", ({ value }) => ThemeEditorMessage.ChangedIntensity({ value }))
 	},
 })
 

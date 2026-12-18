@@ -19,14 +19,15 @@ import {
 	shortcutOf,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { HtmlSubscription } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Layer, Schema, Stream } from "effect"
-import { type Glyph, Icon } from "./Icon.ts"
+import type { Glyph } from "./Icon.ts"
 import { isMac, shortcutKeys } from "./keys.ts"
 import { closeOverlay, finishExit, NEW_MENU_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { runAction, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { NativeClass } from "./native-contract.ts"
+import { NewMenuOverlay } from "./tessera/overlays.ts"
 
 /** The menu's rows in groups, a rule between each; New Tab is last, nearest the plus. */
 const GROUPS: ReadonlyArray<ReadonlyArray<{ readonly id: ActionId; readonly glyph: Glyph }>> = [
@@ -67,9 +68,7 @@ const NewMenuModel = Schema.Struct({
 })
 type NewMenuModel = typeof NewMenuModel.Type
 
-const NewMenuDef = Html.component({ name: "NewMenu", model: NewMenuModel, message: NewMenuMessage })
-
-type H = Component.Helper<typeof NewMenuDef>
+const NewMenuDef = UI.core({ name: "NewMenu", model: NewMenuModel, message: NewMenuMessage })
 
 /** The plus the menu stands over, while it is open, which is all that says it is. */
 const anchorOf = (browser: BrowserState | null): Rect | null =>
@@ -87,46 +86,6 @@ const step = (model: NewMenuModel, by: 1 | -1) => {
 	const at = model.highlighted === null ? -1 : enabled.indexOf(model.highlighted)
 	const next = at === -1 ? (by === 1 ? 0 : enabled.length - 1) : (at + by + enabled.length) % enabled.length
 	return enabled[next] ?? null
-}
-
-const Row = (h: H, browser: BrowserState, index: number, highlighted: number | null) => {
-	const row = ROWS[index]
-	if (row === undefined) return null
-	const action = actionOf(row.id)
-	const keys = shortcutOf(row.id, browser.keyBindings)
-	const enabled = actionAvailable(row.id, browser)
-	return h.button
-		.class(NativeClass.newMenuRow, highlighted === index && "highlighted")
-		.attrs({ role: "menuitem", tabindex: "-1" })
-		.disabled(!enabled)
-		.on("click", NewMenuMessage.ClickedRow({ id: row.id }))
-		.on("pointerenter", NewMenuMessage.HoveredRow({ index }))
-		.on("pointerleave", NewMenuMessage.LeftRow())
-		.children(
-			Icon(h, row.glyph),
-			h.span.class("new-menu-title").children(actionTitle(action, browser)),
-			keys !== null &&
-				h.kbd
-					.class("new-menu-shortcut")
-					.children(...shortcutKeys(keys, isMac(browser)).map((key) => h.span(key))),
-		)
-}
-
-const Menu = (h: H, browser: BrowserState, highlighted: number | null, leaving: boolean) => {
-	let offset = 0
-	return h.div
-		.class(NativeClass.newMenu)
-		.attrs({ role: "menu", "aria-label": "New", inert: leaving ? "" : undefined })
-		.children(
-			GROUPS.flatMap((group, groupIndex) => {
-				const start = offset
-				offset += group.length
-				return [
-					groupIndex > 0 && h.hr.class("new-menu-rule").attr("role", "separator"),
-					...group.map((_, at) => Row(h, browser, start + at, highlighted)),
-				]
-			}),
-		)
 }
 
 const isActionId = Schema.is(Schema.Literals(ROWS.map((row) => row.id)))
@@ -195,13 +154,33 @@ const NewMenuNoDeps = NewMenuDef.make({
 		const leaving = anchorOf(model.browser) === null
 		const browser = leaving ? model.leaving : model.browser
 		const anchor = anchorOf(browser)
-		if (browser === null || anchor === null) return h.div.class(NativeClass.newMenuLayer)
-		return h.div
-			.class(NativeClass.newMenuLayer, leaving && NativeClass.leaving)
-			.children(
-				h.div.class(NativeClass.siteBackdrop).on("pointerdown", NewMenuMessage.PressedOutside()),
-				Menu(h, browser, leaving ? null : model.highlighted, leaving),
-			)
+		const open = browser !== null && anchor !== null
+		const highlighted = leaving ? null : model.highlighted
+		let offset = 0
+		const groups = open
+			? GROUPS.map((group) =>
+					group.map((entry) => {
+						const index = offset++
+						const action = actionOf(entry.id)
+						const keys = shortcutOf(entry.id, browser.keyBindings)
+						return {
+							id: entry.id,
+							index,
+							glyph: entry.glyph,
+							title: actionTitle(action, browser),
+							enabled: actionAvailable(entry.id, browser),
+							highlighted: highlighted === index,
+							keys: keys === null ? null : shortcutKeys(keys, isMac(browser)),
+						}
+					}),
+				)
+			: []
+		return h
+			.extension(NewMenuOverlay, { open, leaving: open && leaving, groups })
+			.on("dismiss", () => NewMenuMessage.PressedOutside())
+			.on("clickRow", ({ id }) => NewMenuMessage.ClickedRow({ id }))
+			.on("hoverRow", ({ index }) => NewMenuMessage.HoveredRow({ index }))
+			.on("leaveRow", () => NewMenuMessage.LeftRow())
 	},
 })
 

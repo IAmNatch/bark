@@ -12,19 +12,18 @@
  * Chrome's does. Closed, it fades as the site controls do (`SiteControls.ts`), then tells the shell.
  */
 import { BrowserState, hasOverlay, type Overlay, ShellCommand } from "@bark/protocol"
-import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
+import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
+import { HtmlSubscription } from "@effect/ui/html"
+import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
 import { Layer, Schema, Stream } from "effect"
 import { findCount } from "./find-text.ts"
-import { type Glyph, Icon } from "./Icon.ts"
 import { closeOverlay, FIND_EXIT_MS, finishExit, silent, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { NativeClass } from "./native-contract.ts"
 
 const FindBarMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
-	UpdatedQuery: { value: Schema.String },
+	UpdatedQuery: TextField.ChangePayload.fields,
 	PressedEnter: { shift: Schema.Boolean },
 	PressedEscape: {},
 	ClickedPrevious: {},
@@ -38,15 +37,13 @@ const FindBarModel = Schema.Struct({
 	/** What the bar showed when it closed, which it keeps showing while it fades. */
 	leaving: Schema.NullOr(BrowserState),
 	/** What is typed in the field; it outlives the bar, for the next ⌘F to open on. */
-	query: Schema.String,
+	query: TextField.State,
 })
 type FindBarModel = typeof FindBarModel.Type
 
-const FindBarDef = Html.component({ name: "FindBar", model: FindBarModel, message: FindBarMessage })
+const FindBarDef = UI.core({ name: "FindBar", model: FindBarModel, message: FindBarMessage })
 
-type H = Component.Helper<typeof FindBarDef>
-
-const FindInput = Html.ref("FindBar.query", "input")
+const FindField = Renderer.ref("FindBar.query")
 
 type Find = Extract<Overlay, { readonly _tag: "Find" }>
 
@@ -71,92 +68,40 @@ const changedBrowserState = FindBarDef.update("ChangedBrowserState", ($, { state
 	// has answered a search, it runs the one in its field again (a close and an open can arrive as one
 	// state, so a new `request` may be a new bar). Opened again mid-fade, the fade turns around.
 	if (before === null || after.request !== before.request) {
-		const focused = $.evolve({ browser: state, leaving: null })
-			.run(HtmlCommand.focus(FindInput, silent))
-			.run(HtmlCommand.select(FindInput, silent))
-		return !after.searched && $.model.query !== "" ? focused.run(find($.model.query, true)) : focused
+		const text = $.model.query.text
+		const focused = $.evolve({ browser: state, leaving: null }).run(
+			TesseraCommand.select(FindField, { start: 0, end: text.length }, silent),
+		)
+		return !after.searched && text !== "" ? focused.run(find(text, true)) : focused
 	}
 	return $.evolve({ browser: state })
 })
-
-const StepButton = (h: H, glyph: Glyph, label: string, enabled: boolean) =>
-	h.button
-		.class("find-button")
-		.attrs({ type: "button", "aria-label": label, title: label })
-		.disabled(!enabled)
-		.children(Icon(h, glyph))
-
-const Bar = (h: H, model: FindBarModel, found: Find) => {
-	const searched = model.query !== ""
-	return h.div
-		.class(NativeClass.findBar)
-		.attrs({ role: "search", "aria-label": "Find in Page" })
-		.children(
-			Icon(h, "search"),
-			h.input
-				.ref(FindInput)
-				.attrs({
-					type: "text",
-					"aria-label": "Find in page",
-					placeholder: "Find in Page",
-					spellcheck: "false",
-					autocomplete: "off",
-				})
-				.value(model.query)
-				.on("input", ({ value }) => FindBarMessage.UpdatedQuery({ value }))
-				.on(
-					"keydown",
-					({ key, shift, composing }) =>
-						key === "Enter" && !composing ? FindBarMessage.PressedEnter({ shift }) : undefined,
-					{ preventDefault: true },
-				),
-			h.span
-				.class("find-count")
-				.attr("aria-live", "polite")
-				.children(
-					findCount(
-						model.query,
-						found.searched,
-						found.matches,
-						found.active,
-						found.uncounted === true,
-					),
-				),
-			StepButton(h, "chevron-up", "Previous Match", searched).on(
-				"click",
-				FindBarMessage.ClickedPrevious(),
-			),
-			StepButton(h, "chevron-down", "Next Match", searched).on("click", FindBarMessage.ClickedNext()),
-			h.button
-				.class("find-button")
-				.attrs({ type: "button", "aria-label": "Done", title: "Done" })
-				.on("click", FindBarMessage.ClickedClose())
-				.children(Icon(h, "close")),
-		)
-}
 
 /** Steps to the next match of what is typed, or the one before; with nothing typed there is none. */
 const step = (query: string, forward: boolean) => (query === "" ? undefined : find(query, forward))
 
 /** A click on an arrow hands the keyboard back to the field, so Enter and ⇧Enter step again. */
-const refocus = HtmlCommand.focus(FindInput, silent)
+const refocus = TesseraCommand.focus(FindField, silent)
 
 const FindBarNoDeps = FindBarDef.make({
-	init: () => ({ browser: null, leaving: null, query: "" }),
+	init: () => ({ browser: null, leaving: null, query: TextField.empty }),
 	update: {
 		ChangedBrowserState: changedBrowserState,
-		UpdatedQuery: ($, { value }) => $.evolve({ query: value }).run(find(value, true)),
+		UpdatedQuery: ($, edit) => {
+			const query = TextField.changed($.model.query, edit)
+			return query === $.model.query ? $.model : $.evolve({ query }).run(find(query.text, true))
+		},
 		PressedEnter: ($, { shift }) => {
-			const command = step($.model.query, !shift)
+			const command = step($.model.query.text, !shift)
 			return command === undefined ? $.model : $.run(command)
 		},
 		PressedEscape: ($) => $.run(closeOverlay),
 		ClickedPrevious: ($) => {
-			const command = step($.model.query, false)
+			const command = step($.model.query.text, false)
 			return command === undefined ? $.run(refocus) : $.run(command).run(refocus)
 		},
 		ClickedNext: ($) => {
-			const command = step($.model.query, true)
+			const command = step($.model.query.text, true)
 			return command === undefined ? $.run(refocus) : $.run(command).run(refocus)
 		},
 		ClickedClose: ($) => $.run(closeOverlay),
@@ -179,8 +124,54 @@ const FindBarNoDeps = FindBarDef.make({
 		const open = findOf(model.browser) !== null
 		const browser = open ? model.browser : model.leaving
 		const found = findOf(browser)
-		if (browser === null || found === null) return h.div
-		return h.div.class(!open && NativeClass.leaving).children(Bar(h, model, found))
+		if (browser === null || found === null) return h.stack
+		const searched = model.query.text !== ""
+		const count = findCount(
+			model.query.text,
+			found.searched,
+			found.matches,
+			found.active,
+			found.uncounted === true,
+		)
+		return h.popover
+			.open(open)
+			.width("auto")
+			.title("Find in Page")
+			.children(
+				h.searchField
+					.ref(FindField)
+					.style("bare")
+					.label("Find in page")
+					.placeholder("Find in Page")
+					.keys(["Enter", "shift+Enter"])
+					.value(model.query)
+					.on("change", FindBarMessage.UpdatedQuery)
+					.on("key", ({ chord }) =>
+						chord === "Enter" || chord === "shift+Enter"
+							? FindBarMessage.PressedEnter({ shift: chord === "shift+Enter" })
+							: undefined,
+					)
+					.trailing(
+						h.banner.tone("neutral").description(count),
+						h.button
+							.iconOnly()
+							.icon("arrow-up")
+							.label("Previous Match")
+							.disabled(!searched)
+							.on("press", FindBarMessage.ClickedPrevious()),
+						h.button
+							.iconOnly()
+							.icon("chevron-down")
+							.label("Next Match")
+							.disabled(!searched)
+							.on("press", FindBarMessage.ClickedNext()),
+						h.button
+							.iconOnly()
+							.icon("close")
+							.label("Done")
+							.on("press", FindBarMessage.ClickedClose()),
+					),
+			)
 	},
 })
 

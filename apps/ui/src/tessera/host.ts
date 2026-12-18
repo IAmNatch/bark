@@ -13,8 +13,12 @@ import { create, type Kit, type Listener, type Primitive } from "./primitives.ts
 type Handlers = Readonly<Record<string, View.Handler<unknown, any>>>
 
 export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.Host["Service"]) => {
-	/** Each live primitive by its outer node. */
+	/** Each mounted primitive by its outer node. */
 	const live = new Map<N, Primitive<N>>()
+	/** Every primitive this host built, kept across `keepAlive` detach/reattach. */
+	const created = new WeakMap<N, Primitive<N>>()
+	/** Children of a detached subtree, to restore into `live` when `keepAlive` puts it back. */
+	const parked = new WeakMap<N, ReadonlyArray<Primitive<N>>>()
 	/** A primitive's content node, back to its outer node: what `parentOf` reports. */
 	const owners = new WeakMap<N, N>()
 	const after: Array<() => void> = []
@@ -84,17 +88,20 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 			const primitive = tag.startsWith("ts:") ? create(kit, tag, props) : undefined
 			if (primitive === undefined) return inner.createElement(tag, props)
 			live.set(primitive.outer, primitive)
+			created.set(primitive.outer, primitive)
 			if (primitive.content !== primitive.outer) owners.set(primitive.content, primitive.outer)
 			changed = true
 			return primitive.outer
 		},
 		setAttr: (node, name, value, previous) => {
-			if (!live.has(node)) inner.setAttr(node, name, value, previous)
+			if (!created.has(node)) inner.setAttr(node, name, value, previous)
 		},
 		normalizeAttrs: (node, attrs) =>
-			live.has(node) || inner.normalizeAttrs === undefined ? attrs : inner.normalizeAttrs(node, attrs),
+			created.has(node) || inner.normalizeAttrs === undefined
+				? attrs
+				: inner.normalizeAttrs(node, attrs),
 		setProp: (node, name, value) => {
-			const primitive = live.get(node)
+			const primitive = created.get(node)
 			if (primitive === undefined) return inner.setProp(node, name, value)
 			changed = true
 			// `key`: every keyed `ts:*` element's row key, for `scrollTo({ key })`.
@@ -105,8 +112,9 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 		},
 		insertBefore: (parent, node, ref) => {
 			changed = true
-			const owner = live.get(parent)
-			if (owner?.place?.(node, ref, live.get(node)?.slot)) return
+			restore(node)
+			const owner = created.get(parent)
+			if (owner?.place?.(node, ref, created.get(node)?.slot)) return
 			inner.insertBefore(owner?.content ?? parent, node, ref)
 		},
 		remove: (node) => {
@@ -116,7 +124,7 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 		},
 		parentOf,
 		setEvents: (node, handlers: Handlers, dispatch, options) => {
-			const primitive = live.get(node)
+			const primitive = created.get(node)
 			if (primitive === undefined) return inner.setEvents(node, handlers, dispatch, options)
 			// The primitive raises its events itself, from the listeners it put on its parts.
 			primitive.events = { handlers, dispatch }
@@ -134,20 +142,35 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 		elements: inner.elements === "any" ? "any" : [UI.name, ...inner.elements],
 	}
 
-	/** Before a subtree leaves for good: its primitives are forgotten and let go of what they hold. */
+	/** Before a subtree leaves: take its primitives out of `live`, remembering them in case `keepAlive` puts it back. */
 	const release = (node: N) => {
+		const saved: Array<Primitive<N>> = []
 		const primitive = live.get(node)
 		if (primitive !== undefined) {
 			live.delete(node)
+			saved.push(primitive)
 			primitive.dispose?.()
 		}
 		for (const each of [...live.values()]) {
 			for (const above of kit.ancestors(each.outer))
 				if (above === node) {
 					live.delete(each.outer)
+					saved.push(each)
 					each.dispose?.()
 					break
 				}
+		}
+		if (saved.length > 0) parked.set(node, saved)
+	}
+
+	const restore = (node: N) => {
+		const saved = parked.get(node)
+		if (saved !== undefined) {
+			parked.delete(node)
+			for (const each of saved) live.set(each.outer, each)
+		} else {
+			const own = created.get(node)
+			if (own !== undefined) live.set(own.outer, own)
 		}
 	}
 
@@ -155,7 +178,7 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 	const target = (node: UI.HostNode) => {
 		// SAFETY: `Renderer.Refs` holds this host's nodes; a `ts:*` element's is its primitive's outer node.
 		const own = node as N
-		return kit.element(live.get(own)?.focus ?? own)
+		return kit.element(created.get(own)?.focus ?? own)
 	}
 	const commands: UI.Host["Service"] = {
 		focus: (node) => Effect.sync(() => html.focus(target(node), { preventScroll: false })),

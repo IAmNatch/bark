@@ -33,22 +33,29 @@ it("makes the Shortcuts sheet as tall as its list, up to its limit", async () =>
 		overlay: { _tag: "Shortcuts" },
 	})
 	try {
-		await waitFor(() => expect(doc.find("shortcuts-row")).toBeDefined())
+		await waitFor(() => expect(doc.find("Search shortcuts")).toBeDefined())
 		const { named, inside } = projected(patches)
 		// `max-height: min(640px, 82vh - 24px)` in a 900 high window, and no height of its own.
-		const sheet = named("palette").find((sheet) => sheet.attrs.hidden === undefined)?.attrs
-		expect(sheet).toMatchObject({ maxHeight: "640", width: "640" })
-		expect(sheet).not.toHaveProperty("height")
-		const list = named("shortcuts-results")[0]?.attrs
-		expect(list).toMatchObject({ shrink: "1", scroll: "1" })
-		expect(list).not.toHaveProperty("grow")
+		const sheet = named("ts-sheet-panel").find((panel) => panel.attrs.label === "Keyboard Shortcuts")
+		expect(sheet?.attrs).toMatchObject({ maxHeight: "640", width: "640" })
+		expect(sheet?.attrs).not.toHaveProperty("height")
+		const list = inside(sheet)?.find((child) => child?.attrs.part === "ts-list")
+		expect(list?.attrs).toMatchObject({ shrink: "1", scroll: "1" })
+		expect(list?.attrs).not.toHaveProperty("grow")
 		// A rule and 8px of air before every group but the first.
-		const [first, second] = named("shortcuts-section")
+		const sections = inside(list)?.filter((child) => child?.attrs.part === "ts-section") ?? []
+		const [first, second] = sections
 		expect(first?.attrs).not.toHaveProperty("ruleTop")
 		expect(second?.attrs).toMatchObject({ ruleTop: "ink-line", "margin-top": "8", "padding-top": "1" })
-		expect(named("shortcuts-row")[0]?.attrs).toMatchObject({ height: "36", justify: "between" })
+		const content = inside(first)?.find((child) => child?.attrs.part === "ts-section-content")
+		const firstRow = inside(inside(content)?.[0])?.find(
+			(child) => child?.attrs.part === "ts-item-control",
+		)
+		expect(firstRow?.attrs).toMatchObject({ height: "36", justify: "between" })
 		// The close button: a round one in the key colour, whose glyph brightens under the pointer.
-		const close = named("sheet-close")[0]
+		const close = named("ts-button").find(
+			(button) => button.attrs.label === "Close" && button.attrs.radius === "15",
+		)
 		expect(close?.attrs).toMatchObject({ width: "30", height: "30", radius: "15", fill: "ink-key" })
 		expect(close?.attrs).toMatchObject({ pressScale: "0.96", focusRing: "2 2 ink-muted" })
 		expect(inside(close)?.[0]?.attrs).toMatchObject({

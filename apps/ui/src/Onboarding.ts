@@ -19,26 +19,21 @@
  */
 import { isMac } from "./keys.ts"
 import {
-	type ArcImportStep,
 	type ArcItem,
-	type ArcLibrary,
 	type ArcSelection,
 	ArcImport as ArcImportStage,
 	ChromiumImport as ChromiumImportStage,
-	type ChromiumImportStep,
-	type ChromiumProfile,
 	type ChromiumSelection,
 	BrowserState,
 	PRIVACY_URL,
 	ShellCommand,
-	type Theme,
 	ThemeId,
 } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
+import { HtmlSubscription } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Effect, Layer, Match, Schema, Stream } from "effect"
 import {
-	type ArcDone,
 	doneTitleOf,
 	importLabelOf,
 	installableOf,
@@ -52,7 +47,6 @@ import {
 import {
 	CHROMIUM_STEP_LINES,
 	CHROMIUM_STEP_PROGRESS,
-	type ChromiumDone,
 	chromiumDoneLineOf,
 	chromiumDoneTitleOf,
 	chromiumImportLabelOf,
@@ -65,8 +59,7 @@ import {
 	pickedOf,
 	profileLabelOf,
 } from "./chromium-library.ts"
-import { type Glyph, Icon } from "./Icon.ts"
-import { importFromArc, importFromChromium, Tiles } from "./import-sheet.ts"
+import { importFromArc, importFromChromium, initialOf } from "./import-sheet.ts"
 import {
 	type ArcParts,
 	arcTabsOf,
@@ -79,20 +72,19 @@ import {
 	stepsOf,
 	tabsLineOf,
 } from "./onboarding-steps.ts"
-import { silent } from "./overlay-exit.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { shownTheme } from "./theme.ts"
 import { NativeClass } from "./native-contract.ts"
-import { ariaFlag } from "./aria.ts"
+import { OnboardingView } from "./tessera/welcome.ts"
 
 /** One of the three things the Arc step offers. */
 const ArcPart = Schema.Literals(["Tabs", "SignIns", "Extensions"])
-type ArcPart = typeof ArcPart.Type
+const isArcPart = Schema.is(ArcPart)
 
 /** One of the two things the step for Chrome and its kind offers. */
 const ChromiumPart = Schema.Literals(["Bookmarks", "History"])
-type ChromiumPart = typeof ChromiumPart.Type
+const isChromiumPart = Schema.is(ChromiumPart)
 
 const OnboardingMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -136,24 +128,16 @@ const OnboardingModel = Schema.Struct({
 	chromiumImporting: Schema.Boolean,
 	/** The last step has left: nothing here acts any more while the intro opens the window. */
 	finished: Schema.Boolean,
+	focusRev: Schema.Int,
 })
 type OnboardingModel = typeof OnboardingModel.Type
 
-const OnboardingDef = Html.component({
+const OnboardingDef = UI.core({
 	name: "Onboarding",
 	model: OnboardingModel,
 	message: OnboardingMessage,
 	events: OnboardingEvents,
 })
-
-type H = Component.Helper<typeof OnboardingDef>
-
-/**
- * The step has the keyboard whenever a new one shows, as a dialog does, rather than one of its buttons:
- * Return is heard on the document, and Tab goes on to the first thing in it.
- */
-const StepBox = Html.ref("Onboarding.step", "div")
-const focusStep = HtmlCommand.focus(StepBox, silent)
 
 /** How long a step takes to leave: Rune's `.ob.leaving` (`intro.rs`) is done a frame before this is. */
 export class WaitForStepExit extends Command.Service<WaitForStepExit>()("onboarding/WaitForStepExit", {
@@ -294,12 +278,13 @@ const changedBrowserState = OnboardingDef.update("ChangedBrowserState", ($, { st
 			// The shell has taken the import up once Arc is no longer waiting to be chosen from.
 			importing: (importing) => importing && state.arcImport?._tag === "Ready",
 			chromiumImporting: (importing) => importing && state.chromiumImport?._tag === "Ready",
+			focusRev: $.model.browser === null ? $.model.focusRev + 1 : $.model.focusRev,
 		}),
 	)
 	// Asked about an Arc that turns out not to be there, or to have nothing: the step goes by itself.
 	if ($.model.step === "Arc" && factsOf(state).arc === "Absent") return $.combine(arrived, leave)
 	if ($.model.step === "Chromium" && factsOf(state).chromium === "Absent") return $.combine(arrived, leave)
-	return $.model.browser === null ? $.combine(arrived).run(focusStep) : $.combine(arrived)
+	return $.combine(arrived)
 })
 
 const requestedPrimaryAction = OnboardingDef.update("RequestedPrimaryAction", ($) => {
@@ -362,539 +347,445 @@ const completedWaitForStepExit = OnboardingDef.update("CompletedWaitForStepExit"
 	// What made it the last step may have happened while it left: Bark became the default browser.
 	return next === null
 		? $.evolve({ finished: true }).emit(OnboardingEvents.Finished())
-		: $.evolve({ step: next, leaving: false }).run(focusStep)
+		: $.evolve({ step: next, leaving: false, focusRev: $.model.focusRev + 1 })
 })
 
-/** A step's title, which names the step, and the line under it. */
-const Heading = (h: H, title: string, detail: string) => [
-	h.h1.class("ob-title").attr("id", "ob-title").children(title),
-	h.p.class("ob-detail").children(detail),
-]
-
-/** The step's main button, with the key that presses it. */
-const PrimaryButton = (h: H, { action, label }: Primary) =>
-	h.button
-		.class("ob-button primary")
-		.attrs({ type: "button", "aria-disabled": ariaFlag(action === "Wait") })
-		.on("click", OnboardingMessage.RequestedPrimaryAction())
-		.children(h.span.children(label), h.kbd.attr("aria-hidden", "true").children("↵"))
-
-/**
- * The button that passes the step by. Return is the main button wherever the keyboard is, except on this
- * one: there it presses the button it is on.
- */
-const NotNow = (h: H) =>
-	h.button
-		.class(NativeClass.obButton)
-		.attr("type", "button")
-		.on("click", OnboardingMessage.ClickedNotNow())
-		.on(
-			"keydown",
-			({ key }) => (key === "Enter" ? OnboardingMessage.PressedEnterOnNotNow() : undefined),
-			{
-				preventDefault: true,
-			},
-		)
-		.children("Not Now")
-
-/** A button the Return key presses itself, rather than going on: see `NotNow`. */
-const enterPresses =
-	(message: typeof OnboardingMessage.Type) =>
-	({ key }: { readonly key: string }) =>
-		key === "Enter" ? message : undefined
-
-/**
- * Whether to share anonymous usage: what goes and what never does, said plainly, with the switch and the
- * policy. Nothing is sent until the user goes on from here.
- */
-const UsageChoice = (h: H, model: OnboardingModel) => {
-	const on = sharesUsage(model)
-	return [
-		h.div.class("ob-parts ob-usage").children(
-			h.button
-				.class(NativeClass.obPart, NativeClass.obPartUsage)
-				.attrs({
-					type: "button",
-					role: "switch",
-					"aria-checked": ariaFlag(on),
-					"aria-pressed": ariaFlag(on),
-				})
-				.on("click", OnboardingMessage.ClickedShareUsage())
-				.on("keydown", enterPresses(OnboardingMessage.PressedEnterOnShareUsage()), {
-					preventDefault: true,
-				})
-				.children(
-					h.span.class("ob-part-swatch").children(Icon(h, "sparkle")),
-					h.span
-						.class("ob-part-text")
-						.children(
-							h.span.class("ob-part-title").children("Share anonymous usage"),
-							h.span
-								.class("ob-part-meta")
-								.children(
-									"Which features you use, how many tabs and profiles you have, your system's version and chip, and errors with paths and addresses taken out. Under a random id, with no account.",
-								),
-						),
-					h.span.class("ob-tick").children(Icon(h, "check")),
-				),
-		),
-		h.p.class("ob-note").children(
-			Icon(h, "lock"),
-			h.span.children(
-				"Never the pages you visit, their addresses or titles, or anything you type. Your profiles stay on this computer. Off, Bark only counts itself as open once a day, under a new random id. Change it any time in Settings › Privacy. ",
-				h.button
-					.class("ob-link")
-					.attrs({ type: "button", title: PRIVACY_URL })
-					.on("click", OnboardingMessage.ClickedPrivacyPolicy())
-					.on("keydown", enterPresses(OnboardingMessage.PressedEnterOnPrivacyPolicy()), {
-						preventDefault: true,
-					})
-					.children("What Bark shares"),
-			),
-		),
-	]
-}
-
-const Welcome = (h: H, model: OnboardingModel) => [
-	...Heading(
-		h,
-		"Welcome to Bark",
-		"Your tabs down the side, your pages front and centre. A few things to set up first, and it only takes a minute.",
-	),
-	...UsageChoice(h, model),
-	h.footer.class("ob-footer").children(PrimaryButton(h, primaryOf(model))),
-]
-
 const PART_TILES = 5
-
-/** One of the things to bring: what it is, how much of it there is, and its tick. */
-interface PartRow {
-	readonly part: ArcPart
-	readonly glyph: Glyph
-	readonly title: string
-	readonly meta: string
-	readonly on: boolean
-	readonly items: ReadonlyArray<ArcItem>
+const hostOf = (url: string) => /^[a-z][a-z0-9+.-]*:\/\/(?:www\.)?([^/:?#]+)/i.exec(url)?.[1] ?? ""
+const tilesOf = (items: ReadonlyArray<ArcItem>, limit: number) => {
+	const shown = items.length > limit ? items.slice(0, limit - 1) : items
+	return {
+		items: shown.map((item) => ({
+			id: item.id,
+			initial: initialOf(item.title) ?? initialOf(hostOf(item.url)) ?? "·",
+			favicon: item.favicon,
+		})),
+		more: items.length - shown.length,
+	}
 }
 
-const Part = (h: H, { part, glyph, title, meta, on, items }: PartRow) =>
-	h.button
-		.key(part)
-		.class(NativeClass.obPart, `ob-part-${part.toLowerCase()}`)
-		.attrs({ type: "button", "aria-pressed": ariaFlag(on) })
-		.on("click", OnboardingMessage.ClickedArcPart({ part }))
-		.children(
-			h.span.class("ob-part-swatch").children(Icon(h, glyph)),
-			h.span
-				.class("ob-part-text")
-				.children(
-					h.span.class("ob-part-title").children(title),
-					h.span.class("ob-part-meta").children(meta),
-				),
-			items.length > 0 && Tiles(h, items, PART_TILES, "ob"),
-			h.span.class("ob-tick").children(Icon(h, "check")),
-		)
-
-const partRowsOf = (model: OnboardingModel, library: ArcLibrary): ReadonlyArray<PartRow> => {
-	const tabs = arcTabsOf(library)
-	const signIns = signInsOf(library)
-	const extensions = installableOf(library)
-	const rows: ReadonlyArray<PartRow | false> = [
-		(tabs.length > 0 || library.archived > 0) && {
-			part: "Tabs",
-			glyph: "star",
-			title: "Tabs",
-			meta: tabsLineOf(library),
-			on: model.arcTabs,
-			items: tabs,
-		},
-		signIns !== null && {
-			part: "SignIns",
-			glyph: "key",
-			title: "Sign-ins",
-			meta: `Stay signed in to ${plural(signIns.sites, "site", "sites")}`,
-			on: model.arcSignIns,
-			items: [],
-		},
-		extensions.length > 0 && {
-			part: "Extensions",
-			glyph: "puzzle",
-			title: "Extensions",
-			meta: `${plural(extensions.length, "extension", "extensions")} from the Chrome Web Store`,
-			on: model.arcExtensions,
-			items: [],
-		},
-	]
-	return rows.filter((row) => row !== false)
-}
-
-const ArcScanning = (h: H, model: OnboardingModel) => [
-	...Heading(h, "Looking through Arc…", "Finding your Favorites, pinned tabs, sign-ins and extensions."),
-	h.div
-		.class("ob-parts ob-skeleton")
-		.attr("aria-hidden", "true")
-		.children(h.span.class("ob-bone"), h.span.class("ob-bone"), h.span.class("ob-bone")),
-	h.footer.class("ob-footer").children(NotNow(h), PrimaryButton(h, primaryOf(model))),
-]
-
-const ArcReady = (h: H, model: OnboardingModel, library: ArcLibrary) => [
-	...Heading(h, "Bring Arc with you", "Pick what comes along. Arc stays exactly as it is."),
-	h.div
-		.class("ob-parts", model.importing && "importing")
-		.attrs({ role: "group", "aria-label": "What to bring over" })
-		.children(partRowsOf(model, library).map((row) => Part(h, row))),
-	signInsOf(library) !== null &&
-		h.p
-			.class("ob-note")
-			.children(Icon(h, "lock"), "Sign-ins are decrypted on this Mac and never leave it."),
-	h.footer.class("ob-footer").children(NotNow(h), PrimaryButton(h, primaryOf(model))),
-]
-
-/** The import under way. The shell does it, and keeps at it behind the steps after this one. */
-const ArcImporting = (h: H, model: OnboardingModel, step: ArcImportStep, finished: number, total: number) => {
-	const fraction = total > 0 ? Math.min(1, Math.max(0, finished / total)) : 0
-	return [
-		...Heading(h, "Moving you in…", STEP_LINES[step]),
-		h.div.class("ob-progress").children(
-			h.div
-				.class(NativeClass.obBar)
-				.attrs({
-					role: "progressbar",
-					"aria-label": "Import progress",
-					"aria-valuemin": "0",
-					"aria-valuemax": String(total),
-					"aria-valuenow": String(finished),
-				})
-				.children(
-					// A sliver from the start, so the bar reads as one before the first step is done.
-					h.span.class("ob-bar-fill").attr("data-fraction", String(Math.max(fraction, 0.04))),
-				),
-			step === "Cookies" &&
-				h.p
-					.class("ob-note")
-					.children(
-						Icon(h, "lock"),
-						h.span.children(
-							"macOS may ask to let Bark use ",
-							h.strong.children("“Arc Safe Storage”"),
-							" from your Keychain. It’s fine to allow it: that is the key to Arc’s sign-ins, and they stay on this Mac.",
-						),
-					),
-		),
-		h.footer
-			.class("ob-footer")
-			.children(
-				h.span.class("ob-aside").children("No need to wait: the import keeps going."),
-				PrimaryButton(h, primaryOf(model)),
-			),
-	]
-}
-
-const ArcFinished = (h: H, model: OnboardingModel, done: ArcDone) => {
-	const skipped = skippedLineOf(done)
-	return [
-		...Heading(h, doneTitleOf(done), doneLineOf(done)),
-		skipped !== null && h.p.class("ob-detail ob-skipped").children(skipped),
-		done.problems.length > 0 &&
-			h.ul
-				.class("ob-problems")
-				.children(done.problems.map((problem, index) => h.li.key(String(index)).children(problem))),
-		h.footer.class("ob-footer").children(PrimaryButton(h, primaryOf(model))),
-	]
-}
-
-const Arc = (h: H, model: OnboardingModel) =>
-	ArcImportStage.match(stageOf(model), {
-		Scanning: () => ArcScanning(h, model),
-		Ready: ({ library }) => ArcReady(h, model, library),
-		Importing: ({ step, finished, total }) => ArcImporting(h, model, step, finished, total),
-		Done: (done) => ArcFinished(h, model, done),
-		// Not there after all: the step is leaving, and shows what it was looking for meanwhile.
-		NotFound: () => ArcScanning(h, model),
-		Failed: () => ArcScanning(h, model),
+const viewProps = (model: OnboardingModel) => {
+	const browser = model.browser
+	if (browser === null) {
+		return {
+			ready: false,
+			step: model.step,
+			stepKey: model.step,
+			leaving: false,
+			focusRev: model.focusRev,
+			title: "",
+			detail: "",
+			blocks: [],
+			footer: null,
+			dots: { index: 0, count: 1 },
+		}
+	}
+	const steps = stepsOf(model.step, factsOf(browser))
+	const dots = { index: steps.indexOf(model.step), count: steps.length }
+	const primary = primaryOf(model)
+	const footer = (showNotNow: boolean, aside: string | null = null) => ({
+		aside,
+		showNotNow,
+		primaryLabel: primary.label,
+		primaryDisabled: primary.action === "Wait",
 	})
-
-/** A profile of Chrome or its kind to pick, when there are a few: the browser, and what it has. */
-const ProfileRow = (
-	h: H,
-	profile: ChromiumProfile,
-	profiles: ReadonlyArray<ChromiumProfile>,
-	picked: boolean,
-) =>
-	h.button
-		.key(profile.id)
-		.class(NativeClass.obPart, "ob-part-profile")
-		.attrs({
-			type: "button",
-			role: "radio",
-			"aria-checked": ariaFlag(picked),
-			"aria-pressed": ariaFlag(picked),
-		})
-		.on("click", OnboardingMessage.ClickedChromiumProfile({ id: profile.id }))
-		.children(
-			h.span
-				.class("ob-part-swatch")
-				.attr("aria-hidden", "true")
-				.children(h.span.class("ob-tile-letter").children(profile.browser.slice(0, 1))),
-			h.span
-				.class("ob-part-text")
-				.children(
-					h.span.class("ob-part-title").children(profileLabelOf(profile, profiles)),
-					h.span.class("ob-part-meta").children(contentsOf(profile)),
-				),
-			h.span.class("ob-tick").children(Icon(h, "check")),
-		)
-
-/** One of what a profile brings, and its tick. */
-const ChromiumPartRow = (
-	h: H,
-	options: {
-		readonly part: ChromiumPart
-		readonly glyph: Glyph
-		readonly title: string
-		readonly meta: string
-		readonly on: boolean
-	},
-) =>
-	h.button
-		.key(options.part)
-		.class(NativeClass.obPart, `ob-part-${options.part.toLowerCase()}`)
-		.attrs({ type: "button", "aria-pressed": ariaFlag(options.on) })
-		.on("click", OnboardingMessage.ClickedChromiumPart({ part: options.part }))
-		.children(
-			h.span.class("ob-part-swatch").children(Icon(h, options.glyph)),
-			h.span
-				.class("ob-part-text")
-				.children(
-					h.span.class("ob-part-title").children(options.title),
-					h.span.class("ob-part-meta").children(options.meta),
-				),
-			h.span.class("ob-tick").children(Icon(h, "check")),
-		)
-
-const ChromiumScanning = (h: H, model: OnboardingModel) => [
-	...Heading(
-		h,
-		"Looking for Chrome…",
-		"Finding your bookmarks and history in Chrome, Edge, Brave and the like.",
-	),
-	h.div
-		.class("ob-parts ob-skeleton")
-		.attr("aria-hidden", "true")
-		.children(h.span.class("ob-bone"), h.span.class("ob-bone")),
-	h.footer.class("ob-footer").children(NotNow(h), PrimaryButton(h, primaryOf(model))),
-]
-
-const ChromiumReady = (h: H, model: OnboardingModel, profiles: ReadonlyArray<ChromiumProfile>) => {
-	const left = chromiumLeftOf(model)
-	const picked = pickedOf(left, profiles)
-	// Nothing to bring after all: the step is leaving, and shows what it was looking for meanwhile.
-	if (picked === null) return ChromiumScanning(h, model)
-	const selection = chromiumSelectionOf(left, picked)
-	const choices = choicesOf(profiles)
-	return [
-		...Heading(
-			h,
-			"Bring your bookmarks",
-			`From ${profileLabelOf(picked, profiles)}, which stays exactly as it is.`,
-		),
-		choices.length > 1 &&
-			h.div
-				.class("ob-parts")
-				.attrs({ role: "radiogroup", "aria-label": "Browser" })
-				.children(
-					choices.map((profile) => ProfileRow(h, profile, profiles, profile.id === picked.id)),
-				),
-		h.div
-			.class("ob-parts", model.chromiumImporting && "importing")
-			.attrs({ role: "group", "aria-label": "What to bring over" })
-			.children(
-				picked.bookmarks > 0 &&
-					ChromiumPartRow(h, {
-						part: "Bookmarks",
-						glyph: "pin",
-						title: "Bookmarks",
-						meta: `${plural(picked.bookmarks, "bookmark", "bookmarks")}, pinned in one folder`,
-						on: selection.bookmarks,
-					}),
-				picked.history &&
-					ChromiumPartRow(h, {
-						part: "History",
-						glyph: "reopen",
-						title: "History",
-						meta: "So the address bar knows your sites",
-						on: selection.history,
-					}),
-			),
-		picked.bookmarks === 0 &&
-			picked.bookmarksProblem !== null &&
-			h.p.class("ob-note").children(picked.bookmarksProblem),
-		h.p.class("ob-note").children(Icon(h, "lock"), "Passwords and sign-ins stay where they are."),
-		h.footer.class("ob-footer").children(NotNow(h), PrimaryButton(h, primaryOf(model))),
-	]
-}
-
-const ChromiumImporting = (h: H, model: OnboardingModel, step: ChromiumImportStep) => [
-	...Heading(h, "Moving you in…", CHROMIUM_STEP_LINES[step]),
-	h.div.class("ob-progress").children(
-		h.div
-			.class(NativeClass.obBar)
-			.attrs({ role: "progressbar", "aria-label": "Import progress" })
-			.children(
-				h.span.class("ob-bar-fill").attr("data-fraction", String(CHROMIUM_STEP_PROGRESS[step])),
-			),
-	),
-	h.footer
-		.class("ob-footer")
-		.children(
-			h.span.class("ob-aside").children("No need to wait: the import keeps going."),
-			PrimaryButton(h, primaryOf(model)),
-		),
-]
-
-const ChromiumFinished = (h: H, model: OnboardingModel, done: ChromiumDone) => {
-	const skipped = chromiumSkippedLineOf(done)
-	return [
-		...Heading(h, chromiumDoneTitleOf(done), chromiumDoneLineOf(done)),
-		skipped !== null && h.p.class("ob-detail ob-skipped").children(skipped),
-		done.problems.length > 0 &&
-			h.ul
-				.class("ob-problems")
-				.children(done.problems.map((problem, index) => h.li.key(String(index)).children(problem))),
-		h.footer.class("ob-footer").children(PrimaryButton(h, primaryOf(model))),
-	]
-}
-
-const Chromium = (h: H, model: OnboardingModel) =>
-	ChromiumImportStage.match(chromiumStageOf(model), {
-		Scanning: () => ChromiumScanning(h, model),
-		Ready: ({ profiles }) => ChromiumReady(h, model, profiles),
-		Importing: ({ step }) => ChromiumImporting(h, model, step),
-		Done: (done) => ChromiumFinished(h, model, done),
-	})
-
-/** The browser in small, in the theme: its sidebar on the theme's colour, and the page it frames. */
-const Preview = (h: H) =>
-	h.div
-		.class(NativeClass.obWindow)
-		.attr("aria-hidden", "true")
-		.children(
-			h.span
-				.class("ob-window-side")
-				.children(
-					h.span.class("ob-window-lights"),
-					h.span.class("ob-window-field"),
-					h.span.class("ob-window-favorites").children(h.span, h.span, h.span),
-					h.span.class("ob-window-row"),
-					h.span.class("ob-window-row selected"),
-					h.span.class("ob-window-row short"),
-				),
-			h.span.class("ob-window-page").children(h.span.class("wide"), h.span, h.span.class("short")),
-		)
-
-const Swatch = (h: H, theme: Theme, browser: BrowserState) => {
-	return h.button
-		.key(theme.id)
-		.class(NativeClass.obSwatch)
-		.attrs({
-			type: "button",
-			title: theme.name,
-			"data-theme": theme.id,
-			"aria-label": theme.name,
-			"aria-pressed": ariaFlag(theme.id === browser.themeId),
-		})
-		.on("click", OnboardingMessage.ClickedTheme({ id: theme.id }))
-}
-
-const ThemeStep = (h: H, model: OnboardingModel, browser: BrowserState) => {
-	const { theme } = shownTheme(browser)
-	return [
-		...Heading(h, "Make it yours", "The colour around your pages. Change it whenever you like."),
-		Preview(h),
-		h.p.class("ob-theme-name").attr("aria-live", "polite").children(theme.name),
-		h.div
-			.class("ob-swatches")
-			.attrs({ role: "group", "aria-label": "Themes" })
-			.children(browser.themes.map((each) => Swatch(h, each, browser))),
-		h.footer.class("ob-footer").children(PrimaryButton(h, primaryOf(model))),
-	]
-}
-
-const Default = (h: H, model: OnboardingModel, browser: BrowserState) =>
-	browser.defaultBrowser
-		? [
-				...Heading(h, "Bark is your default browser", "Links from other apps open here from now on."),
-				h.footer.class("ob-footer").children(PrimaryButton(h, primaryOf(model))),
-			]
-		: [
-				...Heading(
-					h,
-					"Open links in Bark",
-					"Make Bark your default browser, and links from other apps open here, in a little window that stays out of your way.",
-				),
-				browser.defaultBrowserRoute === "Settings" &&
-					h.p
-						.class("ob-note")
-						.children(
-							Icon(h, "gear"),
-							isMac(browser)
-								? "Choose an installed copy of Bark under Desktop & Dock. This development build cannot register as a default browser."
-								: browser.platform === "win32"
-									? "Choose Bark for web links in Windows Settings."
-									: "Choose Bark for web links in system settings.",
-						),
-				h.footer.class("ob-footer").children(NotNow(h), PrimaryButton(h, primaryOf(model))),
-			]
-
-/** What the step shows, and what it is keyed by: a step that shows something new comes in afresh. */
-const StepView = (h: H, model: OnboardingModel, browser: BrowserState) =>
-	Match.value(model.step).pipe(
-		Match.when("Welcome", (step) =>
-			h.div.key(step).class(NativeClass.obStep).children(Welcome(h, model)),
-		),
-		Match.when("Arc", (step) =>
-			h.div
-				.key(`${step}-${stageOf(model)._tag}`)
-				.class(NativeClass.obStep)
-				.children(Arc(h, model)),
-		),
-		Match.when("Chromium", (step) =>
-			h.div
-				.key(`${step}-${chromiumStageOf(model)._tag}`)
-				.class(NativeClass.obStep)
-				.children(Chromium(h, model)),
-		),
-		Match.when("Theme", (step) =>
-			h.div
-				.key(step)
-				.class(NativeClass.obStep)
-				.children(ThemeStep(h, model, browser)),
-		),
-		Match.when("Default", (step) =>
-			h.div
-				.key(`${step}-${String(browser.defaultBrowser)}`)
-				.class(NativeClass.obStep)
-				.children(Default(h, model, browser)),
+	const base = {
+		ready: true,
+		step: model.step,
+		leaving: model.leaving,
+		focusRev: model.focusRev,
+		dots,
+	}
+	return Match.value(model.step).pipe(
+		Match.when("Welcome", () => {
+			const on = sharesUsage(model)
+			return {
+				...base,
+				stepKey: "Welcome",
+				title: "Welcome to Bark",
+				detail: "Your tabs down the side, your pages front and centre. A few things to set up first, and it only takes a minute.",
+				blocks: [
+					{
+						_tag: "Parts" as const,
+						extraClass: "ob-usage",
+						role: null,
+						ariaLabel: null,
+						rows: [
+							{
+								id: "usage",
+								extraClass: NativeClass.obPartUsage,
+								role: "switch" as const,
+								checked: on,
+								pressed: on,
+								enterAction: "usage",
+								swatchGlyph: "sparkle",
+								swatchLetter: null,
+								title: "Share anonymous usage",
+								meta: "Which features you use, how many tabs and profiles you have, your system's version and chip, and errors with paths and addresses taken out. Under a random id, with no account.",
+								tiles: null,
+							},
+						],
+					},
+					{
+						_tag: "Note" as const,
+						note: {
+							_tag: "Privacy" as const,
+							text: "Never the pages you visit, their addresses or titles, or anything you type. Your profiles stay on this computer. Off, Bark only counts itself as open once a day, under a new random id. Change it any time in Settings › Privacy. ",
+							linkLabel: "What Bark shares",
+							linkTitle: PRIVACY_URL,
+						},
+					},
+				],
+				footer: footer(false),
+			}
+		}),
+		Match.when("Arc", () => {
+			const stage = stageOf(model)
+			const stepKey = `Arc-${stage._tag}`
+			const scanning = () => ({
+				...base,
+				stepKey,
+				title: "Looking through Arc…",
+				detail: "Finding your Favorites, pinned tabs, sign-ins and extensions.",
+				blocks: [{ _tag: "Skeleton" as const, count: 3 }],
+				footer: footer(true),
+			})
+			return ArcImportStage.match(stage, {
+				Scanning: scanning,
+				NotFound: scanning,
+				Failed: scanning,
+				Ready: ({ library }) => {
+					const tabs = arcTabsOf(library)
+					const signIns = signInsOf(library)
+					const extensions = installableOf(library)
+					const rows = [
+						...(tabs.length > 0 || library.archived > 0
+							? [
+									{
+										id: "arc:Tabs",
+										extraClass: "ob-part-tabs",
+										role: null,
+										checked: null,
+										pressed: model.arcTabs,
+										enterAction: null,
+										swatchGlyph: "star",
+										swatchLetter: null,
+										title: "Tabs",
+										meta: tabsLineOf(library),
+										tiles: tabs.length > 0 ? tilesOf(tabs, PART_TILES) : null,
+									},
+								]
+							: []),
+						...(signIns !== null
+							? [
+									{
+										id: "arc:SignIns",
+										extraClass: "ob-part-signins",
+										role: null,
+										checked: null,
+										pressed: model.arcSignIns,
+										enterAction: null,
+										swatchGlyph: "key",
+										swatchLetter: null,
+										title: "Sign-ins",
+										meta: `Stay signed in to ${plural(signIns.sites, "site", "sites")}`,
+										tiles: null,
+									},
+								]
+							: []),
+						...(extensions.length > 0
+							? [
+									{
+										id: "arc:Extensions",
+										extraClass: "ob-part-extensions",
+										role: null,
+										checked: null,
+										pressed: model.arcExtensions,
+										enterAction: null,
+										swatchGlyph: "puzzle",
+										swatchLetter: null,
+										title: "Extensions",
+										meta: `${plural(extensions.length, "extension", "extensions")} from the Chrome Web Store`,
+										tiles: null,
+									},
+								]
+							: []),
+					]
+					return {
+						...base,
+						stepKey,
+						title: "Bring Arc with you",
+						detail: "Pick what comes along. Arc stays exactly as it is.",
+						blocks: [
+							{
+								_tag: "Parts" as const,
+								extraClass: model.importing ? "importing" : "",
+								role: "group" as const,
+								ariaLabel: "What to bring over",
+								rows,
+							},
+							...(signIns !== null
+								? [
+										{
+											_tag: "Note" as const,
+											note: {
+												_tag: "Plain" as const,
+												glyph: "lock",
+												text: "Sign-ins are decrypted on this Mac and never leave it.",
+											},
+										},
+									]
+								: []),
+						],
+						footer: footer(true),
+					}
+				},
+				Importing: ({ step, finished, total }) => {
+					const fraction = total > 0 ? Math.min(1, Math.max(0, finished / total)) : 0
+					return {
+						...base,
+						stepKey,
+						title: "Moving you in…",
+						detail: STEP_LINES[step],
+						blocks: [
+							{
+								_tag: "Progress" as const,
+								fraction: Math.max(fraction, 0.04),
+								valueMin: "0",
+								valueMax: String(total),
+								valueNow: String(finished),
+								showKeychain: step === "Cookies",
+							},
+						],
+						footer: footer(false, "No need to wait: the import keeps going."),
+					}
+				},
+				Done: (done) => {
+					const skipped = skippedLineOf(done)
+					return {
+						...base,
+						stepKey,
+						title: doneTitleOf(done),
+						detail: doneLineOf(done),
+						blocks: [
+							...(skipped !== null ? [{ _tag: "Skipped" as const, text: skipped }] : []),
+							...(done.problems.length > 0
+								? [{ _tag: "Problems" as const, items: done.problems }]
+								: []),
+						],
+						footer: footer(false),
+					}
+				},
+			})
+		}),
+		Match.when("Chromium", () => {
+			const stage = chromiumStageOf(model)
+			const stepKey = `Chromium-${stage._tag}`
+			const scanning = () => ({
+				...base,
+				stepKey,
+				title: "Looking for Chrome…",
+				detail: "Finding your bookmarks and history in Chrome, Edge, Brave and the like.",
+				blocks: [{ _tag: "Skeleton" as const, count: 2 }],
+				footer: footer(true),
+			})
+			return ChromiumImportStage.match(stage, {
+				Scanning: scanning,
+				Ready: ({ profiles }) => {
+					const left = chromiumLeftOf(model)
+					const picked = pickedOf(left, profiles)
+					if (picked === null) return scanning()
+					const selection = chromiumSelectionOf(left, picked)
+					const choices = choicesOf(profiles)
+					const partRows = [
+						...(picked.bookmarks > 0
+							? [
+									{
+										id: "chr:Bookmarks",
+										extraClass: "ob-part-bookmarks",
+										role: null,
+										checked: null,
+										pressed: selection.bookmarks,
+										enterAction: null,
+										swatchGlyph: "pin",
+										swatchLetter: null,
+										title: "Bookmarks",
+										meta: `${plural(picked.bookmarks, "bookmark", "bookmarks")}, pinned in one folder`,
+										tiles: null,
+									},
+								]
+							: []),
+						...(picked.history
+							? [
+									{
+										id: "chr:History",
+										extraClass: "ob-part-history",
+										role: null,
+										checked: null,
+										pressed: selection.history,
+										enterAction: null,
+										swatchGlyph: "reopen",
+										swatchLetter: null,
+										title: "History",
+										meta: "So the address bar knows your sites",
+										tiles: null,
+									},
+								]
+							: []),
+					]
+					return {
+						...base,
+						stepKey,
+						title: "Bring your bookmarks",
+						detail: `From ${profileLabelOf(picked, profiles)}, which stays exactly as it is.`,
+						blocks: [
+							...(choices.length > 1
+								? [
+										{
+											_tag: "Parts" as const,
+											extraClass: "",
+											role: "radiogroup" as const,
+											ariaLabel: "Browser",
+											rows: choices.map((profile) => ({
+												id: `chrprof:${profile.id}`,
+												extraClass: "ob-part-profile",
+												role: "radio" as const,
+												checked: profile.id === picked.id,
+												pressed: profile.id === picked.id,
+												enterAction: null,
+												swatchGlyph: null,
+												swatchLetter: profile.browser.slice(0, 1),
+												title: profileLabelOf(profile, profiles),
+												meta: contentsOf(profile),
+												tiles: null,
+											})),
+										},
+									]
+								: []),
+							{
+								_tag: "Parts" as const,
+								extraClass: model.chromiumImporting ? "importing" : "",
+								role: "group" as const,
+								ariaLabel: "What to bring over",
+								rows: partRows,
+							},
+							...(picked.bookmarks === 0 && picked.bookmarksProblem !== null
+								? [
+										{
+											_tag: "Note" as const,
+											note: {
+												_tag: "Plain" as const,
+												glyph: null,
+												text: picked.bookmarksProblem,
+											},
+										},
+									]
+								: []),
+							{
+								_tag: "Note" as const,
+								note: {
+									_tag: "Plain" as const,
+									glyph: "lock",
+									text: "Passwords and sign-ins stay where they are.",
+								},
+							},
+						],
+						footer: footer(true),
+					}
+				},
+				Importing: ({ step }) => ({
+					...base,
+					stepKey,
+					title: "Moving you in…",
+					detail: CHROMIUM_STEP_LINES[step],
+					blocks: [
+						{
+							_tag: "Progress" as const,
+							fraction: CHROMIUM_STEP_PROGRESS[step],
+							valueMin: null,
+							valueMax: null,
+							valueNow: null,
+							showKeychain: false,
+						},
+					],
+					footer: footer(false, "No need to wait: the import keeps going."),
+				}),
+				Done: (done) => {
+					const skipped = chromiumSkippedLineOf(done)
+					return {
+						...base,
+						stepKey,
+						title: chromiumDoneTitleOf(done),
+						detail: chromiumDoneLineOf(done),
+						blocks: [
+							...(skipped !== null ? [{ _tag: "Skipped" as const, text: skipped }] : []),
+							...(done.problems.length > 0
+								? [{ _tag: "Problems" as const, items: done.problems }]
+								: []),
+						],
+						footer: footer(false),
+					}
+				},
+			})
+		}),
+		Match.when("Theme", () => {
+			const { theme } = shownTheme(browser)
+			return {
+				...base,
+				stepKey: "Theme",
+				title: "Make it yours",
+				detail: "The colour around your pages. Change it whenever you like.",
+				blocks: [
+					{
+						_tag: "ThemePreview" as const,
+						themeName: theme.name,
+						swatches: browser.themes.map((each) => ({
+							id: each.id,
+							name: each.name,
+							selected: each.id === browser.themeId,
+						})),
+					},
+				],
+				footer: footer(false),
+			}
+		}),
+		Match.when("Default", () =>
+			browser.defaultBrowser
+				? {
+						...base,
+						stepKey: "Default-true",
+						title: "Bark is your default browser",
+						detail: "Links from other apps open here from now on.",
+						blocks: [],
+						footer: footer(false),
+					}
+				: {
+						...base,
+						stepKey: "Default-false",
+						title: "Open links in Bark",
+						detail: "Make Bark your default browser, and links from other apps open here, in a little window that stays out of your way.",
+						blocks:
+							browser.defaultBrowserRoute === "Settings"
+								? [
+										{
+											_tag: "Note" as const,
+											note: {
+												_tag: "Plain" as const,
+												glyph: "gear",
+												text: isMac(browser)
+													? "Choose an installed copy of Bark under Desktop & Dock. This development build cannot register as a default browser."
+													: browser.platform === "win32"
+														? "Choose Bark for web links in Windows Settings."
+														: "Choose Bark for web links in system settings.",
+											},
+										},
+									]
+								: [],
+						footer: footer(true),
+					},
 		),
 		Match.exhaustive,
 	)
-
-/**
- * Where this step is among the launch's steps: a dot each, and a longer one over this step's. The dots
- * after it stand further along to make it room, so going on a step only slides things, which the
- * compositor does alone; a dot that grew would be laid out again on every frame it grew in.
- */
-const Dots = (h: H, model: OnboardingModel) => {
-	const steps = stepsOf(model.step, factsOf(model.browser))
-	const at = steps.indexOf(model.step)
-	return h.div
-		.class(NativeClass.obDots)
-		.attr("data-index", String(at))
-		.attrs({ role: "img", "aria-label": `Step ${at + 1} of ${steps.length}` })
-		.children(
-			steps.map((step, index) => h.span.key(step).class("ob-dot", index > at && "after")),
-			h.span.key("here").class("ob-dot-here"),
-		)
 }
 
 export const OnboardingNoDeps = OnboardingDef.make({
@@ -912,6 +803,7 @@ export const OnboardingNoDeps = OnboardingDef.make({
 		chromiumHistory: true,
 		chromiumImporting: false,
 		finished: false,
+		focusRev: 0,
 	}),
 	update: {
 		ChangedBrowserState: changedBrowserState,
@@ -923,7 +815,6 @@ export const OnboardingNoDeps = OnboardingDef.make({
 		PressedEnterOnShareUsage: clickedShareUsage,
 		ClickedPrivacyPolicy: clickedPrivacyPolicy,
 		PressedEnterOnPrivacyPolicy: clickedPrivacyPolicy,
-
 		ClickedChromiumPart: clickedChromiumPart,
 		ClickedChromiumProfile: ($, { id }) =>
 			$.model.chromiumImporting || $.model.leaving ? $.model : $.evolve({ chromiumPicked: id }),
@@ -948,19 +839,31 @@ export const OnboardingNoDeps = OnboardingDef.make({
 				{ preventDefault: true },
 			),
 	],
-	view: (h, model) => {
-		const { browser } = model
-		// Nothing to show until the shell has said how the browser is, a frame or two after the mark is built.
-		if (browser === null) return h.div.class(NativeClass.obLayer)
-		return h.div.class(NativeClass.obLayer).children(
-			h.div
-				.ref(StepBox)
-				.class(NativeClass.ob, `ob-${model.step.toLowerCase()}`, model.leaving && NativeClass.leaving)
-				.attrs({ role: "group", "aria-labelledby": "ob-title", tabindex: "-1" })
-				.children(StepView(h, model, browser)),
-			Dots(h, model),
-		)
-	},
+	view: (h, model) =>
+		h
+			.extension(OnboardingView, viewProps(model))
+			.on("primary", () => OnboardingMessage.RequestedPrimaryAction())
+			.on("notNow", () => OnboardingMessage.ClickedNotNow())
+			.on("enterNotNow", () => OnboardingMessage.PressedEnterOnNotNow())
+			.on("clickPart", ({ id }) => {
+				if (id === "usage") return OnboardingMessage.ClickedShareUsage()
+				if (id.startsWith("arc:")) {
+					const part = id.slice("arc:".length)
+					if (isArcPart(part)) return OnboardingMessage.ClickedArcPart({ part })
+				}
+				if (id.startsWith("chr:")) {
+					const part = id.slice("chr:".length)
+					if (isChromiumPart(part)) return OnboardingMessage.ClickedChromiumPart({ part })
+				}
+				if (id.startsWith("chrprof:")) {
+					return OnboardingMessage.ClickedChromiumProfile({ id: id.slice("chrprof:".length) })
+				}
+				return OnboardingMessage.ClickedShareUsage()
+			})
+			.on("enterPart", () => OnboardingMessage.PressedEnterOnShareUsage())
+			.on("clickPrivacy", () => OnboardingMessage.ClickedPrivacyPolicy())
+			.on("enterPrivacy", () => OnboardingMessage.PressedEnterOnPrivacyPolicy())
+			.on("pickTheme", ({ id }) => OnboardingMessage.ClickedTheme({ id: ThemeId.make(id) })),
 })
 
 export const Onboarding = OnboardingNoDeps.pipe(

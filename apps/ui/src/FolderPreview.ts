@@ -15,23 +15,15 @@
  */
 import { BrowserState, hasOverlay, ShellCommand, type Tab, TabId } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
+import { HtmlSubscription } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Effect, Layer, Match, Schema, Stream } from "effect"
 import { previewRows } from "./folder-preview.ts"
-import { Favicon, Icon } from "./Icon.ts"
-import {
-	closeOverlay,
-	finishExit,
-	FOLDER_PREVIEW_EXIT_MS,
-	silent,
-	WaitForExit,
-	waitForExit,
-} from "./overlay-exit.ts"
+import { closeOverlay, finishExit, FOLDER_PREVIEW_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { titleOf } from "./tabs.ts"
-import { NativeClass } from "./native-contract.ts"
-import { ariaFlag } from "./aria.ts"
+import { firstGlyph, titleOf } from "./tabs.ts"
+import { FolderPreviewOverlay } from "./tessera/overlays.ts"
 
 /** The keys the card takes from its search field: the arrows move the light, Enter opens, Escape closes. */
 const PreviewKey = Schema.Literals(["ArrowDown", "ArrowUp", "Enter", "Escape"])
@@ -55,7 +47,6 @@ const FolderPreviewMessage = UiSchema.TaggedEnum({
 	RightClickedFolder: { x: Schema.Finite, y: Schema.Finite },
 	CompletedWaitForExit: {},
 })
-type FolderPreviewMessage = typeof FolderPreviewMessage.Type
 
 const FolderPreviewModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
@@ -73,19 +64,16 @@ const FolderPreviewModel = Schema.Struct({
 	 * hover at the same place, which must not take the light from the arrow keys.
 	 */
 	pointer: Schema.NullOr(Point),
+	focusRev: Schema.Int,
+	reveal: Schema.NullOr(Schema.Struct({ index: Schema.Int, rev: Schema.Int })),
 })
 type FolderPreviewModel = typeof FolderPreviewModel.Type
 
-const FolderPreviewDef = Html.component({
+const FolderPreviewDef = UI.core({
 	name: "FolderPreview",
 	model: FolderPreviewModel,
 	message: FolderPreviewMessage,
 })
-
-type H = Component.Helper<typeof FolderPreviewDef>
-
-const QueryInput = Html.ref("FolderPreview.query", "input")
-const Row = Html.ref("FolderPreview.row", "button")
 
 /**
  * How long the card stays once the pointer has left it and the header: long enough to cross the gap
@@ -121,22 +109,6 @@ const open = (id: TabId) => send(ShellCommand.cases.SelectTab.make({ id }))
 /** Whether the open card has yet to take the keyboard, which it does once. */
 const taking = (model: FolderPreviewModel) => !model.keyboard && openOf(model.browser) !== null
 const takeKeyboard = send(ShellCommand.cases.TakeOverlayKeyboard.make({}))
-const focusQuery = HtmlCommand.focus(QueryInput, silent)
-
-const PreviewRow = (h: H, tab: Tab, at: number, highlighted: boolean) =>
-	h.button
-		.ref(Row.at(String(at)))
-		.class("fp-row", highlighted && "highlighted")
-		.attrs({
-			id: `fp-row-${at}`,
-			role: "option",
-			"aria-selected": ariaFlag(highlighted),
-			title: tab.url,
-			tabindex: "-1",
-		})
-		.on("pointerenter", ({ x, y }) => FolderPreviewMessage.HoveredRow({ index: at, at: { x, y } }))
-		.on("click", FolderPreviewMessage.ClickedRow({ id: tab.id }))
-		.children(Favicon(h, tab), h.span.class("fp-title").children(titleOf(tab)))
 
 const FolderPreviewNoDeps = FolderPreviewDef.make({
 	init: () => ({
@@ -147,6 +119,8 @@ const FolderPreviewNoDeps = FolderPreviewDef.make({
 		query: "",
 		highlighted: 0,
 		pointer: null,
+		focusRev: 0,
+		reveal: null,
 	}),
 	update: {
 		ChangedBrowserState: ($, { state }) => {
@@ -174,6 +148,7 @@ const FolderPreviewNoDeps = FolderPreviewDef.make({
 					query: "",
 					highlighted: 0,
 					pointer: null,
+					reveal: null,
 				})
 			}
 			return was !== null
@@ -186,10 +161,14 @@ const FolderPreviewNoDeps = FolderPreviewDef.make({
 		// On the card, it takes the keyboard from wherever it was, once, and its field has it.
 		EnteredCard: ($) =>
 			taking($.model)
-				? $.evolve({ hovered: true, keyboard: true }).run(takeKeyboard).run(focusQuery)
+				? $.evolve({ hovered: true, keyboard: true, focusRev: $.model.focusRev + 1 }).run(
+						takeKeyboard,
+					)
 				: $.evolve({ hovered: true }),
 		PressedQuery: ($) =>
-			taking($.model) ? $.evolve({ keyboard: true }).run(takeKeyboard).run(focusQuery) : $.model,
+			taking($.model)
+				? $.evolve({ keyboard: true, focusRev: $.model.focusRev + 1 }).run(takeKeyboard)
+				: $.model,
 		LeftPreview: ($) => $.evolve({ hovered: false }).run(WaitToClose.make({})),
 		CompletedWaitToClose: ($) =>
 			openOf($.model.browser) !== null && !$.model.hovered ? $.run(closeOverlay) : $.model,
@@ -203,9 +182,10 @@ const FolderPreviewNoDeps = FolderPreviewDef.make({
 			const step = (by: number) => {
 				if (rows.length === 0) return $.model
 				const highlighted = ($.model.highlighted + by + rows.length) % rows.length
-				return $.evolve({ highlighted }).run(
-					HtmlCommand.scrollIntoView(Row.at(String(highlighted)), silent, { block: "nearest" }),
-				)
+				return $.evolve({
+					highlighted,
+					reveal: { index: highlighted, rev: ($.model.reveal?.rev ?? 0) + 1 },
+				})
 			}
 			return Match.value(key).pipe(
 				Match.when("Escape", () => $.run(closeOverlay)),
@@ -268,70 +248,46 @@ const FolderPreviewNoDeps = FolderPreviewDef.make({
 		const leaving = openOf(model.browser) === null
 		const browser = shownOf(model)
 		const preview = openOf(browser)
-		if (browser === null || preview === null) return h.div
-		const rows = rowsOf(model)
-		const name = browser.folders.find((each) => each.id === preview.folder)?.name ?? "Folder"
-		return h.div.class(leaving && NativeClass.leaving).children(
-			h.div
-				.class("fp-outside")
-				.on("pointerdown", FolderPreviewMessage.PressedOutside())
-				.on("pointerenter", FolderPreviewMessage.LeftPreview()),
-			h.button
-				.class("fp-anchor")
-				.attrs({ "aria-label": `Open ${name}`, tabindex: "-1" })
-				.on("pointerenter", FolderPreviewMessage.EnteredPreview())
-				.on("pointerleave", FolderPreviewMessage.LeftPreview())
-				.on("click", FolderPreviewMessage.ClickedFolder())
-				.on("contextmenu", ({ x, y }) => FolderPreviewMessage.RightClickedFolder({ x, y }), {
-					preventDefault: true,
+		const openNow = browser !== null && preview !== null
+		const rows = openNow ? rowsOf(model) : []
+		const name = openNow
+			? (browser.folders.find((each) => each.id === preview.folder)?.name ?? "Folder")
+			: ""
+		return h
+			.extension(FolderPreviewOverlay, {
+				open: openNow,
+				leaving: openNow && leaving,
+				name,
+				query: model.query,
+				highlighted: model.highlighted,
+				focusRev: model.focusRev,
+				reveal: openNow && !leaving ? model.reveal : null,
+				rows: rows.map((tab) => {
+					const title = titleOf(tab)
+					return {
+						id: tab.id,
+						title,
+						url: tab.url,
+						favicon: tab.favicon,
+						letter: firstGlyph(title).toUpperCase(),
+					}
 				}),
-			h.div
-				.class(NativeClass.folderPreview)
-				.attrs({ role: "dialog", "aria-label": name, "data-rows": String(rows.length) })
-				.attr("inert", leaving ? "" : undefined)
-				.on("pointerenter", FolderPreviewMessage.EnteredCard())
-				.on("pointerleave", FolderPreviewMessage.LeftPreview())
-				.children(
-					h.div.class("fp-search").children(
-						Icon(h, "search"),
-						h.input
-							.ref(QueryInput)
-							.attrs({
-								type: "text",
-								role: "combobox",
-								"aria-label": `Search ${name}`,
-								"aria-autocomplete": "list",
-								"aria-expanded": "true",
-								"aria-controls": "fp-rows",
-								"aria-activedescendant":
-									rows.length === 0 ? undefined : `fp-row-${model.highlighted}`,
-								placeholder: "Search…",
-								spellcheck: "false",
-								autocomplete: "off",
-							})
-							.value(model.query)
-							.on("pointerdown", FolderPreviewMessage.PressedQuery())
-							.on("input", ({ value }) => FolderPreviewMessage.TypedQuery({ value }))
-							.on(
-								"keydown",
-								({ key, composing }) =>
-									isPreviewKey(key) && !composing
-										? FolderPreviewMessage.PressedKey({ key })
-										: undefined,
-								{ preventDefault: true },
-							),
-					),
-					rows.length === 0
-						? model.query !== "" &&
-								h.div.class("fp-empty").children("No tabs matching that search 🤔")
-						: h.div
-								.class("fp-rows")
-								.attrs({ id: "fp-rows", role: "listbox", "aria-label": `Tabs in ${name}` })
-								.children(
-									rows.map((tab, at) => PreviewRow(h, tab, at, at === model.highlighted)),
-								),
-				),
-		)
+			})
+			.on("pressOutside", () => FolderPreviewMessage.PressedOutside())
+			.on("leavePreview", () => FolderPreviewMessage.LeftPreview())
+			.on("enterPreview", () => FolderPreviewMessage.EnteredPreview())
+			.on("clickFolder", () => FolderPreviewMessage.ClickedFolder())
+			.on("rightClickFolder", ({ x, y }) => FolderPreviewMessage.RightClickedFolder({ x, y }))
+			.on("enterCard", () => FolderPreviewMessage.EnteredCard())
+			.on("pressQuery", () => FolderPreviewMessage.PressedQuery())
+			.on("inputQuery", ({ value }) => FolderPreviewMessage.TypedQuery({ value }))
+			.on("keyQuery", ({ key }) =>
+				isPreviewKey(key)
+					? FolderPreviewMessage.PressedKey({ key })
+					: FolderPreviewMessage.EnteredPreview(),
+			)
+			.on("hoverRow", ({ index, x, y }) => FolderPreviewMessage.HoveredRow({ index, at: { x, y } }))
+			.on("clickRow", ({ id }) => FolderPreviewMessage.ClickedRow({ id: TabId.make(id) }))
 	},
 })
 

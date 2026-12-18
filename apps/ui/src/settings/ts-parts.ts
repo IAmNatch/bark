@@ -1,0 +1,104 @@
+/**
+ * Tessera parts shared by Settings pages (`UI.core`): a scrolling page, a titled card group, a justified
+ * property row, a switch, a segmented choice group, and an action button.
+ */
+import {
+	type ActionId,
+	actionAvailable,
+	actionOf,
+	actionTitle,
+	type BrowserState,
+	type Profile,
+} from "@bark/protocol"
+import type { View } from "@effect/ui"
+import type { IconName, UI } from "@mapletechlabs/tessera"
+import { shortcutText } from "../keys.ts"
+import { capsOf } from "../tessera/primitives.ts"
+
+export type SettingsH<M> = View.WithTags<M, unknown, UI.Subset<UI.CoreKey>>
+
+export const activeProfileOf = (browser: BrowserState): Profile | undefined =>
+	browser.profiles.find((each) => each.id === browser.activeProfileId)
+
+/** The scrolling column a Settings page's groups sit in. */
+export const TsPage = <M>(h: SettingsH<M>) => h.scroll.inset("page")
+
+/** A titled (or untitled) Settings section with its bordered card of rows. */
+export const TsGroup = <M, R = never>(
+	h: SettingsH<M>,
+	title: string | null,
+	rows: ReadonlyArray<UI.NoTextInput<M, R>>,
+) =>
+	h.section
+		.style("sidebar")
+		.title(title ?? undefined)
+		.children(h.frame.surface("card").children(...rows))
+
+/** One row inside a Settings card: label and optional detail on the left, controls on the right. */
+export const TsRow = <M, R = never>(
+	h: SettingsH<M>,
+	label: string,
+	detail: string | null,
+	...controls: ReadonlyArray<UI.NoTextInput<M, R>>
+) =>
+	h.property
+		.style("justified")
+		.label(label)
+		.description(detail ?? undefined)
+		.children(...controls)
+
+/** A gliding switch control for a boolean setting. */
+export const TsSwitch = <M>(
+	h: SettingsH<M>,
+	label: string,
+	on: boolean,
+	message: (checked: boolean) => M,
+	disabled = false,
+) =>
+	h.toggle
+		.style("switch")
+		.label(label)
+		.checked(on)
+		.disabled(disabled)
+		.on("change", ({ checked }) => message(checked))
+
+/** A segmented radio group for choosing one of several values. */
+export const TsSegmented = <M, A extends string>(
+	h: SettingsH<M>,
+	label: string,
+	choices: ReadonlyArray<{ readonly value: A; readonly label: string; readonly icon?: IconName }>,
+	selected: A,
+	message: (value: A) => M,
+) =>
+	h.choiceGroup
+		.style("segmented")
+		.label(label)
+		.labelHidden()
+		.options(choices)
+		.selected([selected])
+		.on("change", ({ selected: picked }) => {
+			const match = choices.find((each) => each.value === picked[0])
+			return match === undefined ? undefined : message(match.value)
+		})
+
+/** A button that runs one of the browser's actions, dimmed while the action can do nothing. */
+export const TsActionButton = <M>(
+	h: SettingsH<M>,
+	browser: BrowserState,
+	id: ActionId,
+	message: (id: ActionId) => M,
+	label = actionTitle(actionOf(id), browser),
+	primary = false,
+) =>
+	h.button
+		.variant(primary ? "primary" : "secondary")
+		.disabled(!actionAvailable(id, browser))
+		.label(label)
+		.on("press", () => message(id))
+
+/** Keyboard shortcut caps shown beside a Settings control. */
+export const TsShortcut = <M>(h: SettingsH<M>, shortcut: string, mac: boolean) =>
+	h.stack
+		.axis("horizontal")
+		.density("tight")
+		.children(...capsOf(shortcutText(shortcut, mac)).map((cap) => h.text.role("kbd").children(cap)))

@@ -14,14 +14,12 @@ import {
 	ShellCommand,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Schema } from "effect"
 import { bytes } from "../download-text.ts"
-import { Icon } from "../Icon.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
-import { activeProfileOf, Group, Page, Row, Segmented, Switch } from "./parts.ts"
 import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
-import { settingsPart } from "./part.ts"
+import { activeProfileOf, TsGroup, TsPage, TsRow, TsSegmented, TsSwitch } from "./ts-parts.ts"
 
 /** What of browsing a switch in Settings ▸ Privacy forgets. */
 const ClearKind = Schema.Literals(["history", "cookies", "cache", "downloads"])
@@ -53,7 +51,7 @@ const PrivacyModel = Schema.Struct({
 })
 type PrivacyModel = typeof PrivacyModel.Type
 
-const PrivacyDef = Html.component({
+const PrivacyDef = UI.core({
 	name: "PrivacySettings",
 	props: BrowserState,
 	model: PrivacyModel,
@@ -128,63 +126,66 @@ const BrowsingDataGroup = (h: H, browser: BrowserState, model: PrivacyModel) => 
 	const { clearing } = model
 	const foot =
 		model.clearStep === "Confirming"
-			? h.div.attrs(settingsPart("settings-group-foot", { "clear-foot": true })).children(
-					h.span
-						.attrs(settingsPart("settings-row-detail"))
-						.attr("role", "status")
-						.children(clearSummary(clearing)),
-					h.span.attrs(settingsPart("settings-confirm")).children(
+			? h.stack
+					.axis("horizontal")
+					.align("center")
+					.children(
+						h.banner.tone("neutral").description(clearSummary(clearing)),
+						h.stack
+							.axis("horizontal")
+							.density("tight")
+							.children(
+								h.button
+									.variant("danger")
+									.label("Clear")
+									.on("press", PrivacyMessage.ClickedConfirmClear()),
+								h.button
+									.variant("ghost")
+									.label("Cancel")
+									.on("press", PrivacyMessage.ClickedCancelClear()),
+							),
+					)
+			: h.stack
+					.axis("horizontal")
+					.align("center")
+					.children(
+						model.clearStep === "Cleared" && h.badge.icon("check").label("Cleared"),
 						h.button
-							.attrs(settingsPart("settings-button", { danger: true }))
-							.on("click", PrivacyMessage.ClickedConfirmClear())
-							.children("Clear"),
-						h.button
-							.attrs(settingsPart("settings-button", { quiet: true }))
-							.on("click", PrivacyMessage.ClickedCancelClear())
-							.children("Cancel"),
-					),
-				)
-			: h.div.attrs(settingsPart("settings-group-foot", { "clear-foot": true })).children(
-					model.clearStep === "Cleared" &&
-						h.span
-							.attrs(settingsPart("settings-status"))
-							.attr("role", "status")
-							.children(Icon(h, "check"), "Cleared"),
-					h.button
-						.attrs(settingsPart("settings-button", { destructive: true }))
-						.disabled(!clearsAnything(clearing))
-						.on("click", PrivacyMessage.ClickedClear())
-						.children("Clear browsing data…"),
-				)
-	return h.section.attrs(settingsPart("settings-group")).children(
-		h.h3.attrs(settingsPart("settings-group-title")).children("Clear browsing data"),
-		h.p
-			.attrs(settingsPart("settings-intro"))
-			.children(`Only data in ${profile?.name ?? "this profile"} will be cleared.`),
-		h.div.attrs(settingsPart("settings-card")).children(
-			Row(
-				h,
-				"Time range",
-				null,
-				Segmented(
+							.variant("secondary")
+							.destructive()
+							.disabled(!clearsAnything(clearing))
+							.label("Clear browsing data…")
+							.on("press", PrivacyMessage.ClickedClear()),
+					)
+	return h.section
+		.style("sidebar")
+		.title("Clear browsing data")
+		.children(
+			h.text.tone("muted").children(`Only data in ${profile?.name ?? "this profile"} will be cleared.`),
+			h.frame.surface("card").children(
+				TsRow(
 					h,
 					"Time range",
-					CLEAR_RANGES.map((range) => ({ value: range, label: clearRangeLabel(range) })),
-					clearing.range,
-					(range) => PrivacyMessage.ClickedClearRange({ range }),
+					null,
+					TsSegmented(
+						h,
+						"Time range",
+						CLEAR_RANGES.map((range) => ({ value: range, label: clearRangeLabel(range) })),
+						clearing.range,
+						(range) => PrivacyMessage.ClickedClearRange({ range }),
+					),
+				),
+				...CLEAR_KINDS.map(({ kind, label, detail }) =>
+					TsRow(
+						h,
+						label,
+						detail(clearing.range),
+						TsSwitch(h, label, clearing[kind], () => PrivacyMessage.ClickedClearKind({ kind })),
+					),
 				),
 			),
-			...CLEAR_KINDS.map(({ kind, label, detail }) =>
-				Row(
-					h,
-					label,
-					detail(clearing.range),
-					Switch(h, label, clearing[kind], PrivacyMessage.ClickedClearKind({ kind })),
-				),
-			),
-		),
-		foot,
-	)
+			foot,
+		)
 }
 
 const numberFormat = new Intl.NumberFormat("en-US")
@@ -207,45 +208,38 @@ const blockingListDetail = (list: BlockingSubscription, updating: boolean): stri
 const BlockingGroup = (h: H, browser: BrowserState) => {
 	const { contentBlocking: blocking } = browser
 	const anyList = blocking.subscriptions.some((list) => list.enabled)
-	return Group(h, "Ads and trackers", [
-		Row(
+	return TsGroup(h, "Ads and trackers", [
+		TsRow(
 			h,
 			"Block ads and trackers",
 			blocking.enabled
 				? `Blocks requests to ad and tracker domains on every site, with ${numberFormat.format(blocking.rules)} rules. Pause it for a site in its site controls.`
 				: "Pages load everything they ask for.",
-			Switch(
-				h,
-				"Block ads and trackers",
-				blocking.enabled,
-				PrivacyMessage.ClickedContentBlocking({ enabled: !blocking.enabled }),
+			TsSwitch(h, "Block ads and trackers", blocking.enabled, (enabled) =>
+				PrivacyMessage.ClickedContentBlocking({ enabled }),
 			),
 		),
 		...(blocking.enabled
 			? [
 					...blocking.subscriptions.map((list) =>
-						Row(
+						TsRow(
 							h,
 							list.name,
 							blockingListDetail(list, blocking.updating),
-							Switch(
-								h,
-								list.name,
-								list.enabled,
-								PrivacyMessage.ClickedBlockingList({ id: list.id, enabled: !list.enabled }),
+							TsSwitch(h, list.name, list.enabled, (enabled) =>
+								PrivacyMessage.ClickedBlockingList({ id: list.id, enabled }),
 							),
 						),
 					),
-					Row(
+					TsRow(
 						h,
 						"Update lists",
 						"Bark updates enabled lists from their publishers when they’re a day old at launch or a week old while Bark runs.",
 						h.button
-							.attrs(settingsPart("settings-button"))
-							.attr("type", "button")
+							.variant("secondary")
 							.disabled(!anyList || blocking.updating)
-							.on("click", PrivacyMessage.ClickedUpdateBlockingLists())
-							.children(blocking.updating ? "Updating…" : "Update Now"),
+							.label(blocking.updating ? "Updating…" : "Update Now")
+							.on("press", PrivacyMessage.ClickedUpdateBlockingLists()),
 					),
 				]
 			: []),
@@ -254,27 +248,20 @@ const BlockingGroup = (h: H, browser: BrowserState) => {
 
 /** Whether usage is shared, and the policy that says what that means. */
 const UsageGroup = (h: H, browser: BrowserState) =>
-	Group(h, "Usage data", [
-		Row(
+	TsGroup(h, "Usage data", [
+		TsRow(
 			h,
 			"Share anonymous usage",
 			"Bark reports feature use, tab counts and errors under a random ID. Reports exclude page addresses, file paths and what you type. When off, Bark only sends a daily open count with a new random ID.",
-			Switch(
-				h,
-				"Share anonymous usage",
-				browser.usageSharing,
-				PrivacyMessage.ClickedUsageSharing({ enabled: !browser.usageSharing }),
+			TsSwitch(h, "Share anonymous usage", browser.usageSharing, (enabled) =>
+				PrivacyMessage.ClickedUsageSharing({ enabled }),
 			),
 		),
-		Row(
+		TsRow(
 			h,
 			"Privacy policy",
 			"See what Bark shares and what stays on this computer.",
-			h.button
-				.attrs(settingsPart("settings-button"))
-				.attr("type", "button")
-				.on("click", PrivacyMessage.ClickedPrivacyPolicy())
-				.children("Read"),
+			h.button.variant("secondary").label("Read").on("press", PrivacyMessage.ClickedPrivacyPolicy()),
 		),
 	])
 
@@ -288,20 +275,18 @@ const storageNames = {
 
 const StorageGroup = (h: H, { websiteStorage: store }: BrowserState, shown: number) => {
 	if (!store) return null
-	return Group(h, "Website storage", [
-		Row(
+	return TsGroup(h, "Website storage", [
+		TsRow(
 			h,
 			"Saved by Bark",
 			"Encrypted copies of local storage for this profile.",
-			h.span
-				.attrs(settingsPart("settings-row-detail"))
-				.children(`${bytes(store.mirrorBytes)} of ${bytes(store.budget)}`),
+			h.text.tone("muted").children(`${bytes(store.mirrorBytes)} of ${bytes(store.budget)}`),
 		),
-		shown > 0 && !store.locations.length && Row(h, "No website storage observed", null, null),
+		shown > 0 && !store.locations.length && TsRow(h, "No website storage observed", null),
 		...store.locations
 			.slice(0, shown)
 			.map(({ origin, engine, kinds, usage, quota, partition, persisted }) =>
-				Row(
+				TsRow(
 					h,
 					origin + " · " + engine,
 					[
@@ -315,29 +300,19 @@ const StorageGroup = (h: H, { websiteStorage: store }: BrowserState, shown: numb
 							: []),
 						...(persisted ? ["Persistent"] : []),
 					].join(" · ") || "Site data",
-					usage !== undefined
-						? h.span
-								.attrs(settingsPart("settings-row-detail"))
-								.children(
-									`~${bytes(usage)}${quota !== undefined ? " of " + bytes(quota) : ""}`,
-								)
-						: null,
+					usage !== undefined &&
+						h.text
+							.tone("muted")
+							.children(`~${bytes(usage)}${quota !== undefined ? " of " + bytes(quota) : ""}`),
 				),
 			),
 		(!shown || shown < store.locations.length) &&
 			h.button
-				.attrs(settingsPart("settings-button"))
-				.on("click", PrivacyMessage.ClickedStorage())
-				.children(shown ? "Show more sites" : "Show site storage"),
+				.variant("secondary")
+				.label(shown ? "Show more sites" : "Show site storage")
+				.on("press", PrivacyMessage.ClickedStorage()),
 	])
 }
-
-const Privacy = (h: H, browser: BrowserState, model: PrivacyModel) => [
-	BlockingGroup(h, browser),
-	UsageGroup(h, browser),
-	BrowsingDataGroup(h, browser, model),
-	StorageGroup(h, browser, model.storageShown),
-]
 
 export const PrivacySettings = PrivacyDef.make({
 	init: () => ({ storageShown: 0, clearing: DEFAULT_BROWSING_DATA, clearStep: "Choosing" as const }),
@@ -384,5 +359,11 @@ export const PrivacySettings = PrivacyDef.make({
 		ClickedCancelClear: ($) => evolve($, { clearStep: "Choosing" }),
 	},
 	subscriptions: () => [sheetSignals((signal) => PrivacyMessage.Signaled({ signal }))],
-	view: (h, model) => Page(h).children(Privacy(h, h.props, model)),
+	view: (h, model) =>
+		TsPage(h).children(
+			BlockingGroup(h, h.props),
+			UsageGroup(h, h.props),
+			BrowsingDataGroup(h, h.props, model),
+			StorageGroup(h, h.props, model.storageShown),
+		),
 }).pipe(Component.provide(SendShellCommand.layer))

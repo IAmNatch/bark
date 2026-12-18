@@ -1,10 +1,7 @@
 import type { BrowserState } from "@bark/protocol"
-import { sheetStyle } from "./Sheets.ts"
-import { pageStyle } from "./SettingsPages.ts"
 import { popoverStyle } from "./Popovers.ts"
 import { cardStyle } from "./Cards.ts"
 import { folderPreviewStyle } from "./FolderPreview.ts"
-import { settingsStyle } from "./Settings.ts"
 import { splitDragStyle } from "./SplitDrag.ts"
 import { welcomeStyle } from "./Welcome.ts"
 import { importStyle } from "./Imports.ts"
@@ -15,7 +12,6 @@ import { littleMoveStyle } from "./LittleMove.ts"
 import type { Node } from "./Host.ts"
 import { INHERITED, nativeStyle, type ShellStyle } from "./Styles.ts"
 import { always, cascade, type Part, rule, type Rule, where } from "./rules.ts"
-import { isPalettePart, type PalettePart, type PaletteRecipes, sheetOf } from "../palette-part.ts"
 import { numberRow, type SurfaceControlAction } from "./Wire.ts"
 import { tesseraLayer, tesseraStyle, tesseraText } from "./TesseraStyles.ts"
 
@@ -36,10 +32,6 @@ const button: ShellStyle = {
 	hover: "key",
 	press: "line",
 }
-// A sheet in the palette colour under the palette's shadow: the palette and what borrows it.
-const card: ShellStyle = { background: "palette", radius: 14, shadow: "palette", padding: 10, gap: 6 }
-// A small heading over a group of rows.
-const eyebrow: ShellStyle = { foreground: "muted", size: 11, weight: 600 }
 // These recipes are shared by every row. Compile once, including across resizes.
 const buttonAttrs = nativeStyle(button, false)
 const recipes = new Map<string, ReturnType<typeof nativeStyle>>()
@@ -48,20 +40,6 @@ function group(names: string, style: ShellStyle) {
 	for (const name of names.split(" ")) recipes.set(name, attrs)
 }
 group("spacer", { expand: true })
-const PALETTE_FIELD = 52
-// The command palette's parts. The Archive and the shortcuts sheet borrow its field, rows and headings.
-const paletteRecipes: PaletteRecipes<Record<string, string>> = {
-	"palette-field": nativeStyle({ ...row, gap: 12, height: PALETTE_FIELD, inset: [0, 16, 0, 16] }, false),
-	// 2 above, 8 at the sides and below, under a 1 point rule drawn inside the box.
-	"palette-results": nativeStyle({ inset: [3, 8, 8, 8] }, false),
-	"palette-heading": nativeStyle({ ...eyebrow, tracking: 0.22, inset: [10, 10, 4, 10] }, false),
-	"palette-row": nativeStyle(
-		{ ...row, gap: 12, height: 40, inset: [0, 10, 0, 10], radius: 9, size: 14 },
-		false,
-	),
-	// One line of inline content: its words, then the glyph a mod's view row ends with.
-	"palette-keys": nativeStyle({ ...row, gap: 3 }, false),
-}
 group("new-menu-title", { expand: true })
 // The plus menu, from the `.new-menu-*` rules: always dark, whatever the theme's scheme.
 group("new-menu-row", { ...row, gap: 12, height: 38, inset: [0, 10, 0, 10], radius: 9, weight: 600 })
@@ -93,15 +71,12 @@ export function panelStyle(
 		littleMoveStyle(n, a, size, state)
 	} else if (view !== "mod") {
 		if (!switcherStyle(n, a, size)) {
-			settingsStyle(n, a, size, state)
-			sheetStyle(n, a, size)
 			popoverStyle(n, a, size, state)
 			cardStyle(n, a, size, state)
 			folderPreviewStyle(n, a, size, state)
 			peekLittleStyle(n, a, size, state)
 			linkPreviewStyle(n, a, size, state)
 			if (view === undefined) littleMoveStyle(n, a, size, state)
-			pageStyle(n, a, size)
 		}
 	}
 	// CSS hands colour and font down the tree. A part keeps what a recipe of its own set and
@@ -138,8 +113,7 @@ function partStyle(n: Node, a: Attributes, size: Size, state: BrowserState | nul
 		at(a, 0, 0)
 		full(a)
 		if (tesseraLayer(n, a)) return
-		if (!n.children.length || has("leaving") || (n.part === "palette-layer" && !n.in("open")))
-			a.hidden = "1"
+		if (!n.children.length || has("leaving")) a.hidden = "1"
 		return
 	}
 	if (splitDragStyle(n, a, w, h, state)) return
@@ -149,9 +123,8 @@ function partStyle(n: Node, a: Attributes, size: Size, state: BrowserState | nul
 	}
 	cascade(PARTS, partOf(n, size, state, true), a)
 	const plain = partOf(n, size, state, false)
-	cascade(PALETTE, plain, a)
 	cascade(NEW_MENU, plain, a)
-	tesseraStyle(n, a, size)
+	tesseraStyle(n, a, size, state)
 }
 
 type Attributes = Record<string, string>
@@ -190,21 +163,10 @@ const partOf = (
 const part = rule<PanelPart, Attributes>
 const every = always<PanelPart, Attributes>
 const on = where<PanelPart, Attributes>
-/** Whether it is the palette part `name`, in every one of `states`. */
-const is =
-	(name: PalettePart, ...states: ReadonlyArray<string>) =>
-	({ n }: PanelPart) =>
-		n.part === name && states.every((state) => n.in(state))
-/** Whether the part it is in is the palette part `name`, in every one of `states`. */
-const under =
-	(name: PalettePart, ...states: ReadonlyArray<string>) =>
-	({ n }: PanelPart) =>
-		n.parent?.part === name && states.every((state) => n.parent?.in(state) === true)
 const both =
 	(...tests: ReadonlyArray<(part: PanelPart) => boolean>) =>
 	(part: PanelPart) =>
 		tests.every((test) => test(part))
-const icon = ({ has }: PanelPart) => has("icon")
 const style = (a: Attributes, s: ShellStyle) => Object.assign(a, nativeStyle(s, false))
 const at = (a: Attributes, x: number, y: number) =>
 	Object.assign(a, { absolute: "1", left: String(x), top: String(y) })
@@ -220,8 +182,7 @@ const pivot = (a: Attributes, x: number, y: number) => {
 /** The surfaces' own rules, from the web's: buttons, key caps, rows picked, the palette's box and fields. */
 const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 	part("button:not(.icon-button):not(.mod-expand)", buttonAttrs),
-	every(({ n, classes }, a) => {
-		if (isPalettePart(n.part)) Object.assign(a, paletteRecipes[n.part])
+	every(({ classes }, a) => {
 		for (const name of classes) {
 			const recipe = recipes.get(name)
 			if (recipe) Object.assign(a, recipe)
@@ -257,27 +218,6 @@ const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 		at(a, 0, 0)
 		full(a)
 	}),
-	on(is("palette-backdrop"), (_, a) => {
-		at(a, 0, 0)
-		full(a)
-		a.fill = "scrim"
-	}),
-	// `Settings.ts` sizes and places the Settings sheet.
-	on(({ n }) => n.part === "palette" && sheetOf(n.attrs) === "settings", { panel: "1" }),
-	on(
-		({ n }) => n.part === "palette" && sheetOf(n.attrs) !== "settings",
-		({ n, w, h }, a) => {
-			// 18% of the window down, and as tall as what it lists, up to a limit its borrowers raise.
-			const width = Math.max(1, Math.min(640, w - 48))
-			const sheet = sheetOf(n.attrs)
-			const limit = sheet === "shortcuts" ? 640 : 520
-			style(a, { ...card, padding: 0, gap: 0, radius: 18, width })
-			a.panel = "1"
-			at(a, (w - width) / 2, h * 0.18)
-			a.maxHeight = String(Math.max(1, Math.min(limit, h * 0.82 - 24)))
-			a.clip = "1"
-		},
-	),
 	// `.new-menu`: its right edge 22 past the plus's middle, kept 8 inside the window, and its
 	// arrow's tip 4 above the plus. The web never moves it down, so neither does this.
 	part(".new-menu", ({ n, w, h, state }, a) => {
@@ -324,8 +264,7 @@ const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 			return
 		}
 		const plain = n.parent?.has("find-bar")
-		if (plain || n.parent?.part === "palette-field" || attr("autocomplete") === "username")
-			a.autofocus = "1"
+		if (plain || attr("autocomplete") === "username") a.autofocus = "1"
 		if (tag === "textarea") style(a, { background: "key", padding: 8 })
 		else if (!plain) style(a, { background: "key", inset: [8, 7, 8, 7] })
 		else style(a, { inset: [8, 0, 8, 0] })
@@ -335,84 +274,6 @@ const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 /** The plus menu's own colours (`.new-menu`): light text on a dark card in every theme. */
 const NEW_MENU_WIDTH = 248
 const NEW_MENU_TEXT = "#fbf3ee"
-
-/**
- * The command palette's parts: the query in its own larger type, the results under a rule, and rows whose
- * title, detail and hint share the line.
- */
-const PALETTE: ReadonlyArray<Rule<PanelPart, Attributes>> = [
-	// The field's input: the field's full height, with no box of its own.
-	on(
-		both(({ tag }) => tag === "input", under("palette-field")),
-		(_, a) => {
-			// Rune sets a field's line at the top of its box, so the padding centres it.
-			const pad = (PALETTE_FIELD - 17 * 1.3) / 2
-			for (const side of ["right", "left"]) delete a["padding-" + side]
-			style(a, {
-				height: PALETTE_FIELD,
-				size: 17,
-				weight: 400,
-				tracking: -0.17,
-				inset: [pad, 0, pad, 0],
-			})
-			delete a.fill
-			Object.assign(a, {
-				caret: "ink-accent",
-				selection: "ink-accent",
-				selectionInk: "ink-palette",
-				placeholderInk: "ink-muted",
-			})
-		},
-	),
-	// It scrolls with 8 of room at its ends, under a rule. Empty, it and its rule are not drawn.
-	on(is("palette-results"), ({ n }, a) => {
-		Object.assign(a, { scroll: "1", scrollMargin: "8", ruleTop: "ink-line", shrink: "1" })
-		if (!n.children.length) a.hidden = "1"
-	}),
-	// A row reports where it is with its click, where a picked extension's popup hangs from.
-	on(is("palette-row"), { anchor: "1" }),
-	on(is("palette-row", "highlighted"), {
-		fill: "ink-accent+ink-palette@0.16",
-		ring: "ink-accent@0.15",
-		ringWidth: "1",
-	}),
-	// The field is muted and its input is not: only the glyph takes the field's colour.
-	on(both(icon, under("palette-field")), { color: "ink-muted" }),
-	on(both(under("palette-row", "highlighted"), icon), { color: "ink-text" }),
-	on(
-		both(icon, under("palette-row"), ({ n }) => n.parent?.in("highlighted") !== true),
-		{
-			color: "ink-muted",
-		},
-	),
-	// It keeps its width, up to 62% of the row inside its padding and the list's.
-	on(both(is("palette-title"), under("palette-row")), ({ w }, a) =>
-		Object.assign(a, { maxWidth: String((Math.min(640, w - 48) - 36) * 0.62), clip: "1" }),
-	),
-	on(
-		both(
-			({ has }) => has("icon") || has("favicon"),
-			(p) => under("palette-row")(p) || under("palette-field")(p) || p.inside("new-menu-row"),
-		),
-		{ width: "18", height: "18" },
-	),
-	// A row's key caps: a size up from the other surfaces' caps, with an edge and a lip.
-	on(
-		both(({ tag }) => tag === "kbd", under("palette-keys")),
-		({ n }, a) => {
-			style(a, { height: 22, inset: [0, 5, 0, 5], radius: 6, size: 12 })
-			const on = n.parent?.parent?.in("highlighted") === true
-			Object.assign(a, {
-				minWidth: "22",
-				fill: on ? "ink-card" : "ink-text@0.04",
-				color: on ? "ink-text" : "ink-muted",
-				ring: "ink-line",
-				ringWidth: "1",
-				lip: "ink-line",
-			})
-		},
-	),
-]
 
 /** The plus menu's rows (`.new-menu-*`). The pointer and the arrow keys both move `highlighted`: no hover of its own. */
 const NEW_MENU: ReadonlyArray<Rule<PanelPart, Attributes>> = [
@@ -432,5 +293,12 @@ const NEW_MENU: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 		".new-menu-row.highlighted",
 		{ fill: "new-menu-hover" },
 		({ attr }) => attr("disabled") === undefined,
+	),
+	on(
+		both(
+			({ has }) => has("icon") || has("favicon"),
+			(p) => p.inside("new-menu-row"),
+		),
+		{ width: "18", height: "18" },
 	),
 ]

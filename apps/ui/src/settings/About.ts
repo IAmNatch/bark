@@ -10,12 +10,12 @@ import {
 	UpdateStatus,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Schema } from "effect"
 import { isMac, shortcutText } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
-import { ActionButton, Group, Page, Row, Switch } from "./parts.ts"
-import { settingsPart } from "./part.ts"
+import { BarkMark } from "../tessera/extensions.ts"
+import { TsActionButton, TsGroup, TsPage, TsRow, TsSwitch } from "./ts-parts.ts"
 
 const AboutMessage = UiSchema.TaggedEnum({
 	ClickedAction: { id: ActionId },
@@ -35,7 +35,7 @@ export const updateText = (update: UpdateState): string =>
 		Failed: ({ message }) => message,
 	})
 
-export const AboutSettings = Html.component({
+export const AboutSettings = UI.core({
 	name: "AboutSettings",
 	props: BrowserState,
 	model: Schema.Struct({}),
@@ -52,30 +52,28 @@ export const AboutSettings = Html.component({
 			const browser = h.props
 			const ready = UpdateStatus.guards.Ready(browser.update.status)
 			const shortcuts = shortcutOf("ShowShortcuts", browser.keyBindings)
-			return Page(h).children(
-				h.div
-					.attrs(settingsPart("settings-about"))
+			return TsPage(h).children(
+				h.stack
+					.axis("horizontal")
+					.density("relaxed")
+					.align("center")
 					.children(
-						h.span
-							.attrs(settingsPart("settings-about-mark"))
-							.children(h.span.class("mark").attr("aria-hidden", "true")),
-						h.div
-							.attrs(settingsPart("settings-about-text"))
+						h.extension(BarkMark, { surface: "about" }),
+						h.stack
+							.density("tight")
 							.children(
-								h.span.attrs(settingsPart("settings-about-name")).children("Bark"),
-								h.span
-									.attrs(settingsPart("settings-row-detail"))
-									.children(`Version ${browser.update.version}`),
+								h.heading.level("3").children("Bark"),
+								h.text.tone("muted").children(`Version ${browser.update.version}`),
 							),
 					),
 				supports(browser, "Updates") &&
-					Group(h, "Updates", [
-						Row(
+					TsGroup(h, "Updates", [
+						TsRow(
 							h,
 							"Software update",
 							updateText(browser.update),
 							ready
-								? ActionButton(
+								? TsActionButton(
 										h,
 										browser,
 										"RestartToUpdate",
@@ -83,9 +81,9 @@ export const AboutSettings = Html.component({
 										"Restart to update",
 										true,
 									)
-								: ActionButton(h, browser, "CheckForUpdates", clicked, "Check now"),
+								: TsActionButton(h, browser, "CheckForUpdates", clicked, "Check now"),
 						),
-						Row(
+						TsRow(
 							h,
 							"Beta updates",
 							ready
@@ -93,35 +91,35 @@ export const AboutSettings = Html.component({
 								: browser.betaUpdates
 									? "Turn off to switch back when a newer stable version is available."
 									: "Try new features early. Beta versions may be less reliable.",
-							Switch(
+							TsSwitch(
 								h,
 								"Beta updates",
 								browser.betaUpdates,
-								AboutMessage.ClickedBetaUpdates({ enabled: !browser.betaUpdates }),
+								(enabled) => AboutMessage.ClickedBetaUpdates({ enabled }),
 								updateBusy(browser.update.status),
 							),
 						),
 					]),
-				Group(h, "Help", [
-					Row(
+				TsGroup(h, "Help", [
+					TsRow(
 						h,
 						"Keyboard shortcuts",
 						shortcuts === null
 							? "Search all shortcuts."
 							: `Press ${shortcutText(shortcuts, isMac(browser))} to search all shortcuts.`,
-						ActionButton(h, browser, "ShowShortcuts", clicked, "Show"),
+						TsActionButton(h, browser, "ShowShortcuts", clicked, "Show"),
 					),
-					Row(
+					TsRow(
 						h,
 						"Welcome to Bark",
 						"Revisit the setup guide.",
-						ActionButton(h, browser, "ShowOnboarding", clicked, "Open…"),
+						TsActionButton(h, browser, "ShowOnboarding", clicked, "Open…"),
 					),
-					Row(
+					TsRow(
 						h,
 						"Intro",
 						"Play the opening animation with sound.",
-						ActionButton(h, browser, "PlayIntro", clicked, "Replay"),
+						TsActionButton(h, browser, "PlayIntro", clicked, "Replay"),
 					),
 				]),
 			)

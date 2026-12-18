@@ -404,7 +404,9 @@ it("shows one app icon check and moves it with the chosen artwork", async () => 
 	const { doc, patches, state, commands } = documentFixture("view=overlay", initial)
 	const selected = () => {
 		const items = projected(patches)
-		const checks = [...items.values()].filter((item) => item.attrs.part === "settings-app-icon-check")
+		const checks = [...items.values()].filter(
+			(item) => item.attrs.part === "ts-choiceGroup-check" && item.attrs.hidden === undefined,
+		)
 		expect(checks).toHaveLength(1)
 		const picture = [...items.values()].find((item) => item.children.includes(checks[0]!.id))!
 		return picture.children.map((id) => items.get(id)?.attrs.src).find(Boolean)
@@ -412,7 +414,7 @@ it("shows one app icon check and moves it with the chosen artwork", async () => 
 	try {
 		await waitFor(() => expect(doc.find("Gold")).toBeDefined())
 		const swatches = [...projected(patches).values()].filter(
-			(item) => item.attrs.part === "settings-theme-swatch",
+			(item) => item.attrs.part === "ts-item-themeSwatch",
 		)
 		expect(swatches.length).toBeGreaterThan(0)
 		for (const { attrs } of swatches) {
@@ -424,7 +426,7 @@ it("shows one app icon check and moves it with the chosen artwork", async () => 
 		await waitFor(() => expect(commands).toContainEqual({ _tag: "SetAppIcon", icon: "Gold" }))
 		state({ ...initial, appIcon: "Gold" })
 		await waitFor(() => expect(selected()).toBe("./app-icons/Gold.webp"))
-		expect(projected(patches).get(doc.find("settings-app-icon-hero")!)?.attrs).toMatchObject({
+		expect(projected(patches).get(doc.find("ts-image")!)?.attrs).toMatchObject({
 			width: "64",
 			height: "64",
 			src: "./app-icons/Gold.webp",
@@ -442,14 +444,14 @@ it("expands the download preview without moving its bottom edge or losing the cl
 	})
 	const card = () => projected(patches).get(doc.find("dl-card")!)!.attrs
 	try {
-		await waitFor(() => expect(doc.find("dl-show-all")).toBeDefined())
+		await waitFor(() => expect(doc.find("Show All")).toBeDefined())
 		const preview = card()
-		doc.input({ kind: "click", id: doc.find("dl-show-all")! })
+		doc.input({ kind: "click", id: doc.find("Show All")! })
 		await waitFor(() =>
 			expect(commands).toContainEqual({ _tag: "OpenDownloads", anchor: null, expanded: true }),
 		)
 		state({ ...testBrowser, overlay: { ...open, expanded: true } })
-		await waitFor(() => expect(doc.find("dl-header")).toBeDefined())
+		await waitFor(() => expect(doc.find("Open Folder")).toBeDefined())
 		expect(Number(card().width)).toBeGreaterThan(Number(preview.width))
 		expect(Number(card().top) + Number(card().height)).toBe(Number(preview.top) + Number(preview.height))
 		doc.input({ kind: "click", id: doc.find("Close")! })
@@ -467,10 +469,10 @@ it.each(["meta", "ctrl"])(
 			overlay: { _tag: "Feedback", sending: false, failed: false },
 		})
 		try {
-			await waitFor(() => expect(doc.find("feedback-details")).toBeDefined())
-			doc.input({ id: doc.find("feedback-field")!, kind: "input", value: "Sidebar width" })
+			await waitFor(() => expect(doc.find("Details")).toBeDefined())
+			doc.input({ id: doc.find("Title")!, kind: "input", value: "Sidebar width" })
 			await waitFor(() => expect(doc.find("Sidebar width")).toBeDefined())
-			const id = doc.find("feedback-details")!
+			const id = doc.find("Details")!
 			doc.input({ id, kind: "keydown", value: "Enter" })
 			expect(commands).toHaveLength(0)
 			doc.input({ id, kind: "keydown", value: "Enter", [modifier]: true })

@@ -16,32 +16,27 @@ import {
 	shortcutPriorityLabel,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { TextField, UI } from "@mapletechlabs/tessera"
 import { Schema } from "effect"
-import { Icon } from "../Icon.ts"
-import { isMac } from "../keys.ts"
+import { isMac, shortcutKeys } from "../keys.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
-import { Shortcut } from "../SheetControls.ts"
 import { shortcutMatches } from "../shortcut-list.ts"
-import { Group, Page, Row } from "./parts.ts"
-import { settingsPart } from "./part.ts"
-import { palettePart } from "../palette-part.ts"
-import { ariaFlag } from "../aria.ts"
+import { TsGroup, TsPage, TsRow } from "./ts-parts.ts"
 
 const ShortcutsMessage = UiSchema.TaggedEnum({
 	PressedShortcutSearch: {},
-	UpdatedShortcutQuery: { value: Schema.String },
+	ChangedShortcutQuery: TextField.ChangePayload.fields,
 	ClickedRecordShortcut: { id: ActionId },
 	ChangedShortcutPriority: { id: ActionId, priority: Schema.String },
 	ClickedResetShortcut: { id: Schema.NullOr(ActionId) },
 })
 
-const ShortcutsDef = Html.component({
+const ShortcutsDef = UI.core({
 	name: "ShortcutsSettings",
 	props: BrowserState,
 	model: Schema.Struct({
 		/** What is typed in the search: an action's name, or keys spelled out ("command e"). */
-		shortcutQuery: Schema.String,
+		shortcutQuery: TextField.State,
 	}),
 	message: ShortcutsMessage,
 })
@@ -61,65 +56,47 @@ const ShortcutRowView = (h: H, browser: BrowserState, title: string, id: ActionI
 	const listening = browser.recordingShortcut === id
 	const keys = shortcutOf(id, browser.keyBindings)
 	const priority = priorityOf(id, browser.keyBindings)
-	return h.div
-		.attrs(settingsPart("settings-row"))
-		.attr("data-action", id)
-		.children(
-			h.div
-				.attrs(settingsPart("settings-row-text"))
-				.children(
-					h.span.attrs(settingsPart("settings-row-label")).children(title),
-					listening &&
-						h.span
-							.attrs(settingsPart("settings-row-detail"))
-							.attr("role", "status")
-							.children("Press the new keys. Delete removes them, Escape keeps them."),
-				),
-			h.div.attrs(settingsPart("settings-row-control")).children(
-				h.button
-					.attrs(settingsPart("settings-button", { primary: listening }))
-					.attrs({
-						"aria-label": `${title} shortcut`,
-						"aria-pressed": ariaFlag(listening),
-					})
-					.on("click", ShortcutsMessage.ClickedRecordShortcut({ id }))
-					.children(listening ? "Type Shortcut…" : keys === null ? "None" : Shortcut(h, keys, mac)),
-				h.select
-					.attrs(settingsPart("settings-select"))
-					.attr("aria-label", `${title} priority`)
-					.attr("title", shortcutPriorityDescription(priority))
-					.disabled(keys === null)
-					.value(priority)
-					.on("change", ({ value }) =>
-						ShortcutsMessage.ChangedShortcutPriority({ id, priority: value }),
-					)
-					.children(
-						SHORTCUT_PRIORITIES.map((each) =>
-							h.option
-								.attr("value", each)
-								.selected(each === priority)
-								.children(shortcutPriorityLabel(each)),
-						),
-					),
-				shortcutChanged(id, browser.keyBindings) &&
-					h.button
-						.attrs(settingsPart("settings-button"))
-						.attr("aria-label", `Reset ${title} shortcut`)
-						.on("click", ShortcutsMessage.ClickedResetShortcut({ id }))
-						.children("Reset"),
-			),
-		)
+	const keyButton = h.button
+		.variant(listening ? "primary" : "secondary")
+		.toggle()
+		.selected(listening)
+		.label(`${title} shortcut`)
+		.on("press", () => ShortcutsMessage.ClickedRecordShortcut({ id }))
+	return TsRow(
+		h,
+		title,
+		listening ? "Press the new keys. Delete removes them, Escape keeps them." : null,
+		listening
+			? keyButton.detail("Type Shortcut…")
+			: keys === null
+				? keyButton.detail("None")
+				: keyButton.shortcut(shortcutKeys(keys, mac).join(mac ? " " : "+")),
+		h.select
+			.label(`${title} priority`)
+			.placeholder(shortcutPriorityDescription(priority))
+			.disabled(keys === null)
+			.options(SHORTCUT_PRIORITIES.map((each) => ({ value: each, label: shortcutPriorityLabel(each) })))
+			.value(priority)
+			.on("change", ({ value }) => ShortcutsMessage.ChangedShortcutPriority({ id, priority: value })),
+		shortcutChanged(id, browser.keyBindings) &&
+			h.button
+				.variant("secondary")
+				.label(`Reset ${title} shortcut`)
+				.detail("Reset")
+				.on("press", () => ShortcutsMessage.ClickedResetShortcut({ id })),
+	).key(id)
 }
 
 export const ShortcutsSettings = ShortcutsDef.make({
-	init: () => ({ shortcutQuery: "" }),
+	init: () => ({ shortcutQuery: TextField.empty }),
 	update: {
 		// Back in the search, keys are for it: Delete edits the search, not the shortcut listened for.
 		PressedShortcutSearch: ($) => ($.props.recordingShortcut == null ? $.model : $.run(stopListening)),
-		UpdatedShortcutQuery: ($, { value }) =>
-			$.props.recordingShortcut == null
-				? $.evolve({ shortcutQuery: value })
-				: $.evolve({ shortcutQuery: value }).run(stopListening),
+		ChangedShortcutQuery: ($, edit) => {
+			const shortcutQuery = TextField.changed($.model.shortcutQuery, edit)
+			const next = shortcutQuery === $.model.shortcutQuery ? $.model : $.evolve({ shortcutQuery })
+			return $.props.recordingShortcut == null ? next : $.evolve({ shortcutQuery }).run(stopListening)
+		},
 		// A second click on the keys being listened for stops listening.
 		ClickedRecordShortcut: ($, { id }) =>
 			$.run(
@@ -138,7 +115,7 @@ export const ShortcutsSettings = ShortcutsDef.make({
 	view: (h, { shortcutQuery }) => {
 		const browser = h.props
 		// Only the actions' rows: a section left with only the numbered keys, which none can change, goes too.
-		const sections = shortcutMatches(shortcutQuery, browser, true).flatMap((section) => {
+		const sections = shortcutMatches(shortcutQuery.text, browser, true).flatMap((section) => {
 			const rows = section.rows.flatMap(({ action, title }) =>
 				action === undefined ? [] : [{ action, title }],
 			)
@@ -146,46 +123,37 @@ export const ShortcutsSettings = ShortcutsDef.make({
 		})
 		const changed =
 			Object.keys(browser.keyBindings.keys).length + Object.keys(browser.keyBindings.priorities).length
-		return Page(h).children(
-			h.p
-				.attrs(settingsPart("settings-intro"))
+		return TsPage(h).children(
+			h.text
+				.tone("muted")
 				.children(
 					"Click a shortcut to change its keys. While a website has the keyboard, Prefer Websites lets it use the keys first, and Use Both gives them to Bark when pressed twice.",
 				),
-			h.div.attrs(palettePart("palette-field")).children(
-				Icon(h, "search"),
-				h.input
-					.attrs({
-						type: "text",
-						"aria-label": "Search shortcuts",
-						placeholder: "Search by name or keys, like “command e”",
-						spellcheck: "false",
-						autocomplete: "off",
-					})
-					.value(shortcutQuery)
-					.on("pointerdown", ShortcutsMessage.PressedShortcutSearch())
-					.on("focus", ShortcutsMessage.PressedShortcutSearch())
-					.on("input", ({ value }) => ShortcutsMessage.UpdatedShortcutQuery({ value })),
-			),
+			h.textField
+				.label("Search shortcuts")
+				.placeholder("Search by name or keys, like “command e”")
+				.value(shortcutQuery)
+				.on("focus", () => ShortcutsMessage.PressedShortcutSearch())
+				.on("change", (edit) => ShortcutsMessage.ChangedShortcutQuery(edit)),
 			...(sections.length === 0
-				? [h.p.attrs(settingsPart("settings-empty")).children("No shortcuts match.")]
+				? [h.emptyState.description("No shortcuts match.")]
 				: sections.map((section) =>
-						Group(
+						TsGroup(
 							h,
 							section.title,
 							section.rows.map((row) => ShortcutRowView(h, browser, row.title, row.action)),
-						),
+						).key(section.title),
 					)),
-			Group(h, null, [
-				Row(
+			TsGroup(h, null, [
+				TsRow(
 					h,
 					"Reset all shortcuts",
 					"Use Bark’s keys and priorities for every action.",
 					h.button
-						.attrs(settingsPart("settings-button"))
+						.variant("secondary")
 						.disabled(changed === 0)
-						.on("click", ShortcutsMessage.ClickedResetShortcut({ id: null }))
-						.children("Reset All"),
+						.label("Reset All")
+						.on("press", () => ShortcutsMessage.ClickedResetShortcut({ id: null })),
 				),
 			]),
 		)

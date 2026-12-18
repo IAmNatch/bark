@@ -22,21 +22,17 @@ import {
 	thumbnailUrl,
 } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { HtmlSubscription } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Clock, Effect, Layer, Schema, Stream } from "effect"
 import { detailOf, kindOf } from "./download-text.ts"
-import { type Glyph, Icon } from "./Icon.ts"
 import { closeOverlay, DOWNLOADS_EXIT_MS, finishExit, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { NativeClass, DRAG_HANDLE } from "./native-contract.ts"
+import { DownloadEntry, DownloadsBucket } from "./tessera/extensions.ts"
 
 /** How many the peek shows; the big view shows them all. */
 const PEEK_COUNT = 5
-/** The peek's rows and its footer, in CSS pixels, so its height is known and can grow into the big view. */
-const PEEK_ROW = 56
-const PEEK_PADDING = 8
-const PEEK_FOOTER = 40
 /** The pictures, in device pixels: twice their size in the card, for the Retina display. */
 const PEEK_THUMBNAIL = 96
 const TILE_THUMBNAIL = 440
@@ -60,7 +56,6 @@ const DownloadsMessage = UiSchema.TaggedEnum({
 	DraggedDownload: { id: DownloadId },
 	RightClickedDownload: { id: DownloadId, x: Schema.Finite, y: Schema.Finite },
 })
-type DownloadsMessage = typeof DownloadsMessage.Type
 
 const DownloadsModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
@@ -71,9 +66,8 @@ const DownloadsModel = Schema.Struct({
 	/** The time of the last state, which the card's "3 days ago" counts from. */
 	now: Schema.Finite,
 })
-type DownloadsModel = typeof DownloadsModel.Type
 
-const DownloadsDef = Html.component({ name: "Downloads", model: DownloadsModel, message: DownloadsMessage })
+const DownloadsDef = UI.core({ name: "Downloads", model: DownloadsModel, message: DownloadsMessage })
 
 type H = Component.Helper<typeof DownloadsDef>
 
@@ -96,135 +90,79 @@ class WaitToClose extends Command.Service<WaitToClose>()("downloads/WaitToClose"
 /** The downloads overlay while it is open, which is all that says it is. */
 const openOf = (browser: BrowserState | null) => (hasOverlay(browser, "Downloads") ? browser.overlay : null)
 
-const peekHeight = (count: number) => PEEK_PADDING * 2 + Math.max(1, count) * PEEK_ROW + PEEK_FOOTER
-
-/** The file's picture over a tile with its kind, which shows until the picture has loaded, or instead. */
-const Thumbnail = (h: H, download: Download, size: number) => {
-	const progress = downloadProgress(download)
-	return h.span
-		.class("dl-thumb", download.state !== "Completed" && "pending")
-		.attr("aria-hidden", "true")
-		.children(
-			h.span.class("dl-kind").children(kindOf(download.name)),
-			download.state === "Completed" &&
-				h.img.attrs({ src: thumbnailUrl(download.id, size), alt: "", draggable: "false" }),
-			isActive(download) &&
-				h.span
-					.class("dl-ring", progress === null && "indeterminate")
-					.attr("data-progress", String(progress ?? 0.25)),
-		)
-}
-
-const RoundButton = (h: H, glyph: Glyph, label: string, message: DownloadsMessage) =>
-	h.button
-		.class("dl-round")
-		.attrs({ "aria-label": label, title: label })
-		.on("click", message)
-		.children(Icon(h, glyph))
-
 /** What every download is, in either view: open it, drag it out, or right-click it. */
-const DownloadItem = (h: H, download: Download, now: number, kind: "row" | "tile", reveal: string) => {
+const DownloadItem = (h: H, download: Download, now: number, mode: "row" | "tile", revealLabel: string) => {
 	const active = isActive(download)
 	const failed = download.state === "Cancelled" || download.state === "Interrupted"
-	const progress = downloadProgress(download)
-	return h.li
-		.class(`dl-${kind}`, active && "active", failed && "failed")
-		.attrs({ draggable: "true" })
-		.on("dragstart", DownloadsMessage.DraggedDownload({ id: download.id }), { preventDefault: true })
-		.on("contextmenu", ({ x, y }) => DownloadsMessage.RightClickedDownload({ id: download.id, x, y }), {
-			preventDefault: true,
+	const completed = download.state === "Completed"
+	const size = mode === "row" ? PEEK_THUMBNAIL : TILE_THUMBNAIL
+	return h
+		.extension(DownloadEntry, {
+			name: download.name,
+			detail: detailOf(download, now),
+			kind: kindOf(download.name),
+			mode,
+			active,
+			failed,
+			completed,
+			canRetry: canRetry(download),
+			progress: downloadProgress(download),
+			thumbnail: completed ? thumbnailUrl(download.id, size) : null,
+			revealLabel,
 		})
-		.children(
-			h.button
-				.class("dl-open")
-				.attrs(DRAG_HANDLE)
-				.attrs({ title: download.name })
-				.on("click", DownloadsMessage.ClickedDownload({ id: download.id }))
-				.children(
-					Thumbnail(h, download, kind === "row" ? PEEK_THUMBNAIL : TILE_THUMBNAIL),
-					h.span.class("dl-text").children(
-						h.span.class("dl-name").children(download.name),
-						h.span.class("dl-detail").children(detailOf(download, now)),
-						active &&
-							h.span
-								.class("dl-bar", progress === null && "indeterminate")
-								.attr("data-progress", String((progress ?? 0) * 100))
-								.children(h.span),
-					),
-				),
-			active
-				? RoundButton(
-						h,
-						"close",
-						"Cancel Download",
-						DownloadsMessage.ClickedCancel({ id: download.id }),
-					)
-				: canRetry(download)
-					? RoundButton(h, "reload", "Retry", DownloadsMessage.ClickedRetry({ id: download.id }))
-					: RoundButton(h, "search", reveal, DownloadsMessage.ClickedReveal({ id: download.id })),
-		)
+		.key(download.id)
+		.on("open", () => DownloadsMessage.ClickedDownload({ id: download.id }))
+		.on("cancel", () => DownloadsMessage.ClickedCancel({ id: download.id }))
+		.on("retry", () => DownloadsMessage.ClickedRetry({ id: download.id }))
+		.on("reveal", () => DownloadsMessage.ClickedReveal({ id: download.id }))
+		.on("drag", () => DownloadsMessage.DraggedDownload({ id: download.id }))
+		.on("contextmenu", ({ x, y }) => DownloadsMessage.RightClickedDownload({ id: download.id, x, y }))
 }
 
-const Empty = (h: H) =>
-	h.div.class("dl-empty").children(Icon(h, "downloads"), h.span.children("Nothing downloaded yet"))
+const Empty = (h: H) => h.emptyState.icon("download").description("Nothing downloaded yet")
 
 const Peek = (h: H, browser: BrowserState, now: number) => {
 	const shown = browser.downloads.slice(0, PEEK_COUNT)
+	const showAllLabel =
+		browser.downloads.length > PEEK_COUNT ? `Show All ${browser.downloads.length}` : "Show All"
 	return [
 		shown.length === 0
 			? Empty(h)
-			: h.ul
-					.class("dl-list")
-					.children(shown.map((each) => DownloadItem(h, each, now, "row", browser.revealLabel))),
-		h.footer.class("dl-peek-footer").children(
-			h.button
-				.class("dl-show-all")
-				.on("click", DownloadsMessage.ClickedShowAll())
-				.children(
-					browser.downloads.length > PEEK_COUNT
-						? `Show All ${browser.downloads.length}`
-						: "Show All",
-					Icon(h, "expand"),
-				),
-		),
-	]
-}
-
-const Big = (h: H, browser: BrowserState, now: number) => {
-	return [
-		h.header
-			.class("dl-header")
+			: h.list.children(...shown.map((each) => DownloadItem(h, each, now, "row", browser.revealLabel))),
+		h.stack
+			.axis("horizontal")
+			.align("center")
 			.children(
-				h.h2.children("Downloads"),
-				h.span.class("dl-count").children(String(browser.downloads.length)),
-				h.div.class("spacer"),
 				h.button
-					.class("dl-folder")
-					.on("click", DownloadsMessage.ClickedOpenFolder())
-					.children(Icon(h, "folder"), "Open Folder"),
-				RoundButton(h, "close", "Close", DownloadsMessage.ClickedClose()),
+					.variant("ghost")
+					.icon("maximize")
+					.label(showAllLabel)
+					.on("press", DownloadsMessage.ClickedShowAll()),
 			),
-		browser.downloads.length === 0
-			? Empty(h)
-			: h.ul
-					.class("dl-grid")
-					.children(
-						browser.downloads.map((each) =>
-							DownloadItem(h, each, now, "tile", browser.revealLabel),
-						),
-					),
 	]
 }
 
-/** The bucket's stand-in over the sidebar's own, which the overlay's view covers while the card is up. */
-const Bucket = (h: H) =>
-	h.button
-		.class("dl-bucket")
-		.attrs({ "aria-label": "Downloads", title: "Downloads" })
-		.on("pointerenter", DownloadsMessage.EnteredCard())
-		.on("pointerleave", DownloadsMessage.LeftCard())
-		.on("click", DownloadsMessage.ClickedBucket())
-		.children(Icon(h, "downloads"))
+const Big = (h: H, browser: BrowserState, now: number) => [
+	h.stack
+		.axis("horizontal")
+		.align("center")
+		.children(
+			h.heading.level("2").children("Downloads"),
+			h.badge.label(String(browser.downloads.length)),
+			h.spacer,
+			h.button
+				.variant("secondary")
+				.icon("folders")
+				.label("Open Folder")
+				.on("press", DownloadsMessage.ClickedOpenFolder()),
+			h.button.iconOnly().icon("close").label("Close").on("press", DownloadsMessage.ClickedClose()),
+		),
+	browser.downloads.length === 0
+		? Empty(h)
+		: h.grid.children(
+				...browser.downloads.map((each) => DownloadItem(h, each, now, "tile", browser.revealLabel)),
+			),
+]
 
 const DownloadsNoDeps = DownloadsDef.make({
 	init: () => ({ browser: null, leaving: null, hovered: true, now: 0 }),
@@ -321,23 +259,24 @@ const DownloadsNoDeps = DownloadsDef.make({
 		const leaving = openOf(model.browser) === null
 		const browser = leaving ? model.leaving : model.browser
 		const open = openOf(browser)
-		if (browser === null || open === null) return h.div
+		if (browser === null || open === null) return h.stack
 		const peek = !open.expanded
-		const shown = Math.min(PEEK_COUNT, browser.downloads.length)
-		return h.div.class(open.expanded && "expanded", leaving && NativeClass.leaving).children(
-			h.div
-				.class(NativeClass.dlOutside)
-				.on("pointerdown", DownloadsMessage.PressedOutside())
-				.on("pointerenter", DownloadsMessage.LeftCard()),
-			open.anchor !== null && Bucket(h),
-			h.div
-				.class(NativeClass.dlCard, peek ? "peek" : "big")
-				.attr("data-height", peek ? String(peekHeight(shown)) : undefined)
-				.attrs({ role: "dialog", "aria-label": "Downloads" })
-				.on("pointerenter", DownloadsMessage.EnteredCard())
-				.on("pointerleave", DownloadsMessage.LeftCard())
-				.children(peek ? Peek(h, browser, model.now) : Big(h, browser, model.now)),
-		)
+		const base = h.popover
+			.open(!leaving)
+			.trigger("hover")
+			.width(open.expanded ? "regular" : "auto")
+			.title("Downloads")
+			.on("dismiss", () => DownloadsMessage.PressedOutside())
+			.children(...(peek ? Peek(h, browser, model.now) : Big(h, browser, model.now)))
+		return open.anchor === null
+			? base
+			: base.anchor(
+					h
+						.extension(DownloadsBucket, {})
+						.on("enter", () => DownloadsMessage.EnteredCard())
+						.on("leave", () => DownloadsMessage.LeftCard())
+						.on("press", () => DownloadsMessage.ClickedBucket()),
+				)
 	},
 })
 

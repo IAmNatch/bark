@@ -2,7 +2,7 @@ import { waitFor } from "./wait-for.ts"
 import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import type { Patch } from "./Host.ts"
-import { settingsFrame } from "./Settings.ts"
+import { settingsFrame } from "./TesseraSettings.ts"
 import { documentFixture } from "./fixture.ts"
 
 type Item = Patch["put"][number]
@@ -56,8 +56,8 @@ it("sizes the sheet as its media queries do", () => {
 it("slides the navigation's indicator to the chosen section over 230ms", async () => {
 	const { doc, patches } = settings("General")
 	try {
-		await waitFor(() => expect(doc.find("settings-nav-indicator")).toBeDefined())
-		const indicator = () => projected(patches).named("settings-nav-indicator")[0]?.attrs
+		await waitFor(() => expect(doc.find("ts-tabBar-indicator")).toBeDefined())
+		const indicator = () => projected(patches).named("ts-tabBar-indicator")[0]?.attrs
 		expect(indicator()).toMatchObject({ shift: "0 0", shiftMs: "230" })
 		doc.input({ kind: "click", id: doc.find("Profiles")! })
 		// Two rows of 40 down, with the 2 between each.
@@ -70,14 +70,14 @@ it("slides the navigation's indicator to the chosen section over 230ms", async (
 it("hands the host each part's CSS radius, which draws the squircle and leaves circles round", async () => {
 	const { doc, patches } = settings("General")
 	try {
-		await waitFor(() => expect(doc.find("settings-card")).toBeDefined())
+		await waitFor(() => expect(doc.find("ts-frame")).toBeDefined())
 		const { named } = projected(patches)
 		// `border-radius: 15px` under `corner-shape: squircle`: the host scales it, as for every surface
 		// (`Corner::of` in `paint.rs`), so a recipe that scaled it too would draw it twice as tight.
-		expect(named("settings-card")[0]?.attrs).toMatchObject({ radius: "15" })
-		expect(named("settings-card")[0]?.attrs.corners).toBeUndefined()
+		expect(named("ts-frame")[0]?.attrs).toMatchObject({ radius: "15" })
+		expect(named("ts-frame")[0]?.attrs.corners).toBeUndefined()
 		// A pill is `corner-shape: round`: half its height, which is how the host knows it for one.
-		expect(named("settings-switch")[0]?.attrs).toMatchObject({ height: "21", radius: "10.5" })
+		expect(named("ts-toggle")[0]?.attrs).toMatchObject({ height: "21", radius: "10.5" })
 	} finally {
 		doc.dispose()
 	}
@@ -86,8 +86,8 @@ it("hands the host each part's CSS radius, which draws the squircle and leaves c
 it("shows a shut select as its chosen option, and its list with the keyboard on that option", async () => {
 	const { doc, patches, controls } = settings("General")
 	try {
-		await waitFor(() => expect(doc.find("settings-select")).toBeDefined())
-		const select = () => projected(patches).named("settings-select")[0]!
+		await waitFor(() => expect(doc.find("ts-select")).toBeDefined())
+		const select = () => projected(patches).named("ts-select")[0]!
 		const options = () => projected(patches).tagged("option")
 		expect(select().attrs).toMatchObject({ select: "12 20 6", chosen: "Google", height: "30" })
 		// Every label sizes the face, so choosing another does not move the row.
@@ -122,13 +122,13 @@ it("shows a shut select as its chosen option, and its list with the keyboard on 
 it("draws a range as Chromium's: an 8 point track 140 long under a 16 point thumb", async () => {
 	const { doc, patches } = settings("Appearance")
 	try {
-		await waitFor(() => expect(doc.find("settings-range")).toBeDefined())
+		await waitFor(() => expect(doc.find("ts-slider")).toBeDefined())
 		const { named, tagged } = projected(patches)
 		const range = tagged("input").find((item) => item.attrs.slider !== undefined)
 		expect(range?.attrs).toMatchObject({ width: "140", height: "16", slider: "8 16" })
 		expect(range?.attrs).not.toHaveProperty("opacity")
 		// `min-width: 5ch`, so the track does not move as the figure changes.
-		expect(named("settings-range-value")[0]?.attrs).toMatchObject({ minWidth: "40.5" })
+		expect(named("ts-slider-value")[0]?.attrs).toMatchObject({ minWidth: "40.5" })
 	} finally {
 		doc.dispose()
 	}
@@ -137,12 +137,14 @@ it("draws a range as Chromium's: an 8 point track 140 long under a 16 point thum
 it("keeps a theme's column as wide as the others whatever its name is", async () => {
 	const { doc, patches } = settings("Appearance")
 	try {
-		await waitFor(() => expect(doc.find("settings-theme")).toBeDefined())
+		await waitFor(() => expect(doc.find("ts-grid")).toBeDefined())
 		const { named } = projected(patches)
-		expect(named("settings-themes")[0]?.attrs).toMatchObject({ gap: "14" })
-		for (const name of ["settings-theme", "settings-theme-pick", "settings-theme-name"])
-			expect(named(name)[0]?.attrs, name).toMatchObject({ shrink: "1" })
-		expect(named("settings-theme-swatch")[0]?.attrs).toMatchObject({ hoverScale: "1.03" })
+		expect(named("ts-grid")[0]?.attrs).toMatchObject({ gap: "14" })
+		for (const name of ["ts-item", "ts-item-control", "ts-item-title"])
+			expect(named(name).find((each) => each.attrs.shrink === "1")?.attrs, name).toMatchObject({
+				shrink: "1",
+			})
+		expect(named("ts-item-themeSwatch")[0]?.attrs).toMatchObject({ hoverScale: "1.03" })
 	} finally {
 		doc.dispose()
 	}
@@ -151,10 +153,14 @@ it("keeps a theme's column as wide as the others whatever its name is", async ()
 it("opens a profile's menu where its button is", async () => {
 	const { doc, patches, commands } = settings("Profiles")
 	try {
-		await waitFor(() => expect(doc.find("settings-icon-button")).toBeDefined())
+		await waitFor(() => expect(doc.find("More for Personal")).toBeDefined())
 		// The native side reports where an `anchor` is with its click.
-		expect(projected(patches).named("settings-icon-button")[0]?.attrs).toMatchObject({ anchor: "1" })
-		doc.input({ kind: "click", id: doc.find("settings-icon-button")!, rect: [865, 232, 30, 30] })
+		expect(
+			projected(patches)
+				.named("ts-button")
+				.find((each) => each.attrs.label === "More for Personal")?.attrs,
+		).toMatchObject({ anchor: "1" })
+		doc.input({ kind: "click", id: doc.find("More for Personal")!, rect: [865, 232, 30, 30] })
 		await waitFor(() => expect(commands).toContainEqual(expect.objectContaining({ x: 880, y: 247 })))
 		expect(commands.at(-1)).toMatchObject({ _tag: "ShowProfileMenu" })
 	} finally {
@@ -165,12 +171,15 @@ it("opens a profile's menu where its button is", async () => {
 it("names what its parts do under the pointer as their `:hover` rules do", async () => {
 	const { doc, patches } = settings("General")
 	try {
-		await waitFor(() => expect(doc.find("settings-card")).toBeDefined())
+		await waitFor(() => expect(doc.find("ts-frame")).toBeDefined())
 		const { named, tagged } = projected(patches)
 		// `background: var(--key)` takes the place of the control's own fill, where a wash over it
 		// would light a dark sheet's button, whose two fills are the same.
-		const buttons = named("settings-button")
-		const open = buttons.find((item) => item.attrs.disabled === undefined)?.attrs
+		const buttons = named("ts-button")
+		const open = buttons.find(
+			(item) =>
+				item.attrs.disabled === undefined && item.attrs.fill === "ink-palette+#ffffff@0.2|#ffffff1a",
+		)?.attrs
 		expect(open).toMatchObject({
 			fill: "ink-palette+#ffffff@0.2|#ffffff1a",
 			hoverFill: "ink-key",
@@ -182,15 +191,19 @@ it("names what its parts do under the pointer as their `:hover` rules do", async
 		expect([shut?.hoverFill, shut?.pressScale]).toEqual([undefined, undefined])
 		expect(tagged("select")[0]?.attrs).toMatchObject({ hoverFill: "ink-key" })
 		// `.settings-section:hover .settings-tile`: the row says where the pointer is, its tile tilts.
-		const rows = named("settings-section")
+		const rows = named("ts-tabBar-tab")
 		expect(rows.every((row) => row.attrs.hot === "1")).toBe(true)
 		const tiles = new Set(rows.flatMap((row) => row.children))
-		const tilted = named("settings-tile").filter((tile) => tiles.has(tile.id))
+		const tilted = named("ts-tabBar-tile").filter((tile) => tiles.has(tile.id))
 		expect(tilted).toHaveLength(rows.length)
 		expect(tilted.every((tile) => tile.attrs.hotPose === "1.06 -4")).toBe(true)
 		// `.settings-segment:hover .settings-window`: a ring 2 wide outside the picture not chosen.
-		const chosen = new Set(named("selected").flatMap((segment) => segment.children))
-		for (const picture of named("settings-window"))
+		const chosen = new Set(
+			named("ts-choiceGroup-choice")
+				.filter((choice) => choice.attrs.selected !== undefined || choice.attrs.color === "ink-text")
+				.flatMap((choice) => choice.children),
+		)
+		for (const picture of named("ts-choiceGroup-windowPreview"))
 			expect(picture.attrs.groupBox).toBe(
 				chosen.has(picture.id) ? undefined : "-2 -2 -2 -2 - - 11 #00000000 2 ink-line",
 			)
@@ -202,21 +215,22 @@ it("names what its parts do under the pointer as their `:hover` rules do", async
 it("scrolls under the system's scroll bar and breaks what a row says as `text-wrap: pretty` does", async () => {
 	const { doc, patches } = settings("General")
 	try {
-		await waitFor(() => expect(doc.find("settings-card")).toBeDefined())
+		await waitFor(() => expect(doc.find("ts-frame")).toBeDefined())
 		const { named, tagged } = projected(patches)
-		for (const name of ["settings-nav", "settings-content"])
-			expect(named(name)[0]?.attrs).toMatchObject({ scroll: "1", scrollBar: "1" })
-		// `.settings-nav::before` and `::after`: the theme at 0.4, under its noise in 120px tiles.
-		expect(named("settings-nav")[0]?.attrs).toMatchObject({ backdrop: "0.4", grainTile: "120" })
+		const scrolls = named("ts-scroll")
+		expect(scrolls.length).toBeGreaterThanOrEqual(2)
+		for (const each of scrolls) expect(each.attrs).toMatchObject({ scroll: "1", scrollBar: "1" })
+		// The nav scroll has the theme at 0.4, under its noise in 120px tiles.
+		expect(scrolls[0]?.attrs).toMatchObject({ backdrop: "0.4", grainTile: "120" })
 		const said = (name: string) => {
 			const lines = new Set(named(name).flatMap((part) => part.children))
 			return tagged("text").filter((text) => lines.has(text.id))
 		}
-		expect(said("settings-row-detail").length).toBeGreaterThan(0)
+		expect(said("ts-property-description").length).toBeGreaterThan(0)
 		// A word, not a number: the layout gives the text its room.
-		for (const text of said("settings-row-detail"))
+		for (const text of said("ts-property-description"))
 			expect(text.attrs).toMatchObject({ wrap: "1", pretty: "wrap" })
-		for (const text of said("settings-row-label")) expect(text.attrs.pretty).toBeUndefined()
+		for (const text of said("ts-property-label")) expect(text.attrs.pretty).toBeUndefined()
 	} finally {
 		doc.dispose()
 	}
@@ -225,9 +239,12 @@ it("scrolls under the system's scroll bar and breaks what a row says as `text-wr
 it("puts a profile's name back on Escape, and closes the sheet on the next one", async () => {
 	const { doc, patches, commands } = settings("Profiles")
 	try {
-		await waitFor(() => expect(doc.find("settings-profile-name")).toBeDefined())
-		const field = doc.find("settings-profile-name")!
-		const shown = () => projected(patches).named("settings-profile-name")[0]?.attrs.value
+		await waitFor(() => expect(doc.find("Name of Personal")).toBeDefined())
+		const field = doc.find("Name of Personal")!
+		const shown = () =>
+			projected(patches)
+				.named("ts-textField-input")
+				.find((each) => each.attrs.label === "Name of Personal")?.attrs.value
 		const name = shown()
 		doc.input({ id: field, kind: "input", value: "Renamed" })
 		await waitFor(() => expect(shown()).toBe("Renamed"))

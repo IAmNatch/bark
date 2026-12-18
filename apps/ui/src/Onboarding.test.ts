@@ -16,6 +16,7 @@ import { Effect, Layer } from "effect"
 import { describe, expect, it } from "vitest"
 import { OnboardingNoDeps, WaitForStepExit } from "./Onboarding.ts"
 import { SendShellCommand } from "./SendShellCommand.ts"
+import { tesseraTestHost } from "./tessera/test-host.ts"
 
 const item = (id: string, title: string): ArcItem => ({
 	id,
@@ -86,9 +87,11 @@ const onboarding = <A>(
 	}).pipe(
 		Effect.scoped,
 		Effect.provide(
-			Layer.mergeAll(TestHost.layer(), TestHtmlHost, InstantStepExit, SendShellCommand.layer).pipe(
-				Layer.provideMerge(testShell(sent)),
-			),
+			Layer.mergeAll(
+				tesseraTestHost().pipe(Layer.provideMerge(TestHtmlHost)),
+				InstantStepExit,
+				SendShellCommand.layer,
+			).pipe(Layer.provideMerge(testShell(sent))),
 		),
 		Effect.runPromise,
 	)

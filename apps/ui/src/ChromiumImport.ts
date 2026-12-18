@@ -6,24 +6,21 @@
  * keeps which profile is picked and what was unticked. It is the Arc sheet's sibling (`ArcImport.ts`), in
  * its clothes: the same cards, buttons and exit.
  */
-import { tinted } from "./presentation.ts"
 import {
 	type BrowserState,
 	hasOverlay,
 	BrowserState as BrowserStateSchema,
 	type ChromiumBrowser,
 	ChromiumImport as ChromiumImportStage,
-	type ChromiumImportStep,
 	type ChromiumProfile,
 	type ChromiumSelection,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Layer, Match, Schema, Stream } from "effect"
 import {
 	CHROMIUM_STEP_LINES,
 	CHROMIUM_STEP_PROGRESS,
-	type ChromiumDone,
 	chromiumDoneLineOf,
 	chromiumDoneTitleOf,
 	chromiumImportLabelOf,
@@ -36,21 +33,11 @@ import {
 	profileLabelOf,
 } from "./chromium-library.ts"
 import { plural } from "./arc-library.ts"
-import { Icon } from "./Icon.ts"
-import {
-	Emblem,
-	EmptyLayer,
-	importFromChromium,
-	Primary,
-	Problems,
-	sheetKeys,
-	sheetParts,
-	Tick,
-} from "./import-sheet.ts"
-import { closeOverlay, finishExit, SHEET_EXIT_MS, silent, WaitForExit, waitForExit } from "./overlay-exit.ts"
+import { importFromChromium, sheetKeys } from "./import-sheet.ts"
+import { closeOverlay, finishExit, SHEET_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { ariaFlag } from "./aria.ts"
+import { ImportSheetOverlay } from "./tessera/imports.ts"
 
 const ChromiumImportMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserStateSchema },
@@ -79,20 +66,15 @@ const ChromiumImportModel = Schema.Struct({
 	leftHistory: Schema.Boolean,
 	/** Import was pressed and the shell has not said it started yet. */
 	importing: Schema.Boolean,
+	focusRev: Schema.Int,
 })
 type ChromiumImportModel = typeof ChromiumImportModel.Type
 
-const ChromiumImportDef = Html.component({
+const ChromiumImportDef = UI.core({
 	name: "ChromiumImport",
 	model: ChromiumImportModel,
 	message: ChromiumImportMessage,
 })
-
-type H = Component.Helper<typeof ChromiumImportDef>
-
-/** The sheet has the keyboard whenever it shows something new, as the Arc sheet does. */
-const Sheet = Html.ref("ChromiumImport.sheet", "div")
-const focusSheet = HtmlCommand.focus(Sheet, silent)
 
 const isOpen = (browser: BrowserState | null): browser is BrowserState =>
 	hasOverlay(browser, "ChromiumImport")
@@ -127,228 +109,6 @@ const colorsOf = (browser: ChromiumBrowser) =>
 		Match.exhaustive,
 	)
 
-const ProfileCard = (
-	h: H,
-	profile: ChromiumProfile,
-	profiles: ReadonlyArray<ChromiumProfile>,
-	picked: boolean,
-) => {
-	const { from, to } = colorsOf(profile.browser)
-	return tinted(
-		h.button
-			.key(profile.id)
-			.class("arc-card arc-space")
-			.attrs({
-				type: "button",
-				role: "radio",
-				"aria-checked": ariaFlag(picked),
-				"aria-pressed": ariaFlag(picked),
-			}),
-		[from, to],
-	)
-		.on("click", ChromiumImportMessage.ClickedProfile({ id: profile.id }))
-		.children(
-			h.span
-				.class("arc-swatch monogram")
-				.attr("aria-hidden", "true")
-				.children(profile.browser.slice(0, 1)),
-			h.span
-				.class("arc-card-text")
-				.children(
-					h.span.class("arc-card-title").children(profileLabelOf(profile, profiles)),
-					h.span.class("arc-card-meta").children(contentsOf(profile)),
-				),
-			Tick(h),
-		)
-}
-
-/** One of the two things a profile brings: its tick, what it is, and where it goes in Bark. */
-const PartCard = (
-	h: H,
-	options: {
-		readonly key: string
-		readonly glyph: "pin" | "reopen"
-		readonly title: string
-		readonly meta: string
-		readonly on: boolean
-		readonly message: typeof ChromiumImportMessage.Type
-		readonly colors: { readonly from: string; readonly to: string }
-		/** There, but with nothing it can bring: shown unticked, and pressing it does nothing. */
-		readonly disabled?: boolean
-	},
-) =>
-	tinted(
-		h.button
-			.key(options.key)
-			.class("arc-card")
-			.attrs({ type: "button", "aria-pressed": ariaFlag(options.on) })
-			.disabled(options.disabled ?? false),
-		[options.colors.from, options.colors.to],
-	)
-		.on("click", options.message)
-		.children(
-			h.span.class("arc-swatch").children(Icon(h, options.glyph)),
-			h.span
-				.class("arc-card-text")
-				.children(
-					h.span.class("arc-card-title").children(options.title),
-					h.span.class("arc-card-meta").children(options.meta),
-				),
-			Tick(h),
-		)
-
-const {
-	Title,
-	Heading,
-	Quiet,
-	Scanning,
-	Sheet: SheetView,
-} = sheetParts<typeof ChromiumImportMessage.Type>(
-	"chromium-title",
-	ChromiumImportMessage.PressedEnterOnQuietButton(),
-)
-
-const NoneFound = (h: H) => [
-	h.header
-		.class("arc-header")
-		.children(
-			Emblem(h, false),
-			Heading(
-				h,
-				"No other browser here",
-				"Bark looked for Chrome, Edge, Brave, Vivaldi and Chromium on this computer and found no bookmarks or history to bring over.",
-			),
-		),
-	h.footer
-		.class("arc-footer")
-		.children(
-			h.span.class("arc-note"),
-			Primary(h, "Close").on("click", ChromiumImportMessage.ClickedDone()),
-		),
-]
-
-const Ready = (h: H, model: ChromiumImportModel, profiles: ReadonlyArray<ChromiumProfile>) => {
-	const choices = choicesOf(profiles)
-	const picked = pickedOf(model, profiles)
-	if (picked === null) return NoneFound(h)
-	const selection = chromiumSelectionOf(model, picked)
-	const { from, to } = colorsOf(picked.browser)
-	return [
-		h.header
-			.class("arc-header")
-			.children(
-				Emblem(h, false),
-				Heading(
-					h,
-					"Bring your bookmarks along",
-					"Pick a browser. It stays exactly as it is, and importing again only adds what’s new.",
-				),
-			),
-		h.div.class("arc-list").children(
-			choices.length > 1 && h.h2.key("from").class("arc-label").children("From"),
-			choices.length > 1 &&
-				h.div
-					.key("profiles")
-					.class("arc-list")
-					.attrs({ role: "radiogroup", "aria-label": "Browser" })
-					.children(
-						choices.map((profile) => ProfileCard(h, profile, profiles, profile.id === picked.id)),
-					),
-			h.h2
-				.key("what")
-				.class("arc-label")
-				.children(`From ${profileLabelOf(picked, profiles)}`),
-			picked.bookmarks > 0 &&
-				PartCard(h, {
-					key: "bookmarks",
-					glyph: "pin",
-					title: "Bookmarks",
-					meta: `${plural(picked.bookmarks, "bookmark", "bookmarks")} as Pinned tabs, in one folder`,
-					on: selection.bookmarks,
-					message: ChromiumImportMessage.ClickedBookmarks(),
-					colors: { from, to },
-				}),
-			// Its bookmarks are there but could not be read: said here, rather than left out without a word.
-			picked.bookmarks === 0 &&
-				picked.bookmarksProblem !== null &&
-				PartCard(h, {
-					key: "bookmarks",
-					glyph: "pin",
-					title: "Bookmarks",
-					meta: picked.bookmarksProblem,
-					on: false,
-					message: ChromiumImportMessage.ClickedBookmarks(),
-					colors: { from, to },
-					disabled: true,
-				}),
-			picked.history &&
-				PartCard(h, {
-					key: "history",
-					glyph: "reopen",
-					title: "History",
-					meta: "All recorded visits, including repeat visits",
-					on: selection.history,
-					message: ChromiumImportMessage.ClickedHistory(),
-					colors: { from: "#2f8f7b", to: "#8fd0a2" },
-				}),
-		),
-		h.footer.class("arc-footer").children(
-			h.span.class("arc-note").children("Passwords and sign-ins stay where they are."),
-			Quiet(h, "Not Now").on("click", ChromiumImportMessage.ClickedNotNow()),
-			Primary(h, model.importing ? "Importing…" : chromiumImportLabelOf(selection, picked))
-				.attr("aria-disabled", ariaFlag(isNothingPicked(selection) || model.importing))
-				.on("click", ChromiumImportMessage.ClickedImport()),
-		),
-	]
-}
-
-const Importing = (h: H, step: ChromiumImportStep) => {
-	const fraction = CHROMIUM_STEP_PROGRESS[step]
-	return [
-		h.header
-			.class("arc-header")
-			.children(Emblem(h, false), Heading(h, "Moving you in…", "This only takes a moment.")),
-		h.div.class("arc-progress").children(
-			h.div
-				.class("arc-bar")
-				.attrs({ role: "progressbar", "aria-label": "Import progress" })
-				.children(h.span.class("arc-bar-fill").attr("data-fraction", String(fraction))),
-			h.p
-				.class("arc-step")
-				.attr("aria-live", "polite")
-				.children(h.span.children(CHROMIUM_STEP_LINES[step])),
-		),
-		h.footer
-			.class("arc-footer")
-			.children(
-				h.span.class("arc-note").children("Hide this if you like. The import keeps going."),
-				Quiet(h, "Hide").on("click", ChromiumImportMessage.ClickedHide()),
-			),
-	]
-}
-
-const Done = (h: H, done: ChromiumDone) => {
-	const skipped = chromiumSkippedLineOf(done)
-	const brought = done.pinned > 0 || done.history > 0
-	return [
-		h.header
-			.class("arc-header")
-			.children(
-				Emblem(h, brought),
-				Title(h, chromiumDoneTitleOf(done)),
-				h.p.class("arc-detail arc-summary").children(chromiumDoneLineOf(done)),
-				skipped !== null && h.p.class("arc-skipped").children(skipped),
-				done.problems.length > 0 && Problems(h, done.problems),
-			),
-		h.footer
-			.class("arc-footer")
-			.children(
-				h.span.class("arc-note"),
-				Primary(h, "Done").on("click", ChromiumImportMessage.ClickedDone()),
-			),
-	]
-}
-
 const changedBrowserState = ChromiumImportDef.update("ChangedBrowserState", ($, { state }) => {
 	const before = $.model.browser
 	if (!isOpen(state)) {
@@ -367,17 +127,277 @@ const changedBrowserState = ChromiumImportDef.update("ChangedBrowserState", ($, 
 			leftBookmarks: false,
 			leftHistory: false,
 			importing: false,
-		}).run(focusSheet)
+			focusRev: $.model.focusRev + 1,
+		})
 	}
 	if (stageOf(state)._tag === stageOf(before)._tag) return $.evolve({ browser: state })
 	// The sheet grows or shrinks to what it shows next rather than jumping (the `arc` view transition).
-	return $.evolve({ browser: state, importing: false }).viewTransition(["arc"]).run(focusSheet)
+	return $.evolve({ browser: state, importing: false, focusRev: $.model.focusRev + 1 }).viewTransition([
+		"arc",
+	])
 })
 
 const requestedImport = ChromiumImportDef.update(($) => {
 	const selection = pendingSelectionOf($.model)
 	return selection === null ? $.model : $.evolve({ importing: true }).run(importFromChromium(selection))
 })
+
+const viewProps = (model: ChromiumImportModel) => {
+	const leaving = !isOpen(model.browser)
+	const browser = leaving ? model.leaving : model.browser
+	if (!isOpen(browser)) {
+		return {
+			open: false,
+			leaving: false,
+			stage: "Scanning",
+			importing: false,
+			titleId: "chromium-title",
+			glow: CHROME_GLOW,
+			focusRev: model.focusRev,
+			header: null,
+			body: { _tag: "None" as const },
+			footer: null,
+		}
+	}
+	const stage = stageOf(browser)
+	const base = {
+		open: true,
+		leaving,
+		stage: stage._tag,
+		importing: model.importing,
+		titleId: "chromium-title",
+		glow: CHROME_GLOW,
+		focusRev: model.focusRev,
+	}
+	return ChromiumImportStage.match(stage, {
+		Scanning: () => ({
+			...base,
+			header: {
+				doneEmblem: false,
+				title: "Looking for your browsers…",
+				detail: "Chrome, Edge, Brave, Vivaldi and Chromium.",
+				summary: null,
+				skipped: null,
+				reason: null,
+				problems: [],
+			},
+			body: { _tag: "Skeleton" as const, tallFirst: false },
+			footer: {
+				note: "",
+				quiet: { label: "Not Now", action: "notNow" },
+				primary: null,
+			},
+		}),
+		Ready: ({ profiles }) => {
+			const choices = choicesOf(profiles)
+			const picked = pickedOf(model, profiles)
+			if (picked === null) {
+				return {
+					...base,
+					header: {
+						doneEmblem: false,
+						title: "No other browser here",
+						detail: "Bark looked for Chrome, Edge, Brave, Vivaldi and Chromium on this computer and found no bookmarks or history to bring over.",
+						summary: null,
+						skipped: null,
+						reason: null,
+						problems: [],
+					},
+					body: { _tag: "None" as const },
+					footer: {
+						note: "",
+						quiet: null,
+						primary: { label: "Close", disabled: false, action: "done" },
+					},
+				}
+			}
+			const selection = chromiumSelectionOf(model, picked)
+			const { from, to } = colorsOf(picked.browser)
+			const items: Array<
+				| { readonly _tag: "Label"; readonly text: string }
+				| {
+						readonly _tag: "RadioGroup"
+						readonly ariaLabel: string
+						readonly cards: ReadonlyArray<{
+							readonly id: string
+							readonly monogram: string
+							readonly title: string
+							readonly meta: string
+							readonly picked: boolean
+							readonly tint: ReadonlyArray<string>
+						}>
+				  }
+				| {
+						readonly _tag: "Card"
+						readonly card: {
+							readonly id: string
+							readonly extraClass: string
+							readonly titleAttr: string | null
+							readonly pressed: boolean
+							readonly disabled: boolean
+							readonly tint: ReadonlyArray<string>
+							readonly swatchGlyph: string | null
+							readonly swatchText: string | null
+							readonly swatchMonogram: boolean
+							readonly title: string
+							readonly meta: string
+							readonly tiles: null
+							readonly tilesBeforeTick: boolean
+							readonly privacy: null
+						}
+				  }
+			> = []
+			if (choices.length > 1) {
+				items.push({ _tag: "Label", text: "From" })
+				items.push({
+					_tag: "RadioGroup",
+					ariaLabel: "Browser",
+					cards: choices.map((profile) => {
+						const colors = colorsOf(profile.browser)
+						return {
+							id: profile.id,
+							monogram: profile.browser.slice(0, 1),
+							title: profileLabelOf(profile, profiles),
+							meta: contentsOf(profile),
+							picked: profile.id === picked.id,
+							tint: [colors.from, colors.to],
+						}
+					}),
+				})
+			}
+			items.push({ _tag: "Label", text: `From ${profileLabelOf(picked, profiles)}` })
+			if (picked.bookmarks > 0) {
+				items.push({
+					_tag: "Card",
+					card: {
+						id: "bookmarks",
+						extraClass: "",
+						titleAttr: null,
+						pressed: selection.bookmarks,
+						disabled: false,
+						tint: [from, to],
+						swatchGlyph: "pin",
+						swatchText: null,
+						swatchMonogram: false,
+						title: "Bookmarks",
+						meta: `${plural(picked.bookmarks, "bookmark", "bookmarks")} as Pinned tabs, in one folder`,
+						tiles: null,
+						tilesBeforeTick: false,
+						privacy: null,
+					},
+				})
+			} else if (picked.bookmarksProblem !== null) {
+				items.push({
+					_tag: "Card",
+					card: {
+						id: "bookmarks",
+						extraClass: "",
+						titleAttr: null,
+						pressed: false,
+						disabled: true,
+						tint: [from, to],
+						swatchGlyph: "pin",
+						swatchText: null,
+						swatchMonogram: false,
+						title: "Bookmarks",
+						meta: picked.bookmarksProblem,
+						tiles: null,
+						tilesBeforeTick: false,
+						privacy: null,
+					},
+				})
+			}
+			if (picked.history) {
+				items.push({
+					_tag: "Card",
+					card: {
+						id: "history",
+						extraClass: "",
+						titleAttr: null,
+						pressed: selection.history,
+						disabled: false,
+						tint: ["#2f8f7b", "#8fd0a2"],
+						swatchGlyph: "reopen",
+						swatchText: null,
+						swatchMonogram: false,
+						title: "History",
+						meta: "All recorded visits, including repeat visits",
+						tiles: null,
+						tilesBeforeTick: false,
+						privacy: null,
+					},
+				})
+			}
+			return {
+				...base,
+				header: {
+					doneEmblem: false,
+					title: "Bring your bookmarks along",
+					detail: "Pick a browser. It stays exactly as it is, and importing again only adds what’s new.",
+					summary: null,
+					skipped: null,
+					reason: null,
+					problems: [],
+				},
+				body: { _tag: "List" as const, ariaLabel: null, items },
+				footer: {
+					note: "Passwords and sign-ins stay where they are.",
+					quiet: { label: "Not Now", action: "notNow" },
+					primary: {
+						label: model.importing ? "Importing…" : chromiumImportLabelOf(selection, picked),
+						disabled: isNothingPicked(selection) || model.importing,
+						action: "import",
+					},
+				},
+			}
+		},
+		Importing: ({ step }) => ({
+			...base,
+			header: {
+				doneEmblem: false,
+				title: "Moving you in…",
+				detail: "This only takes a moment.",
+				summary: null,
+				skipped: null,
+				reason: null,
+				problems: [],
+			},
+			body: {
+				_tag: "Progress" as const,
+				fraction: CHROMIUM_STEP_PROGRESS[step],
+				valueMin: null,
+				valueMax: null,
+				valueNow: null,
+				stepLine: CHROMIUM_STEP_LINES[step],
+				stepCount: null,
+				showKeychain: false,
+			},
+			footer: {
+				note: "Hide this if you like. The import keeps going.",
+				quiet: { label: "Hide", action: "hide" },
+				primary: null,
+			},
+		}),
+		Done: (done) => ({
+			...base,
+			header: {
+				doneEmblem: done.pinned > 0 || done.history > 0,
+				title: chromiumDoneTitleOf(done),
+				detail: null,
+				summary: [{ bold: false, text: chromiumDoneLineOf(done) }],
+				skipped: chromiumSkippedLineOf(done),
+				reason: null,
+				problems: done.problems,
+			},
+			body: { _tag: "None" as const },
+			footer: {
+				note: "",
+				quiet: null,
+				primary: { label: "Done", disabled: false, action: "done" },
+			},
+		}),
+	})
+}
 
 const ChromiumImportNoDeps = ChromiumImportDef.make({
 	init: () => ({
@@ -387,6 +407,7 @@ const ChromiumImportNoDeps = ChromiumImportDef.make({
 		leftBookmarks: false,
 		leftHistory: false,
 		importing: false,
+		focusRev: 0,
 	}),
 	update: {
 		ChangedBrowserState: changedBrowserState,
@@ -428,34 +449,26 @@ const ChromiumImportNoDeps = ChromiumImportDef.make({
 		isOpen(model.browser) &&
 			sheetKeys(ChromiumImportMessage.PressedEscape(), ChromiumImportMessage.PressedEnter()),
 	],
-	view: (h, model) => {
-		const leaving = !isOpen(model.browser)
-		const browser = leaving ? model.leaving : model.browser
-		if (!isOpen(browser)) return EmptyLayer(h)
-		const stage = stageOf(browser)
-		return SheetView(h, {
-			ref: Sheet,
-			stage: stage._tag,
-			leaving,
-			importing: model.importing,
-			glow: CHROME_GLOW,
-			pressedOutside: ChromiumImportMessage.PressedOutside(),
-		}).children(
-			ChromiumImportStage.match(stage, {
-				Scanning: () =>
-					Scanning(
-						h,
-						"Looking for your browsers…",
-						"Chrome, Edge, Brave, Vivaldi and Chromium.",
-						false,
-						ChromiumImportMessage.ClickedNotNow(),
-					),
-				Ready: ({ profiles }) => Ready(h, model, profiles),
-				Importing: ({ step }) => Importing(h, step),
-				Done: (done) => Done(h, done),
-			}),
-		)
-	},
+	view: (h, model) =>
+		h
+			.extension(ImportSheetOverlay, viewProps(model))
+			.on("dismiss", () => ChromiumImportMessage.PressedOutside())
+			.on("enterQuiet", () => ChromiumImportMessage.PressedEnterOnQuietButton())
+			.on("pickRadio", ({ id }) => ChromiumImportMessage.ClickedProfile({ id }))
+			.on("toggleCard", ({ id }) =>
+				id === "bookmarks"
+					? ChromiumImportMessage.ClickedBookmarks()
+					: ChromiumImportMessage.ClickedHistory(),
+			)
+			.on("action", ({ id }) =>
+				id === "import"
+					? ChromiumImportMessage.ClickedImport()
+					: id === "hide"
+						? ChromiumImportMessage.ClickedHide()
+						: id === "notNow"
+							? ChromiumImportMessage.ClickedNotNow()
+							: ChromiumImportMessage.ClickedDone(),
+			),
 })
 
 export const ChromiumImport = ChromiumImportNoDeps.pipe(

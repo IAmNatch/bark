@@ -19,14 +19,13 @@ import {
 	ShellCommand,
 } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { HtmlSubscription } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Effect, Layer, Schema, Stream } from "effect"
-import { Icon } from "./Icon.ts"
 import { finishExit, SITE_EXIT_MS, waitForExit, WaitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { addressAnchor } from "./top-bar.ts"
-import { NativeClass } from "./native-contract.ts"
+import { Glyph } from "./tessera/extensions.ts"
 
 const EnginePromptMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -48,7 +47,7 @@ const EnginePromptModel = Schema.Struct({
 })
 type EnginePromptModel = typeof EnginePromptModel.Type
 
-const EnginePromptDef = Html.component({
+const EnginePromptDef = UI.core({
 	name: "EnginePrompt",
 	model: EnginePromptModel,
 	message: EnginePromptMessage,
@@ -83,17 +82,18 @@ const stayingWords = (names: ReadonlyArray<string>): string | null => {
 
 const Card = (h: H, prompt: Prompt, armed: boolean) => {
 	const staying = stayingWords(prompt.staying)
-	return h.div.children(
-		h.div.class("prompt-glyphs").children(h.span.class("site-row-icon").children(Icon(h, "switch"))),
-		h.p
-			.class("prompt-text")
-			.children(
-				h.strong.children(prompt.site),
-				" couldn't play in Chromium. Open this page in WebKit?",
-			),
+	return h.stack.children(
+		h.stack
+			.axis("horizontal")
+			.align("center")
+			.children(h.frame.surface("tile").children(h.extension(Glyph, { name: "switch" }))),
+		h.text.children(
+			h.text.strong().children(prompt.site),
+			" couldn't play in Chromium. Open this page in WebKit?",
+		),
 		// The page loads again there, so what was typed in it and not saved is gone.
-		h.p
-			.class("prompt-frame")
+		h.text
+			.tone("muted")
 			.children(
 				staying === null
 					? "It reloads, so anything unsaved on the page is lost."
@@ -101,29 +101,25 @@ const Card = (h: H, prompt: Prompt, armed: boolean) => {
 			),
 		// The site's name can be long: Always has a row of its own, over the two short answers.
 		prompt.always &&
-			h.div
-				.class("prompt-buttons", "one")
-				.children(
-					h.button
-						.class("prompt-button")
-						.disabled(!armed)
-						.on("click", EnginePromptMessage.ClickedAlways())
-						.children(`Always for ${prompt.site}`),
-				),
-		h.div
-			.class("prompt-buttons", "two")
-			.children(
+			h.grid.children(
 				h.button
-					.class("prompt-button")
+					.variant("secondary")
 					.disabled(!armed)
-					.on("click", EnginePromptMessage.ClickedNotNow())
-					.children("Not Now"),
-				h.button
-					.class("prompt-button", NativeClass.primary)
-					.disabled(!armed)
-					.on("click", EnginePromptMessage.ClickedOnce())
-					.children("This Time"),
+					.label(`Always for ${prompt.site}`)
+					.on("press", EnginePromptMessage.ClickedAlways()),
 			),
+		h.grid.children(
+			h.button
+				.variant("secondary")
+				.disabled(!armed)
+				.label("Not Now")
+				.on("press", EnginePromptMessage.ClickedNotNow()),
+			h.button
+				.variant("primary")
+				.disabled(!armed)
+				.label("This Time")
+				.on("press", EnginePromptMessage.ClickedOnce()),
+		),
 	)
 }
 
@@ -198,28 +194,16 @@ const EnginePromptNoDeps = EnginePromptDef.make({
 			),
 	],
 	view: (h, model) => {
-		const leaving = promptOf(model.browser) === null
-		const browser = leaving ? model.leaving : model.browser
+		const open = promptOf(model.browser) !== null
+		const browser = open ? model.browser : model.leaving
 		const prompt = promptOf(browser)
-		if (browser === null || prompt === null) return h.div.class("site-layer")
-		const anchor = addressAnchor(browser, globalThis.innerWidth)
-		return h.div
-			.class(
-				"site-layer",
-				"prompt-layer",
-				leaving && NativeClass.leaving,
-				anchor.detached && "detached",
-			)
-			.children(
-				h.div.class(NativeClass.siteBackdrop).on("pointerdown", EnginePromptMessage.PressedOutside()),
-				h.div
-					.class(NativeClass.sitePopover, "prompt-popover")
-					.attrs({ role: "alertdialog", "aria-label": "Open in WebKit" })
-					.children(
-						h.span.class("site-arrow").attr("aria-hidden", "true"),
-						Card(h, prompt, model.armed === prompt.id),
-					),
-			)
+		if (browser === null || prompt === null) return h.stack
+		return h.popover
+			.open(open)
+			.width("regular")
+			.title("Open in WebKit")
+			.on("dismiss", () => EnginePromptMessage.PressedOutside())
+			.children(Card(h, prompt, model.armed === prompt.id))
 	},
 })
 

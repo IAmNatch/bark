@@ -16,13 +16,12 @@ import {
 	ShellCommand,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Schema, Stream } from "effect"
-import { Icon } from "./Icon.ts"
-import { silent } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { firstGlyph } from "./tabs.ts"
+import { LittleMoveCard } from "./tessera/overlays.ts"
 
 const LittleMoveMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -37,18 +36,16 @@ const LittleMoveModel = Schema.Struct({
 	search: Schema.String,
 	/** The row Enter picks, which the arrow keys and the pointer move. */
 	highlighted: Schema.Int,
+	/** Incremented when the menu opens, so the host focuses the search field. */
+	focusRev: Schema.Int,
 })
 
-const LittleMoveDef = Html.component({
+const LittleMoveDef = UI.core({
 	name: "LittleMoveMenu",
 	props: Schema.Struct({ id: LittleArcId }),
 	model: LittleMoveModel,
 	message: LittleMoveMessage,
 })
-
-type H = Component.Helper<typeof LittleMoveDef>
-
-const SearchInput = Html.ref("LittleMoveMenu.search", "input")
 
 /** The menu's rows for what is typed, as the shell sizes the menu for them. */
 const rowsOf = (browser: BrowserState | null, id: LittleArcId, search: string): ReadonlyArray<Profile> => {
@@ -62,29 +59,20 @@ const move = (id: LittleArcId, profile: ProfileId) =>
 	send(ShellCommand.cases.MoveLittleArc.make({ id, profile }))
 const close = (id: LittleArcId) => send(ShellCommand.cases.ShowLittleArcMove.make({ id, shown: false }))
 
-const Row = (h: H, profile: Profile, index: number, highlighted: boolean) =>
-	h.button
-		.key(profile.id)
-		.class("little-move-row", highlighted && "highlighted")
-		.attrs({ type: "button", role: "menuitem" })
-		.on("pointerenter", LittleMoveMessage.HoveredRow({ index }))
-		.on("click", LittleMoveMessage.ClickedRow({ profile: profile.id }))
-		.children(
-			h.span.class("little-move-tile").attr("aria-hidden", "true").children(firstGlyph(profile.name)),
-			h.span.class("little-move-name").children(profile.name),
-		)
-
 export const LittleMoveMenu = LittleMoveDef.make({
-	init: () => ({ browser: null, search: "", highlighted: 0 }),
+	init: () => ({ browser: null, search: "", highlighted: 0, focusRev: 0 }),
 	update: {
 		ChangedBrowserState: ($, { state }) => {
 			const before = $.model.browser?.littleArcs.find((each) => each.id === $.props.id)?.move ?? null
 			const after = state.littleArcs.find((each) => each.id === $.props.id)?.move ?? null
 			// Opened again: an empty search, the first row, and the keyboard in the field.
 			if (before === null && after !== null)
-				return $.evolve({ browser: state, search: "", highlighted: 0 }).run(
-					HtmlCommand.focus(SearchInput, silent),
-				)
+				return $.evolve({
+					browser: state,
+					search: "",
+					highlighted: 0,
+					focusRev: $.model.focusRev + 1,
+				})
 			// A profile gone (deleted, or made Private) leaves the highlight on a row that is still there.
 			const rows = rowsOf(state, $.props.id, $.model.search).length
 			return $.evolve({
@@ -122,39 +110,20 @@ export const LittleMoveMenu = LittleMoveDef.make({
 	],
 	view: (h, model) => {
 		const rows = rowsOf(model.browser, h.props.id, model.search)
-		return h.div
-			.class("little-move")
-			.attrs({ role: "menu", "aria-label": "Open in" })
-			.children(
-				h.div.class("little-move-search").children(
-					Icon(h, "search"),
-					h.input
-						.ref(SearchInput)
-						.attrs({
-							type: "text",
-							"aria-label": "Search Spaces",
-							placeholder: "Search Spaces…",
-							spellcheck: "false",
-							autocomplete: "off",
-						})
-						.value(model.search)
-						.on("input", ({ value }) => LittleMoveMessage.UpdatedSearch({ value }))
-						.on(
-							"keydown",
-							({ key, composing }) =>
-								!composing && ["Enter", "Escape", "ArrowUp", "ArrowDown"].includes(key)
-									? LittleMoveMessage.PressedKey({ key })
-									: undefined,
-							{ preventDefault: true },
-						),
-				),
-				rows.length === 0
-					? h.div.class("little-move-empty").children("No results")
-					: h.div
-							.class("little-move-list")
-							.children(
-								...rows.map((row, index) => Row(h, row, index, index === model.highlighted)),
-							),
-			)
+		return h
+			.extension(LittleMoveCard, {
+				search: model.search,
+				focusRev: model.focusRev,
+				rows: rows.map((row, index) => ({
+					id: row.id,
+					letter: firstGlyph(row.name),
+					name: row.name,
+					highlighted: index === model.highlighted,
+				})),
+			})
+			.on("input", ({ value }) => LittleMoveMessage.UpdatedSearch({ value }))
+			.on("key", ({ key }) => LittleMoveMessage.PressedKey({ key }))
+			.on("hoverRow", ({ index }) => LittleMoveMessage.HoveredRow({ index }))
+			.on("clickRow", ({ id }) => LittleMoveMessage.ClickedRow({ profile: ProfileId.make(id) }))
 	},
 }).pipe(Component.provide(SendShellCommand.layer))

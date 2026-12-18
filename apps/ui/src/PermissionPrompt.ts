@@ -18,15 +18,14 @@ import {
 	ShellCommand,
 } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { HtmlSubscription } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Effect, Layer, Schema, Stream } from "effect"
-import { Icon } from "./Icon.ts"
 import { finishExit, SITE_EXIT_MS, waitForExit, WaitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { PERMISSION_GLYPHS } from "./SiteControls.ts"
-import { addressAnchor } from "./top-bar.ts"
-import { NativeClass } from "./native-contract.ts"
+import { Glyph } from "./tessera/extensions.ts"
 
 const PermissionPromptMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -51,7 +50,7 @@ const PermissionPromptModel = Schema.Struct({
 })
 type PermissionPromptModel = typeof PermissionPromptModel.Type
 
-const PermissionPromptDef = Html.component({
+const PermissionPromptDef = UI.core({
 	name: "PermissionPrompt",
 	model: PermissionPromptModel,
 	message: PermissionPromptMessage,
@@ -86,41 +85,40 @@ const originHost = (origin: string): string =>
 	URL.canParse(origin) && new URL(origin).protocol === "https:" ? new URL(origin).host : origin
 
 const Card = (h: H, prompt: Prompt, armed: boolean) =>
-	h.div.children(
-		h.div
-			.class("prompt-glyphs")
+	h.stack.children(
+		h.stack
+			.axis("horizontal")
+			.align("center")
 			.children(
-				prompt.permissions.map((permission) =>
-					h.span.class("site-row-icon").children(Icon(h, PERMISSION_GLYPHS[permission])),
+				...prompt.permissions.map((permission) =>
+					h.frame
+						.surface("tile")
+						.children(h.extension(Glyph, { name: PERMISSION_GLYPHS[permission] })),
 				),
 			),
-		h.p
-			.class("prompt-text")
-			.children(
-				h.strong.children(originHost(prompt.origin)),
-				` wants to ${promptWish(prompt.permissions, prompt.link)}`,
-			),
+		h.text.children(
+			h.text.strong().children(originHost(prompt.origin)),
+			` wants to ${promptWish(prompt.permissions, prompt.link)}`,
+		),
 		prompt.embedder !== null &&
-			h.p.class("prompt-frame").children(`In a frame on ${originHost(prompt.embedder)}`),
-		h.div
-			.class("prompt-buttons")
-			.children(
-				h.button
-					.class("prompt-button")
-					.disabled(!armed)
-					.on("click", PermissionPromptMessage.ClickedBlock())
-					.children("Block"),
-				h.button
-					.class("prompt-button")
-					.disabled(!armed)
-					.on("click", PermissionPromptMessage.ClickedAllowOnce())
-					.children("Allow Once"),
-				h.button
-					.class("prompt-button", NativeClass.primary)
-					.disabled(!armed)
-					.on("click", PermissionPromptMessage.ClickedAllow())
-					.children("Allow"),
-			),
+			h.text.tone("muted").children(`In a frame on ${originHost(prompt.embedder)}`),
+		h.grid.children(
+			h.button
+				.variant("secondary")
+				.disabled(!armed)
+				.label("Block")
+				.on("press", PermissionPromptMessage.ClickedBlock()),
+			h.button
+				.variant("secondary")
+				.disabled(!armed)
+				.label("Allow Once")
+				.on("press", PermissionPromptMessage.ClickedAllowOnce()),
+			h.button
+				.variant("primary")
+				.disabled(!armed)
+				.label("Allow")
+				.on("press", PermissionPromptMessage.ClickedAllow()),
+		),
 	)
 
 /**
@@ -192,31 +190,16 @@ const PermissionPromptNoDeps = PermissionPromptDef.make({
 			),
 	],
 	view: (h, model) => {
-		const leaving = promptOf(model.browser) === null
-		const browser = leaving ? model.leaving : model.browser
+		const open = promptOf(model.browser) !== null
+		const browser = open ? model.browser : model.leaving
 		const prompt = promptOf(browser)
-		if (browser === null || prompt === null) return h.div.class("site-layer")
-		// It hangs from the address, where the site's name is.
-		const anchor = addressAnchor(browser, globalThis.innerWidth)
-		return h.div
-			.class(
-				"site-layer",
-				"prompt-layer",
-				leaving && NativeClass.leaving,
-				anchor.detached && "detached",
-			)
-			.children(
-				h.div
-					.class(NativeClass.siteBackdrop)
-					.on("pointerdown", PermissionPromptMessage.PressedOutside()),
-				h.div
-					.class(NativeClass.sitePopover, "prompt-popover")
-					.attrs({ role: "alertdialog", "aria-label": "Permission Request" })
-					.children(
-						h.span.class("site-arrow").attr("aria-hidden", "true"),
-						Card(h, prompt, model.armed === prompt.id),
-					),
-			)
+		if (browser === null || prompt === null) return h.stack
+		return h.popover
+			.open(open)
+			.width("regular")
+			.title("Permission Request")
+			.on("dismiss", () => PermissionPromptMessage.PressedOutside())
+			.children(Card(h, prompt, model.armed === prompt.id))
 	},
 })
 

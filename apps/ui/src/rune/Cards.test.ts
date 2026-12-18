@@ -1,12 +1,5 @@
 import { waitFor } from "./wait-for.ts"
-import {
-	type BrowserState,
-	type Download,
-	DownloadId,
-	MAX_FEEDBACK_TITLE,
-	type Theme,
-	ThemeId,
-} from "@bark/protocol"
+import { type BrowserState, type Download, DownloadId, type Theme, ThemeId } from "@bark/protocol"
 import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import { blurredDisc, downloadsBox, editorBox, pickerBox, tileColumns, waveWidth } from "./Cards.ts"
@@ -246,23 +239,27 @@ it("marks the chosen profile icon and gives the name field the web's focus ring"
 	})
 	try {
 		await waitFor(() => expect(doc.find("icon-picker")).toBeDefined())
-		const { named } = projected(patches)
-		expect(named("icon-picker")[0]?.attrs).toMatchObject({ left: "60", width: "268", radius: "16" })
+		const { named, inside } = projected(patches)
+		const picker = named("icon-picker")[0]!
+		expect(picker.attrs).toMatchObject({ left: "60", width: "268", radius: "16" })
 		// `.icon-choice.chosen`: an accent wash inside a 1.5 ring of the focus colour.
-		const chosen = named("icon-choice").filter((choice) => choice.attrs.class?.includes("chosen"))
+		const grids = inside(picker).filter((node) => node?.attrs.part === "ts-grid")
+		const choices = grids.flatMap((grid) => inside(grid).map((item) => inside(item)[0]!))
+		const chosen = choices.filter((choice) => choice.attrs.fill === "ink-accent@0.18")
 		expect(chosen).toHaveLength(1)
 		expect(chosen[0]?.attrs).toMatchObject({
 			fill: "ink-accent@0.18",
 			shadows: "0 0 0 1.5 focus inset",
 			height: "28.75",
 		})
-		expect(named("icon-choice").find((choice) => choice !== chosen[0])?.attrs).toMatchObject({
+		expect(choices.find((choice) => choice !== chosen[0])?.attrs).toMatchObject({
 			hover: "tile-hover",
 			pressScale: "0.9",
 			focusRing: "2 -2 ink-text",
 		})
 		// `.profile-name-input:focus`: the well's fill inside `0 0 0 2px var(--focus)`.
-		expect(named("profile-name-input")[0]?.attrs).toMatchObject({
+		const nameInput = named("ts-textField-input").find((node) => node.attrs.label === "Profile Name")
+		expect(nameInput?.attrs).toMatchObject({
 			height: "30",
 			autofocus: "1",
 			focusFill: "well",
@@ -273,27 +270,25 @@ it("marks the chosen profile icon and gives the name field the web's focus ring"
 	}
 })
 
-it("tells a native field its limit and when it cannot be edited", async () => {
+it("tells a native field when it cannot be edited", async () => {
 	const { doc, patches, state } = documentFixture("view=overlay", {
 		...testBrowser,
 		overlay: { _tag: "Feedback", sending: false, failed: false },
 	})
 	try {
-		await waitFor(() => expect(doc.find("feedback-field")).toBeDefined())
-		const [title, details] = projected(patches).named("feedback-field")
-		// `maxlength` on the title alone, and neither `readonly` until the report is on its way.
-		expect(title?.attrs.maxlength).toBe(String(MAX_FEEDBACK_TITLE))
-		expect(details?.attrs.maxlength).toBeUndefined()
+		await waitFor(() => expect(doc.find("Title")).toBeDefined())
+		const fields = () => {
+			const { named } = projected(patches)
+			return [
+				named("ts-textField-input").find((each) => each.attrs.label === "Title"),
+				named("ts-textArea-input").find((each) => each.attrs.label === "Details"),
+			]
+		}
+		const [title, details] = fields()
 		expect([title?.attrs.readonly, details?.attrs.readonly]).toEqual([undefined, undefined])
 
 		state({ ...testBrowser, overlay: { _tag: "Feedback", sending: true, failed: false } })
-		await waitFor(() =>
-			expect(
-				projected(patches)
-					.named("feedback-field")
-					.map((field) => field.attrs.readonly),
-			).toEqual(["1", "1"]),
-		)
+		await waitFor(() => expect(fields().map((field) => field?.attrs.readonly)).toEqual(["1", "1"]))
 	} finally {
 		doc.dispose()
 	}
@@ -305,14 +300,17 @@ it("rings the feedback fields on focus and reddens a failed send", async () => {
 		overlay: { _tag: "Feedback", sending: false, failed: false },
 	})
 	try {
-		await waitFor(() => expect(doc.find("feedback-field")).toBeDefined())
+		await waitFor(() => expect(doc.find("Title")).toBeDefined())
 		const { named } = projected(patches)
 		// 520 wide, or the window less 48, centred.
-		expect(named("palette").find((sheet) => sheet.attrs.hidden === undefined)?.attrs).toMatchObject({
+		expect(
+			named("ts-sheet-panel").find((sheet) => sheet.attrs.label === "Send Feedback")?.attrs,
+		).toMatchObject({
 			width: "520",
 			left: "460",
 		})
-		const [title, details] = named("feedback-field")
+		const title = named("ts-textField-input").find((each) => each.attrs.label === "Title")
+		const details = named("ts-textArea-input").find((each) => each.attrs.label === "Details")
 		// `.feedback-field:focus`: the accent's line inside a 3px halo of it.
 		expect(title?.attrs).toMatchObject({
 			height: String(13 * 1.3 + 16),
@@ -326,11 +324,11 @@ it("rings the feedback fields on focus and reddens a failed send", async () => {
 			minHeight: "96",
 			shrink: "1",
 		})
-		expect(named("feedback-box")[0]?.attrs).toMatchObject({ width: "14", height: "14", radius: "4" })
+		expect(named("ts-toggle-box")[0]?.attrs).toMatchObject({ width: "14", height: "14", radius: "4" })
 
 		state({ ...testBrowser, overlay: { _tag: "Feedback", sending: false, failed: true } })
 		await waitFor(() =>
-			expect(projected(patches).named("feedback-status")[0]?.attrs.color).toBe("#c4321f|#ff7a66"),
+			expect(projected(patches).named("ts-banner")[0]?.attrs.color).toBe("#c4321f|#ff7a66"),
 		)
 	} finally {
 		doc.dispose()

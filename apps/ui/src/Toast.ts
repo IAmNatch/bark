@@ -13,13 +13,13 @@
  */
 import { BrowserState, type Toast as ToastState } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Match, Schema, Stream } from "effect"
-import { type Glyph, Icon } from "./Icon.ts"
+import type { Glyph } from "./Icon.ts"
 import { TOAST_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { isMac, shortcutText } from "./keys.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { NativeClass } from "./native-contract.ts"
+import { ToastPill } from "./tessera/extensions.ts"
 
 const ToastMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -33,8 +33,7 @@ const ToastModel = Schema.Struct({
 })
 type ToastModel = typeof ToastModel.Type
 
-const ToastDef = Html.component({ name: "Toast", model: ToastModel, message: ToastMessage })
-type H = Component.Helper<typeof ToastDef>
+const ToastDef = UI.core({ name: "Toast", model: ToastModel, message: ToastMessage })
 
 /** What Pause All Media says it did. */
 const pausedText = (count: number) =>
@@ -99,29 +98,6 @@ const changedBrowserState = ToastDef.update("ChangedBrowserState", ($, { state }
 	return $.evolve({ browser: state })
 })
 
-/** The ten digits an odometer's wheel carries. */
-const DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
-
-/**
- * The readout's number as an odometer: each digit a wheel of 0 to 9, turned to its digit. The wheels are
- * keyed by their place from the right, so the units keep theirs when the number gains a digit, and a wheel
- * that stays turns (a CSS transition) to its new digit rather than being swapped for another.
- */
-const ZoomDigits = (h: H, zoom: number) => {
-	const digits = [...String(zoom)]
-	return h.span
-		.class("toast-text")
-		.attrs({ "aria-hidden": "true" })
-		.children(
-			...digits.map((digit, index) =>
-				h.span
-					.key(`place-${digits.length - index}`)
-					.children(h.span.children(...DIGITS.map((each) => h.span.children(each)))),
-			),
-			h.span.key("percent").children("%"),
-		)
-}
-
 const ToastNoDeps = ToastDef.make({
 	init: () => ({ browser: null, leaving: null }),
 	update: {
@@ -140,28 +116,20 @@ const ToastNoDeps = ToastDef.make({
 		const open = model.browser?.toast != null
 		const browser = open ? model.browser : model.leaving
 		const toast: ToastState | null = browser?.toast ?? null
-		if (browser === null || toast === null) return h.div
+		if (browser === null || toast === null) return h.stack
 		const { glyph, text } = wordsOf(toast, isMac(browser))
 		const zoom = toast.kind === "Zoomed"
 		// Zoom says a state and Press Again asks for a key, rather than saying a deed: neither has the check.
 		const deed = !zoom && toast.kind !== "PressAgain"
-		return h.div.class(!open && NativeClass.leaving).children(
-			h.div
-				.class("toast", zoom && "zoom")
-				.attrs({
-					role: "status",
-					"aria-live": "polite",
-					"aria-label": zoom ? `Zoom ${text}` : undefined,
-				})
-				.children(
-					// Keyed by the toast, so the same words again rise again.
-					h.div.key(String(toast.id)).children(
-						// The kind's glyph, with a check that pops onto its corner once the pill lands; the zoom
-						// readout says a state rather than a deed, so it has none.
-						h.span.children(Icon(h, glyph), deed && h.span.children(Icon(h, "check"))),
-						zoom ? ZoomDigits(h, toast.zoom ?? 100) : h.span.class("toast-text").children(text),
-					),
-				),
+		return h.stack.children(
+			h.extension(ToastPill, {
+				id: toast.id,
+				glyph,
+				text,
+				zoom: zoom ? (toast.zoom ?? 100) : null,
+				deed,
+				leaving: !open,
+			}),
 		)
 	},
 })
