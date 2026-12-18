@@ -13,7 +13,7 @@ import BarkRune
 @_cdecl("bark_attach")
 public func attachHost(
   _ pointer: UnsafeMutableRawPointer, _ render: RuneDriver, _ wheel: RuneWheel,
-  _ textState: RuneTextState, _ read: RuneReader
+  _ textState: RuneTextState, _ read: RuneReader, _ capture: RuneCapture
 ) {
   var engines: [(tag: String, pages: any PageHost)] = []
   #if CHROMIUM
@@ -23,6 +23,6 @@ public func attachHost(
   let webKit = EngineLine(tag: "webkit")
   engines.append((webKit.tag, WebKitPages(line: webKit)))
   let pages = EnginePages(engines)
-  let ui = attach(pointer, render, wheel, textState, read, isPage: pages.isPage)
+  let ui = attach(pointer, render, wheel, textState, read, capture, isPage: pages.isPage)
   startHost(ui: ui, pages: pages)
 }

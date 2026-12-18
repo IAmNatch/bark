@@ -114,6 +114,32 @@ describe.runIf(process.platform === "darwin")("the update's installer", () => {
 		}
 	})
 
+	it("waits briefly for exiting Chromium helpers before swapping with a stand-in", () => {
+		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
+		const { app, dir, pid } = appWithStandIn(root)
+		// A grandchild helper (not a direct child of bark-shell) finishing shutdown just after Bark quits.
+		const helper = spawn(
+			"/bin/sh",
+			[
+				"-c",
+				"sleep 0.9",
+				join(app, "Contents", "Frameworks", "Bark Helper.app", "Contents", "MacOS", "Bark Helper"),
+			],
+			{ stdio: "ignore" },
+		)
+		try {
+			const update = join(root, "Updates", "1", "Bark.app")
+			mkdirSync(update, { recursive: true })
+			writeFileSync(join(update, "version"), "new")
+			const { status } = install(quitting(), update, app, { dir, pid })
+			expect(status).toBe(0)
+			expect(readFileSync(join(app, "version"), "utf8")).toBe("new")
+		} finally {
+			helper.kill()
+			rmSync(root, { recursive: true, force: true })
+		}
+	})
+
 	it("ends the stand-in when the update cannot install", () => {
 		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
 		const { app, dir, pid } = appWithStandIn(root)

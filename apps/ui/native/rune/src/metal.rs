@@ -10,6 +10,58 @@
 //! motion reduced.
 use rune::compose::{Compositor, DeviceKey, Frame};
 use rune::render::{CLIP_WGSL, EffectSite, KIND_EFFECT};
+#[cfg(target_os = "macos")]
+use std::ffi::c_void;
+#[cfg(target_os = "macos")]
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+/// Called once on the main thread with tightly packed premultiplied pixels (`w * h * 4` bytes, BGRA when
+/// `bgra` is true, RGBA otherwise), or a null pointer when capture could not run.
+#[cfg(target_os = "macos")]
+pub type CaptureCallback = extern "C" fn(*mut c_void, *const u8, usize, u32, u32, bool);
+
+#[cfg(target_os = "macos")]
+pub type CaptureFn = extern "C" fn(*mut c_void, CaptureCallback);
+
+#[cfg(target_os = "macos")]
+static CAPTURE_PENDING: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+static CAPTURE_WAITERS: Mutex<Vec<(usize, CaptureCallback)>> = Mutex::new(Vec::new());
+
+/// Queues a one-shot readback of the next rendered Rune frame (`Metal::render`) for in-process window
+/// compositing (`Handoff.swift`), without requiring Screen Recording permission.
+#[cfg(target_os = "macos")]
+pub fn request_capture(context: *mut c_void, done: CaptureCallback) {
+    if let Ok(mut waiters) = CAPTURE_WAITERS.lock() {
+        waiters.push((context as usize, done));
+        CAPTURE_PENDING.store(true, Ordering::Release);
+    } else {
+        done(context, std::ptr::null(), 0, 0, 0, true);
+    }
+}
+
+/// Fails any queued capture waiters immediately (e.g. if the window handle is unavailable).
+#[cfg(target_os = "macos")]
+pub fn fail_captures() {
+    for (ctx, done) in take_captures() {
+        done(ctx as *mut c_void, std::ptr::null(), 0, 0, 0, true);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn take_captures() -> Vec<(usize, CaptureCallback)> {
+    if !CAPTURE_PENDING.swap(false, Ordering::AcqRel) {
+        return Vec::new();
+    }
+    CAPTURE_WAITERS
+        .lock()
+        .map(|mut waiters| std::mem::take(&mut *waiters))
+        .unwrap_or_default()
+}
 
 /// The slot's `El::effect` mark.
 pub const RING: u32 = 0x6d65_7461;
@@ -290,78 +342,206 @@ impl<S: 'static> Compositor<S> for Metal {
                 .filter(|i| i.params[1] == KIND_EFFECT)
                 .count() as u64;
         self.drew = rings > 0;
+        let clear = f.rt.clear_color();
         if rings == 0 {
             f.draw_ui();
-            return;
-        }
-        let (device, queue, size) = (f.device, f.queue, f.size);
-        let key = f.device_key();
-        if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
-            self.gpu = Some(Gpu::new(device, key));
-        }
-        let Some(gpu) = self.gpu.as_mut() else { return };
-        gpu.reserve(device, rings);
-        let phase = if f.rt.reduced_motion {
-            STILL
         } else {
-            (f.rt.t / TURN).rem_euclid(1.) as f32
-        };
-        let clear = f.rt.clear_color();
-        f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, size);
-        let mut next = 0u64;
-        f.ui.draw_with(
-            f.encoder,
-            f.target,
-            clear,
-            &mut |pass, site: &EffectSite<'_>| {
-                if site.mark != RING || next >= rings {
-                    return;
+            let (device, queue, size) = (f.device, f.queue, f.size);
+            let key = f.device_key();
+            if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
+                self.gpu = Some(Gpu::new(device, key));
+            }
+            let Some(gpu) = self.gpu.as_mut() else { return };
+            gpu.reserve(device, rings);
+            let phase = if f.rt.reduced_motion {
+                STILL
+            } else {
+                (f.rt.t / TURN).rem_euclid(1.) as f32
+            };
+            f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, size);
+            let mut next = 0u64;
+            f.ui.draw_with(
+                f.encoder,
+                f.target,
+                clear,
+                &mut |pass, site: &EffectSite<'_>| {
+                    if site.mark != RING || next >= rings {
+                        return;
+                    }
+                    let at = gpu.pipeline(device, site.format);
+                    let Some((_, buffer, group)) = &gpu.buffer else {
+                        return;
+                    };
+                    let i = site.instance;
+                    let rgba = site.data[0].to_bits();
+                    let channel = |shift: u32| ((rgba >> shift) & 0xff) as f32 / 255.;
+                    let fade = i.fade.map(f32::from_bits);
+                    let words: [[f32; 4]; 7] = [
+                        i.rect,
+                        i.clip,
+                        fade,
+                        [
+                            site.origin[0],
+                            site.origin[1],
+                            site.size[0] as f32,
+                            site.size[1] as f32,
+                        ],
+                        [channel(24), channel(16), channel(8), channel(0)],
+                        [
+                            site.data[1] * site.scale,
+                            site.data[2] * site.scale,
+                            phase,
+                            if site.srgb_blend { 1. } else { 0. },
+                        ],
+                        [BLOOM * site.scale, 0., 0., 0.],
+                    ];
+                    let bytes: Vec<u8> = words
+                        .iter()
+                        .flatten()
+                        .flat_map(|v| v.to_le_bytes())
+                        .collect();
+                    let offset = next * STRIDE;
+                    next += 1;
+                    queue.write_buffer(buffer, offset, &bytes);
+                    pass.set_pipeline(&gpu.pipelines[at].1);
+                    // The offset is under the buffer's room, a multiple of 256: it fits in a u32.
+                    pass.set_bind_group(0, group, &[offset as u32]);
+                    pass.draw(0..4, 0..1);
+                },
+            );
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let waiters = take_captures();
+            if !waiters.is_empty() {
+                let captured = self.capture_frame(f, rings, clear);
+                let bgra = matches!(
+                    f.format,
+                    wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+                );
+                for (ctx, done) in waiters {
+                    match &captured {
+                        Some((pixels, w, h)) => {
+                            done(ctx as *mut c_void, pixels.as_ptr(), pixels.len(), *w, *h, bgra)
+                        }
+                        None => done(ctx as *mut c_void, std::ptr::null(), 0, 0, 0, bgra),
+                    }
                 }
-                let at = gpu.pipeline(device, site.format);
-                let Some((_, buffer, group)) = &gpu.buffer else {
-                    return;
-                };
-                let i = site.instance;
-                let rgba = site.data[0].to_bits();
-                let channel = |shift: u32| ((rgba >> shift) & 0xff) as f32 / 255.;
-                let fade = i.fade.map(f32::from_bits);
-                let words: [[f32; 4]; 7] = [
-                    i.rect,
-                    i.clip,
-                    fade,
-                    [
-                        site.origin[0],
-                        site.origin[1],
-                        site.size[0] as f32,
-                        site.size[1] as f32,
-                    ],
-                    [channel(24), channel(16), channel(8), channel(0)],
-                    [
-                        site.data[1] * site.scale,
-                        site.data[2] * site.scale,
-                        phase,
-                        if site.srgb_blend { 1. } else { 0. },
-                    ],
-                    [BLOOM * site.scale, 0., 0., 0.],
-                ];
-                let bytes: Vec<u8> = words
-                    .iter()
-                    .flatten()
-                    .flat_map(|v| v.to_le_bytes())
-                    .collect();
-                let offset = next * STRIDE;
-                next += 1;
-                queue.write_buffer(buffer, offset, &bytes);
-                pass.set_pipeline(&gpu.pipelines[at].1);
-                // The offset is under the buffer's room, a multiple of 256: it fits in a u32.
-                pass.set_bind_group(0, group, &[offset as u32]);
-                pass.draw(0..4, 0..1);
-            },
-        );
+            }
+        }
     }
 
     fn draws_own(&self) -> bool {
         self.drew
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Metal {
+    /// Renders the already-prepared frame into a temporary `COPY_SRC` texture and reads back tightly
+    /// packed pixels (`w * h * 4`). Runs only when `Handoff` asks for a snapshot right before an update.
+    fn capture_frame<S: 'static>(
+        &mut self,
+        f: &Frame<'_, S>,
+        rings: u64,
+        clear: [f32; 4],
+    ) -> Option<(Vec<u8>, u32, u32)> {
+        let (w, h) = f.size;
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let texture = f.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("handoff capture"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: f.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = f
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("handoff capture"),
+            });
+        if rings == 0 {
+            f.ui.draw(&mut encoder, &view, clear);
+        } else if let Some(gpu) = self.gpu.as_mut() {
+            let mut next = 0u64;
+            f.ui.draw_with(
+                &mut encoder,
+                &view,
+                clear,
+                &mut |pass, site: &EffectSite<'_>| {
+                    if site.mark != RING || next >= rings {
+                        return;
+                    }
+                    let at = gpu.pipeline(f.device, site.format);
+                    let Some((_, _, group)) = &gpu.buffer else {
+                        return;
+                    };
+                    let offset = next * STRIDE;
+                    next += 1;
+                    pass.set_pipeline(&gpu.pipelines[at].1);
+                    pass.set_bind_group(0, group, &[offset as u32]);
+                    pass.draw(0..4, 0..1);
+                },
+            );
+        }
+        let row_bytes = w.checked_mul(4)?;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded = row_bytes.div_ceil(align) * align;
+        let total = u64::from(padded).checked_mul(u64::from(h))?;
+        let staging = f.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("handoff staging"),
+            size: total,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        f.queue.submit(Some(encoder.finish()));
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = f.device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().ok()?.ok()?;
+        let mapped = slice.get_mapped_range().ok()?;
+        let mut pixels = Vec::with_capacity((row_bytes as usize) * (h as usize));
+        for y in 0..h as usize {
+            let start = y * (padded as usize);
+            pixels.extend_from_slice(&mapped[start..start + (row_bytes as usize)]);
+        }
+        drop(mapped);
+        staging.unmap();
+        Some((pixels, w, h))
     }
 }
 

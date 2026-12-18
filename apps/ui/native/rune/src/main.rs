@@ -57,6 +57,19 @@ type Id = u64;
 /// The host's clock for the times it stamps on input.
 static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
+#[cfg(target_os = "macos")]
+static CAPTURE_HANDLE: std::sync::OnceLock<rune::AppHandle<Tree>> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+extern "C" fn capture_main_ui(context: *mut c_void, done: metal::CaptureCallback) {
+    metal::request_capture(context, done);
+    if let Some(handle) = CAPTURE_HANDLE.get() {
+        handle.update(|_, _| {});
+    } else {
+        metal::fail_captures();
+    }
+}
+
 include!(concat!(env!("OUT_DIR"), "/glyphs.rs"));
 
 #[cfg(target_os = "macos")]
@@ -68,6 +81,7 @@ unsafe extern "C" {
         wheel: surface::WheelFn,
         text_state: surface::TextStateFn,
         reader: reader::Read,
+        capture: metal::CaptureFn,
     );
     fn bark_command(json: *const c_char);
     fn bark_ask_now(json: *const c_char) -> i32;
@@ -316,6 +330,8 @@ fn main() {
             println!("quit");
         });
     let handle = app.handle();
+    #[cfg(target_os = "macos")]
+    let _ = CAPTURE_HANDLE.set(handle.clone());
     let bench = std::env::args().nth(1).as_deref() == Some("--bench");
     let mut drawn = 0;
     let timings = std::rc::Rc::new(std::cell::Cell::new((0., 0., 0.)));
@@ -443,6 +459,7 @@ fn main() {
                         surface::wheel_input,
                         surface::text_state,
                         reader::read,
+                        capture_main_ui,
                     )
                 };
             })
@@ -525,6 +542,22 @@ mod tests {
     unsafe extern "C" {
         fn bark_pointer_check() -> i32;
         fn bark_floating_check() -> i32;
+        fn bark_handoff_check() -> i32;
+        fn bark_fullscreen_check() -> i32;
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn handoff_composites_window_frame_without_screen_recording_permission() {
+        // SAFETY: builds an offscreen window and temporary folder without touching shared state.
+        assert_eq!(unsafe { bark_handoff_check() }, 0);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn fullscreenable_windows_declare_full_screen_primary_and_little_arcs_opt_out() {
+        // SAFETY: constructs unshown NSWindow instances without touching shared state.
+        assert_eq!(unsafe { bark_fullscreen_check() }, 0);
     }
 
     // The hidden sidebar out over the pages (`FloatingCover` in `Window.swift`): a press where it covers

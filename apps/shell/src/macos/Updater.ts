@@ -89,6 +89,8 @@ waited=0
 for child in $children; do
   while kill -0 "$child" 2>/dev/null && [ "$waited" -lt ${CHILDREN_WAIT} ]; do sleep 0.1; waited=$((waited + 1)); done
 done
+helpers=0
+while pgrep -f "$3/Contents/" | grep -vx "$hold" | grep -q . && [ "$helpers" -lt 20 ]; do sleep 0.1; helpers=$((helpers + 1)); done
 if pgrep -f "$3/Contents/" | grep -vx "$hold" | grep -q .; then exit 1; fi
 stage="$(dirname "$3")/.Bark-update-$$"
 mkdir "$stage" || exit 1

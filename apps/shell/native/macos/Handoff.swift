@@ -6,12 +6,17 @@ import QuartzCore
 
 // Restart to Update without a gap on screen. The Bark being replaced keeps its window's last frame and
 // where it was (`capture`), and a stand-in shows that frame (`bark_hold`, its own process of the old app's
-// `bark-rune`) while the update installs and the new Bark starts, as the old one quits. The new Bark opens
+// `Bark`) while the update installs and the new Bark starts, as the old one quits. The new Bark opens
 // its window where the old one was, under a cover that draws the same frame (`coverAtLaunch`), so the
 // stand-in can go without anything changing on screen. Once the selected tab has drawn, the shell asks for
 // the reveal: the frame ripples away from where the person pressed Restart to Update, on a Metal shader,
 // and the new window is all that is left. Everything is in the folder the shell names (`BARK_HANDOFF`):
 // `frame.png`, `handoff.json`, and `held`, the stand-in's process, once its window is up.
+//
+// On macOS 15+, `CGWindowListCreateImage` returns `nil` without Screen Recording permission even for this
+// process's own window. When it does, `capture` composites the window in-process from Rune's own Metal
+// frame, each visible page's engine snapshot (Chromium DevTools / WebKit `takeSnapshot`), and the window's
+// traffic lights — requiring no Screen Recording permission.
 
 // `CGWindowListCreateImage` is ScreenCaptureKit's to do from macOS 15's SDK on, which needs the person's
 // leave to record the screen even for a window of this app's own. This function needs none for a window of
@@ -248,14 +253,158 @@ public enum Handoff {
   /// Whether a handoff's cover is on the new window, which then stays where the old one was.
   public static var isCovering: Bool { covering != nil }
 
-  /// Keeps `window`'s frame on screen, where it is, and where the pointer is in it, in `dir`. False when
-  /// there is nothing to keep (the window is not on screen, or fills one), and Restart to Update restarts
-  /// as it did before.
-  public static func capture(_ window: NSWindow, into dir: String) -> Bool {
+  /// Keeps `window`'s frame on screen, where it is, and where the pointer is in it, in `dir`. Calls `done`
+  /// with `false` when there is nothing to keep (the window is not on screen, or fills one), and Restart to
+  /// Update restarts as it did before.
+  ///
+  /// Uses `CGWindowListCreateImage` when available (e.g. when Screen Recording is granted), and otherwise
+  /// composites Rune's own UI frame, each visible page's engine snapshot, and the traffic lights in-process
+  /// without needing Screen Recording permission.
+  public static func capture(
+    _ window: NSWindow,
+    content: NSView,
+    pageHost: any PageHost,
+    captureUi: (@escaping (CGImage?) -> Void) -> Void,
+    into dir: String,
+    done: @escaping (Bool) -> Void
+  ) {
     guard window.isVisible, !window.isMiniaturized, !window.styleMask.contains(.fullScreen),
-      window.windowNumber > 0, let number = CGWindowID(exactly: window.windowNumber),
+      window.frame.width > 1, window.frame.height > 1
+    else { return done(false) }
+    if window.windowNumber > 0, let number = CGWindowID(exactly: window.windowNumber),
       let image = windowImage(number), image.width > 1, image.height > 1
-    else { return false }
+    {
+      return done(write(image, for: window, into: dir))
+    }
+    struct PageLayer {
+      let rect: CGRect
+      let cornerRadius: CGFloat
+      let maskPath: CGPath?
+      let view: NSView
+      var image: CGImage?
+    }
+    var layers: [PageLayer] = content.subviews.compactMap { view in
+      guard !view.isHidden, !view.bounds.isEmpty, pageHost.isPage(view) else { return nil }
+      let rect = view.convert(view.bounds, to: nil)
+      guard !rect.isEmpty else { return nil }
+      let mask = (view.layer?.mask as? CAShapeLayer)?.path
+      return PageLayer(
+        rect: rect, cornerRadius: view.layer?.cornerRadius ?? 0, maskPath: mask, view: view, image: nil)
+    }
+    var uiImage: CGImage?
+    var pending = 1 + layers.count
+    var finished = false
+    let finish = {
+      guard !finished else { return }
+      finished = true
+      guard
+        let image = composeFrame(
+          window: window,
+          ui: uiImage,
+          pages: layers.map { ($0.rect, $0.cornerRadius, $0.maskPath, $0.image) })
+      else { return done(false) }
+      done(write(image, for: window, into: dir))
+    }
+    let step = {
+      pending -= 1
+      if pending <= 0 { finish() }
+    }
+    captureUi { image in
+      uiImage = image
+      step()
+    }
+    for index in layers.indices {
+      let accepted = pageHost.captureView(layers[index].view) { image in
+        layers[index].image = image
+        step()
+      }
+      if !accepted { step() }
+    }
+    // Never hold Restart to Update for a stalled renderer: use whatever layers landed in time.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { finish() }
+  }
+
+  /// Composites Rune's UI pixels, visible page snapshots, and native traffic lights into one window-sized
+  /// `CGImage` without Screen Recording permission.
+  static func composeFrame(
+    window: NSWindow,
+    ui: CGImage?,
+    pages: [(rect: CGRect, cornerRadius: CGFloat, maskPath: CGPath?, image: CGImage?)]
+  ) -> CGImage? {
+    let size = window.frame.size
+    let scale = window.backingScaleFactor > 0 ? window.backingScaleFactor : (NSScreen.main?.backingScaleFactor ?? 2)
+    let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    var buttons = [(rect: CGRect, image: CGImage)]()
+    for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+      guard let button = window.standardWindowButton(type), !button.isHiddenOrHasHiddenAncestor,
+        !button.bounds.isEmpty,
+        let rep = button.bitmapImageRepForCachingDisplay(in: button.bounds)
+      else { continue }
+      button.cacheDisplay(in: button.bounds, to: rep)
+      if let img = rep.cgImage {
+        buttons.append((button.convert(button.bounds, to: nil), img))
+      }
+    }
+    return composeImage(size: size, scale: scale, dark: dark, ui: ui, pages: pages, buttons: buttons)
+  }
+
+  /// Pure CoreGraphics compositor for a window frame: safe to run and unit-test on any thread.
+  static func composeImage(
+    size: CGSize,
+    scale: CGFloat,
+    dark: Bool,
+    ui: CGImage?,
+    pages: [(rect: CGRect, cornerRadius: CGFloat, maskPath: CGPath?, image: CGImage?)],
+    buttons: [(rect: CGRect, image: CGImage)] = []
+  ) -> CGImage? {
+    guard let ui else { return nil }
+    let pw = Int((size.width * scale).rounded())
+    let ph = Int((size.height * scale).rounded())
+    guard pw > 1, ph > 1, let space = CGColorSpace(name: CGColorSpace.sRGB),
+      let context = CGContext(
+        data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: pw * 4, space: space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    else { return nil }
+    context.scaleBy(x: scale, y: scale)
+    let full = CGRect(origin: .zero, size: size)
+    let windowRadius: CGFloat =
+      ProcessInfo.processInfo.isOperatingSystemAtLeast(.init(majorVersion: 26, minorVersion: 0, patchVersion: 0))
+      ? 16 : 10
+    context.addPath(CGPath(roundedRect: full, cornerWidth: windowRadius, cornerHeight: windowRadius, transform: nil))
+    context.clip()
+    // Solid backing beneath translucent sidebars so the borderless stand-in never shows black fringes.
+    context.setFillColor(
+      dark
+        ? CGColor(srgbRed: 0.12, green: 0.12, blue: 0.13, alpha: 1)
+        : CGColor(srgbRed: 0.96, green: 0.96, blue: 0.97, alpha: 1))
+    context.fill(full)
+    context.draw(ui, in: full)
+    for page in pages {
+      guard let image = page.image else { continue }
+      context.saveGState()
+      if page.cornerRadius > 0 {
+        let r = min(page.cornerRadius, page.rect.width / 2, page.rect.height / 2)
+        context.addPath(CGPath(roundedRect: page.rect, cornerWidth: r, cornerHeight: r, transform: nil))
+        context.clip()
+      }
+      if let mask = page.maskPath {
+        // Page views are flipped (top-left origin), while window/CGContext coordinates are bottom-left.
+        var transform = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: page.rect.minX, ty: page.rect.maxY)
+        if let mapped = mask.copy(using: &transform) {
+          context.addPath(mapped)
+          context.clip(using: .evenOdd)
+        }
+      }
+      context.draw(image, in: page.rect)
+      context.restoreGState()
+    }
+    for button in buttons {
+      context.draw(button.image, in: button.rect)
+    }
+    return context.makeImage()
+  }
+
+  private static func write(_ image: CGImage, for window: NSWindow, into dir: String) -> Bool {
     let folder = URL(fileURLWithPath: dir)
     guard
       let png = CGImageDestinationCreateWithURL(
@@ -300,6 +449,7 @@ public enum Handoff {
       guard let held = covering else { return timer.invalidate() }
       guard window.isVisible else { return }
       timer.invalidate()
+      shown.setFrame(window.frame, display: false)
       window.addChildWindow(shown, ordered: .above)
       cover.draw()
       covering = (held.dir, held.window, held.cover, shown)
@@ -377,4 +527,55 @@ public enum Handoff {
 @_cdecl("bark_hold")
 public func holdFrame(_ dir: UnsafePointer<CChar>) -> Int32 {
   Handoff.hold(String(cString: dir))
+}
+
+/// For `cargo test`: composites a synthetic UI image + rounded page snapshot into `frame.png` +
+/// `handoff.json` without `CGWindowListCreateImage` or Screen Recording permission, loads it via `Handed`,
+/// and verifies `FrameCover` builds its Metal pipeline and texture. 0 on success.
+@_cdecl("bark_handoff_check")
+public func handoffCheck() -> Int32 {
+  guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return 1 }
+  func solid(_ w: Int, _ h: Int, _ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGImage? {
+    guard
+      let ctx = CGContext(
+        data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    else { return nil }
+    ctx.setFillColor(CGColor(srgbRed: r, green: g, blue: b, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    return ctx.makeImage()
+  }
+  let scale = 2
+  guard let ui = solid(320 * scale, 200 * scale, 0.15, 0.2, 0.3),
+    let page = solid(200 * scale, 180 * scale, 0.9, 0.85, 0.8)
+  else { return 2 }
+  let pageRect = CGRect(x: 110, y: 10, width: 200, height: 180)
+  guard
+    let composed = Handoff.composeImage(
+      size: CGSize(width: 320, height: 200), scale: CGFloat(scale), dark: true, ui: ui,
+      pages: [(rect: pageRect, cornerRadius: 8, maskPath: nil, image: page)])
+  else { return 3 }
+  if composed.width != 320 * scale || composed.height != 200 * scale { return 4 }
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bark-handoff-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: dir) }
+  do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) } catch {
+    return 5
+  }
+  guard
+    let png = CGImageDestinationCreateWithURL(
+      dir.appendingPathComponent("frame.png") as CFURL, "public.png" as CFString, 1, nil)
+  else { return 6 }
+  CGImageDestinationAddImage(png, composed, nil)
+  guard CGImageDestinationFinalize(png) else { return 7 }
+  let saved: [String: Any] = [
+    "frame": [100.0, 100.0, 320.0, 200.0],
+    "origin": [0.15, 0.85],
+    "at": Date().timeIntervalSince1970,
+  ]
+  guard let json = try? JSONSerialization.data(withJSONObject: saved),
+    (try? json.write(to: dir.appendingPathComponent("handoff.json"), options: .atomic)) != nil
+  else { return 8 }
+  guard let handed = Handed(dir.path) else { return 9 }
+  guard FrameCover(handed) != nil else { return 10 }
+  return 0
 }

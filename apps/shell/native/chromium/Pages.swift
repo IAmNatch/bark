@@ -1,5 +1,6 @@
 import AppKit
 import BarkHost
+import ImageIO
 import ObjectiveC
 
 // Chromium's pages (`src/lib.rs`, the `bark-chromium` crate), one engine of those a build has. Each page is a container view
@@ -8,7 +9,12 @@ import ObjectiveC
 // Chromium. Rust and Swift meet only through the `@_cdecl` functions here.
 
 public typealias ChromiumCommand = @convention(c) (UnsafePointer<CChar>, UnsafeMutableRawPointer?) -> Void
+public typealias ChromiumCaptureCallback =
+  @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void
+public typealias ChromiumCapture =
+  @convention(c) (Int64, UnsafeMutableRawPointer?, ChromiumCaptureCallback) -> Void
 private var chromiumCommand: ChromiumCommand?
+private var chromiumCapture: ChromiumCapture?
 /// The Chromium pages, by the shell's id for each.
 private var chromiumViews = [Int: ChromiumView]()
 /// Each Chromium page's dialogs (`PageDialogs`), from the first it shows until the page goes.
@@ -41,6 +47,29 @@ func chromiumForget(_ id: Int, _ view: ChromiumView) {
 @_cdecl("bark_chromium_install")
 public func chromiumInstall(_ command: ChromiumCommand) {
   chromiumCommand = command
+}
+
+@_cdecl("bark_chromium_install_capture")
+public func chromiumInstallCapture(_ capture: ChromiumCapture) {
+  chromiumCapture = capture
+}
+
+private final class ChromiumCaptureBox {
+  let done: (CGImage?) -> Void
+  init(_ done: @escaping (CGImage?) -> Void) { self.done = done }
+}
+
+private let chromiumCaptureDone: ChromiumCaptureCallback = { context, base64 in
+  guard let context else { return }
+  let box = Unmanaged<ChromiumCaptureBox>.fromOpaque(context).takeRetainedValue()
+  var image: CGImage?
+  if let base64,
+    let data = Data(base64Encoded: String(cString: base64)),
+    let source = CGImageSourceCreateWithData(data as CFData, nil)
+  {
+    image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+  }
+  DispatchQueue.main.async { box.done(image) }
 }
 
 /// Whether `NSApplication.sendEvent` is under way, which Chromium asks the app (`CrAppProtocol`).
@@ -445,6 +474,13 @@ public struct ChromiumPages: PageHost {
   public func deferStack(_ window: Int, pages: [Int], resume: @escaping () -> Void) -> Bool { false }
   public func pressed(_ view: NSView, _ keys: NSEvent.ModifierFlags) -> Bool {
     chromiumPressed(view, keys)
+  }
+  public func captureView(_ view: NSView, done: @escaping (CGImage?) -> Void) -> Bool {
+    guard let capture = chromiumCapture,
+      let id = chromiumViews.first(where: { $0.value === view })?.key
+    else { return false }
+    capture(Int64(id), Unmanaged.passRetained(ChromiumCaptureBox(done)).toOpaque(), chromiumCaptureDone)
+    return true
   }
 }
 

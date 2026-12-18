@@ -601,6 +601,17 @@ public func command(_ json: UnsafePointer<CChar>) {
     AppMenu.shared.install(cmd)
     return
   }
+  if op == "holdFrame" {
+    let serial = cmd["serial"] as? Int ?? 0
+    guard let dir = cmd["value"] as? String else {
+      reply(serial, false)
+      return
+    }
+    Handoff.capture(
+      window, content: content, pageHost: pageHost, captureUi: renderer.captureUi, into: dir
+    ) { reply(serial, $0) }
+    return
+  }
   if desktopService(op, cmd, window, renderer.surface(id), pageHost.processIds) { return }
   if op == "window" || op == "shortcuts" { host.shortcuts[id] = WindowKeys(cmd) }
   if op == "shortcuts" { return }
@@ -620,6 +631,10 @@ public func command(_ json: UnsafePointer<CChar>) {
   }
   if op == "window" && cmd["role"] as? String == "main" {
     host.mainId = id
+    // winit leaves collectionBehavior at default (0), which on macOS 26 refuses native full screen
+    // and disables the green button's full-screen action unless `.fullScreenPrimary` is set.
+    window.collectionBehavior = fullScreenBehavior(
+      window.collectionBehavior, fullScreenable: cmd["fullScreenable"] as? Bool != false)
     window.contentMinSize = NSSize(width: cmd.number("minWidth"), height: cmd.number("minHeight"))
     if let shell = content.superview {
       Vibrancy.show(cmd["translucent"] as? Bool == true, in: shell)

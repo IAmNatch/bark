@@ -204,8 +204,14 @@ private final class SidebarClock: NSObject {
   }
 }
 
+public typealias RuneCaptureCallback =
+  @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int, UInt32, UInt32, Bool) -> Void
+public typealias RuneCapture =
+  @convention(c) (UnsafeMutableRawPointer?, RuneCaptureCallback) -> Void
+
 private let sidebarClock = SidebarClock()
 private var pointerRelay: PointerRelay?
+private var captureDriver: RuneCapture?
 private let content = Pages()
 private let toast = ToastSurface(frame: .zero)
 private let shadow = FloatingShadow(frame: .zero)
@@ -215,7 +221,7 @@ var isPageView: (NSView) -> Bool = { _ in false }
 
 public func attach(
   _ pointer: UnsafeMutableRawPointer, _ render: RuneDriver, _ wheel: RuneWheel,
-  _ textState: RuneTextState, _ read: RuneReader,
+  _ textState: RuneTextState, _ read: RuneReader, _ capture: RuneCapture,
   isPage: @escaping (NSView) -> Bool
 ) -> any RendererHost {
   isPageView = isPage
@@ -223,6 +229,7 @@ public func attach(
   wheelDriver = wheel
   textStateDriver = textState
   reader = read
+  captureDriver = capture
   let parent = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
   content.frame = parent.bounds
   content.autoresizingMask = [.width, .height]
@@ -250,9 +257,41 @@ public func attach(
   return RuneRenderer()
 }
 
+private final class UiCaptureBox {
+  let done: (CGImage?) -> Void
+  init(_ done: @escaping (CGImage?) -> Void) { self.done = done }
+}
+
+private let uiCaptureDone: RuneCaptureCallback = { context, bytes, count, width, height, bgra in
+  guard let context else { return }
+  let box = Unmanaged<UiCaptureBox>.fromOpaque(context).takeRetainedValue()
+  let w = Int(width)
+  let h = Int(height)
+  var image: CGImage?
+  if let bytes, w > 0, h > 0, count == w * h * 4,
+    let space = CGColorSpace(name: CGColorSpace.sRGB),
+    let provider = CGDataProvider(data: Data(bytes: bytes, count: count) as CFData)
+  {
+    let info: CGBitmapInfo =
+      bgra
+      ? CGBitmapInfo(
+        rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+      : CGBitmapInfo(
+        rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+    image = CGImage(
+      width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: space,
+      bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+  }
+  DispatchQueue.main.async { box.done(image) }
+}
+
 private struct RuneRenderer: RendererHost {
   var container: NSView { content }
   func surface(_ id: Int) -> (any FileDragView)? { surfaces[id] }
+  func captureUi(_ done: @escaping (CGImage?) -> Void) {
+    guard let captureDriver else { return done(nil) }
+    captureDriver(Unmanaged.passRetained(UiCaptureBox(done)).toOpaque(), uiCaptureDone)
+  }
   func stackChanged(_ window: NSWindow?) {
     WindowTree.changed(window)
     FloatingCover.apply()

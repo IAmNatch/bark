@@ -52,6 +52,10 @@ unsafe extern "C" {
     pub(super) fn bark_chromium_app();
     /// Hands Swift the function it sends Chromium's commands to.
     pub(super) fn bark_chromium_install(command: extern "C" fn(*const c_char, *mut c_void));
+    /// Hands Swift the function it asks to snapshot a Chromium page for in-process window capture (`Handoff`).
+    pub(super) fn bark_chromium_install_capture(
+        capture: extern "C" fn(i64, *mut c_void, extern "C" fn(*mut c_void, *const c_char)),
+    );
     /// Sets Bark's Picture in Picture player for Chromium's videos, in `PictureInPicture.swift`, once
     /// Chromium is up: a framework without Bark's patch keeps its own window.
     pub(super) fn bark_chromium_picture_in_picture();
@@ -193,8 +197,30 @@ pub fn run_direct(command: DirectCommand) {
 pub fn install() {
     if framework().is_some() {
         // SAFETY: called on the main thread once the window is up; Swift keeps the function.
-        unsafe { bark_chromium_install(command) };
+        unsafe {
+            bark_chromium_install(command);
+            bark_chromium_install_capture(capture_view);
+        };
     }
+}
+
+extern "C" fn capture_view(
+    id: i64,
+    context: *mut c_void,
+    done: extern "C" fn(*mut c_void, *const c_char),
+) {
+    let ctx = context as usize;
+    devtools::capture_png(
+        id,
+        Box::new(move |png| {
+            if let Some(encoded) = png.and_then(|data| CString::new(data).ok()) {
+                done(ctx as *mut c_void, encoded.as_ptr());
+            } else {
+                done(ctx as *mut c_void, std::ptr::null());
+            }
+        }),
+    );
+    beat();
 }
 
 /// Puts `work` on the main queue after `delay_ms` (0 or less: as soon as the queue gets to it).

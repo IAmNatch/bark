@@ -1,6 +1,22 @@
 import AppKit
 import BarkHost
 
+/// Applies the shell's `fullScreenable` flag to a window's collection behavior: macOS 26 refuses
+/// native full screen unless `.fullScreenPrimary` is explicitly set (winit leaves it at 0).
+func fullScreenBehavior(
+  _ current: NSWindow.CollectionBehavior, fullScreenable: Bool
+) -> NSWindow.CollectionBehavior {
+  var next = current
+  if fullScreenable {
+    next.remove(.fullScreenNone)
+    next.insert(.fullScreenPrimary)
+  } else {
+    next.remove(.fullScreenPrimary)
+    next.insert(.fullScreenNone)
+  }
+  return next
+}
+
 final class Surface: NSView { override var isFlipped: Bool { true } }
 final class Host: NSObject, NSWindowDelegate {
   var promotesOnZoom = false
@@ -17,7 +33,8 @@ final class Host: NSObject, NSWindowDelegate {
     window.isReleasedWhenClosed = false
     window.delegate = self
     window.minSize = NSSize(width: cmd.number("minWidth"), height: cmd.number("minHeight"))
-    if cmd["fullScreenable"] as? Bool == false { window.collectionBehavior.insert(.fullScreenNone) }
+    window.collectionBehavior = fullScreenBehavior(
+      window.collectionBehavior, fullScreenable: cmd["fullScreenable"] as? Bool != false)
     window.title = "Bark"
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
@@ -143,4 +160,15 @@ public func windowCommand(_ op: String, _ id: Int, _ cmd: Object) -> Bool {
   default: return false
   }
   return true
+}
+
+/// For `cargo test`: verifies macOS window full-screen collection behavior (`fullScreenPrimary` vs
+/// `fullScreenNone`) without touching AppKit off the main thread. 0 on success.
+@_cdecl("bark_fullscreen_check")
+public func fullscreenCheck() -> Int32 {
+  let primary = fullScreenBehavior([], fullScreenable: true)
+  guard primary.contains(.fullScreenPrimary), !primary.contains(.fullScreenNone) else { return 1 }
+  let optedOut = fullScreenBehavior(primary, fullScreenable: false)
+  guard optedOut.contains(.fullScreenNone), !optedOut.contains(.fullScreenPrimary) else { return 2 }
+  return 0
 }

@@ -18,10 +18,14 @@ public protocol PageHost {
   /// Says on the engine's line that a person pressed on the page that `view` is, or is inside,
   /// holding `keys` (`Pressed`), and whether it is one of this engine's pages.
   func pressed(_ view: NSView, _ keys: NSEvent.ModifierFlags) -> Bool
+  /// Captures `view` in-process without Screen Recording permission, returning `true` when this engine
+  /// owns `view` and will invoke `done` once on the main thread.
+  func captureView(_ view: NSView, done: @escaping (CGImage?) -> Void) -> Bool
 }
 
 extension PageHost {
   public func receive(_ command: Object, line: Data) { receive(command) }
+  public func captureView(_ view: NSView, done: @escaping (CGImage?) -> Void) -> Bool { false }
 }
 
 /// The engine's page that `view` is, or is inside, as `id` finds each.
@@ -48,6 +52,13 @@ public protocol RendererHost {
   func stackChanged(_ window: NSWindow?)
   func layoutChanged()
   func receive(_ op: String, _ id: Int, _ command: Object, _ window: NSWindow)
+  /// Captures the main UI layer in-process for Restart to Update's `Handoff`, invoking `done` once on
+  /// the main thread without requiring Screen Recording permission.
+  func captureUi(_ done: @escaping (CGImage?) -> Void)
+}
+
+extension RendererHost {
+  public func captureUi(_ done: @escaping (CGImage?) -> Void) { done(nil) }
 }
 
 // Only the parent owns stdin. Web pages never receive this transport.
@@ -181,6 +192,9 @@ public struct EnginePages: PageHost {
   }
   public func pressed(_ view: NSView, _ keys: NSEvent.ModifierFlags) -> Bool {
     engines.contains { $0.pages.pressed(view, keys) }
+  }
+  public func captureView(_ view: NSView, done: @escaping (CGImage?) -> Void) -> Bool {
+    engines.contains { $0.pages.captureView(view, done: done) }
   }
 }
 public let invalid = URLError(.unsupportedURL)

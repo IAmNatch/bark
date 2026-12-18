@@ -451,6 +451,22 @@ pub(crate) fn collect_frames(node: &Value, out: &mut Vec<Value>) {
 /// asked while another is taken (a tab's snapshot after each load stops, and as it hides) finds the
 /// other's, and puts that back last. The page is then drawn moved down by as much as it is scrolled, with
 /// nothing above, until it reloads.
+/// Captures the page's viewport as a base64-encoded PNG for in-process window compositing
+/// (`Handoff.swift` when Screen Recording permission is unavailable).
+pub(crate) fn capture_png(id: i64, then: Box<dyn FnOnce(Option<String>)>) {
+    devtools(
+        id,
+        "Page.captureScreenshot",
+        json!({ "format": "png" }),
+        Box::new(move |_, result| {
+            let png = result
+                .ok()
+                .and_then(|shot| shot.get("data").and_then(Value::as_str).map(str::to_owned));
+            then(png);
+        }),
+    );
+}
+
 pub(crate) fn capture(id: i64, serial: i64, max_width: Option<f64>) {
     let pending = Rc::new(Pending::new(serial));
     let now = with(|state| {

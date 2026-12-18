@@ -1729,4 +1729,11 @@ public struct WebKitPages: PageHost {
     engineLine.emit("Pressed", id, pressKeys(keys))
     return true
   }
+  public func captureView(_ view: NSView, done: @escaping (CGImage?) -> Void) -> Bool {
+    guard let webView = view as? WKWebView else { return false }
+    webView.takeSnapshot(with: WKSnapshotConfiguration()) { image, _ in
+      done(image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    }
+    return true
+  }
 }

@@ -751,8 +751,7 @@ public func desktopService(
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(text, forType: .string)
     }
-  // Restart to Update: the window's last frame, for the stand-in and the new Bark (`Handoff`).
-  case "holdFrame": reply(serial, value.map { Handoff.capture(window, into: $0) } ?? false)
+  // Restart to Update: ripples away the kept frame once the new window has drawn (`Handoff`).
   case "handoffReveal": Handoff.reveal(accent: value)
   case "readClipboard": reply(serial, NSPasteboard.general.string(forType: .string))
   case "clipboardPng":
