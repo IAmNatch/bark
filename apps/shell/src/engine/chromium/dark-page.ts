@@ -133,9 +133,12 @@ const installDark = () => (post: Post) => {
 	const detect = (): boolean | null => {
 		const html = document.documentElement
 		const body = document.body
-		if (!html || !body || document.readyState === "loading") return null
+		if (!html || !body || document.readyState === "loading" || document.hidden) return null
 
 		const darkPreferred = prefersDark()
+		// Chromium's auto dark mode always emulates `prefers-color-scheme: dark` first (`devtools.rs`).
+		// When dark is not preferred, auto dark mode is inactive on this page, so skip expensive layout probes.
+		if (!darkPreferred) return null
 		const htmlStyle = getComputedStyle(html)
 		const bodyStyle = getComputedStyle(body)
 		const rawHtmlCS = htmlStyle.colorScheme || ""
@@ -175,11 +178,47 @@ const installDark = () => (post: Post) => {
 		return false
 	}
 
+	const HEAD_TAGS = new Set(["STYLE", "LINK", "META"])
 	let reported: boolean | undefined
 	let timer: ReturnType<typeof setTimeout> | undefined
 	let htmlObserved: Node | null = null
 	let bodyObserved: Node | null = null
 	let headObserved: Node | null = null
+
+	const hasHeadThemeNode = (nodes: ArrayLike<Node> | undefined) => {
+		if (!nodes) return false
+		for (let i = 0; i < nodes.length; i++) {
+			const tag = (nodes[i] as { readonly tagName?: unknown } | undefined)?.tagName
+			if (typeof tag === "string" && HEAD_TAGS.has(tag.toUpperCase())) return true
+		}
+		return false
+	}
+
+	const relevantMutation = (records: ReadonlyArray<MutationRecord> | undefined) => {
+		if (!Array.isArray(records)) return true
+		for (let i = 0; i < records.length; i++) {
+			const record = records[i]
+			if (!record) continue
+			if (record.type === "attributes") {
+				const attr = record.attributeName
+				if (attr && (attr.startsWith("aria-") || attr === "tabindex")) continue
+				return true
+			}
+			if (record.type === "childList") {
+				if (record.target === document.head) {
+					if (hasHeadThemeNode(record.addedNodes) || hasHeadThemeNode(record.removedNodes))
+						return true
+					continue
+				}
+				if (record.target === document.body) {
+					if (reported === undefined || document.readyState !== "complete") return true
+					continue
+				}
+				return true
+			}
+		}
+		return false
+	}
 
 	const check = () => {
 		timer = undefined
@@ -192,13 +231,17 @@ const installDark = () => (post: Post) => {
 		} catch {}
 	}
 
-	const schedule = () => {
-		if (timer !== undefined) return
-		timer = setTimeout(check, 32)
+	const schedule = (fast = false) => {
+		if (document.hidden || timer !== undefined) return
+		timer = setTimeout(check, fast || reported === undefined ? 32 : 300)
 	}
 
 	const observer =
-		typeof MutationObserver === "function" ? new MutationObserver(() => schedule()) : undefined
+		typeof MutationObserver === "function"
+			? new MutationObserver((records) => {
+					if (relevantMutation(records)) schedule()
+				})
+			: undefined
 
 	const attachObservers = () => {
 		if (!observer) return
@@ -220,11 +263,11 @@ const installDark = () => (post: Post) => {
 
 	document.addEventListener("DOMContentLoaded", check)
 	window.addEventListener("load", check)
-	window.addEventListener("resize", schedule)
-	document.addEventListener("visibilitychange", schedule)
+	window.addEventListener("resize", () => schedule())
+	document.addEventListener("visibilitychange", () => schedule(reported === undefined))
 	if (typeof window.matchMedia === "function") {
 		const media = window.matchMedia("(prefers-color-scheme: dark)")
-		media.addEventListener?.("change", schedule)
+		media.addEventListener?.("change", () => schedule(true))
 	}
 
 	if (document.readyState !== "loading") check()

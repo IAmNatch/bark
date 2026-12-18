@@ -73,7 +73,11 @@ export function openVisitStore(dir: string, legacy: History) {
 	}
 	try {
 		chmodSync(file, 0o600)
-		db.exec(`PRAGMA busy_timeout=3000;
+		// Visits and title updates run on the shell's main loop: WAL + NORMAL avoids blocking
+		// every navigation on a full fsync, while explicit deletions checkpoint to purge erased bytes.
+		db.exec(`PRAGMA journal_mode=WAL;
+			PRAGMA synchronous=NORMAL;
+			PRAGMA busy_timeout=3000;
 			PRAGMA secure_delete=ON;
 			CREATE TABLE IF NOT EXISTS visits (
 				id INTEGER PRIMARY KEY AUTOINCREMENT, origin_key TEXT UNIQUE,
@@ -164,13 +168,22 @@ export function openVisitStore(dir: string, legacy: History) {
 			},
 			remove: (id: number): string | undefined => {
 				const row = removedUrl(db.prepare("DELETE FROM visits WHERE id=? RETURNING url").get(id))
-				return row._tag === "Some" ? row.value.url : undefined
+				if (row._tag === "Some") {
+					db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+					return row.value.url
+				}
+				return undefined
 			},
 			/** Every visit to `url`, as the palette's Delete Suggestion forgets the page. */
-			forget: (url: string) => db.prepare("DELETE FROM visits WHERE url=?").run(url),
+			forget: (url: string) => {
+				const result = db.prepare("DELETE FROM visits WHERE url=?").run(url)
+				if (result.changes) db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+				return result
+			},
 			clear: (since: number) => {
 				if (since === -Infinity) db.exec("DELETE FROM visits")
 				else db.prepare("DELETE FROM visits WHERE us>=?").run(Math.floor(since * 1000))
+				db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
 			},
 			/** Refill the palette after imports and deletions. The journal has no retention limit. */
 			recent: (previous: History): History => {

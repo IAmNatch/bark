@@ -647,7 +647,9 @@ final class SurfaceView: NSView {
         WindowTree.changed(window)
         window?.invalidateCursorRects(for: self)
         if !passThrough {
+          let wasFading = fadingPalette
           fadingPalette = false
+          if wasFading || metal.opacity == 0 { invalidate() }
         } else if let duration = cmd["duration"] as? Double {
           fadePalette(duration)
         }

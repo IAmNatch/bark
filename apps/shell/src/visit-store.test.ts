@@ -204,16 +204,21 @@ describe("openVisitStore", () => {
 		expect(store.page({ ...query, includeHidden: true }).rows).toMatchObject([{ url, hidden: true }])
 	})
 
-	it("removes the forgotten visit's text from the SQLite file and keeps other visits after restart", () => {
+	it("removes the forgotten visit's text from the SQLite files and keeps other visits after restart", () => {
 		const { dir, store, reopen } = profile()
 		const marker = "sensitive-search-term"
 		const file = join(dir, JOURNAL)
+		const onDisk = () =>
+			["", "-wal"].some(
+				(suffix) => existsSync(file + suffix) && readFileSync(file + suffix).includes(marker),
+			)
 		const kept = store.record(url, "Keep", 1)
 		const removed = store.record(url + marker, marker, 2)!
-		expect(readFileSync(file).includes(marker)).toBe(true)
+		expect(onDisk()).toBe(true)
 		store.remove(removed)
+		expect(onDisk()).toBe(false)
 		expect(reopen().page(filter).rows).toMatchObject([{ id: kept, title: "Keep" }])
-		expect(readFileSync(file).includes(marker)).toBe(false)
+		expect(onDisk()).toBe(false)
 	})
 
 	it.skipIf(process.platform === "win32")("restricts the journal file to its owner", () => {

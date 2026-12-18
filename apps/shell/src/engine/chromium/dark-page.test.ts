@@ -13,6 +13,7 @@ interface FakeElement {
 
 interface PageOptions {
 	readonly frame?: boolean
+	readonly hidden?: boolean
 	readonly readyState?: "loading" | "interactive" | "complete"
 	readonly prefersDark?: boolean
 	readonly metaColorScheme?: string
@@ -39,22 +40,25 @@ const page = (options: PageOptions = {}) => {
 	const body = el("BODY", options.body)
 	const head = el("HEAD")
 	let readyState = options.readyState ?? "complete"
+	let hidden = options.hidden ?? false
 	let prefersDark = options.prefersDark ?? true
 	let metaColorScheme = options.metaColorScheme ?? ""
 	let width = options.width ?? 1280
 	let height = options.height ?? 800
 	let extraAtPoint = options.extraAtPoint ?? (() => [])
+	let hitTests = 0
 
 	type Listener = () => void
 	const winListeners = new Map<string, Array<Listener>>()
 	const docListeners = new Map<string, Array<Listener>>()
 	const mediaListeners: Array<Listener> = []
-	const timers: Array<{ id: number; fn: () => void }> = []
+	const timers: Array<{ id: number; fn: () => void; delay: number }> = []
+	const scheduledDelays: Array<number> = []
 	let nextTimer = 1
-	let onMutate: (() => void) | undefined
+	let onMutate: ((records?: ReadonlyArray<unknown>) => void) | undefined
 
 	class FakeMutationObserver {
-		constructor(callback: () => void) {
+		constructor(callback: (records?: ReadonlyArray<unknown>) => void) {
 			onMutate = callback
 		}
 		observe() {}
@@ -65,6 +69,9 @@ const page = (options: PageOptions = {}) => {
 		get readyState() {
 			return readyState
 		},
+		get hidden() {
+			return hidden
+		},
 		documentElement: html,
 		body,
 		head,
@@ -74,7 +81,10 @@ const page = (options: PageOptions = {}) => {
 			selector === 'meta[name="color-scheme"]' && metaColorScheme !== ""
 				? [{ getAttribute: (name: string) => (name === "content" ? metaColorScheme : null) }]
 				: [],
-		elementsFromPoint: (x: number, y: number) => [...extraAtPoint(x, y), body, html],
+		elementsFromPoint: (x: number, y: number) => {
+			hitTests++
+			return [...extraAtPoint(x, y), body, html]
+		},
 	}
 
 	const scope = {
@@ -93,9 +103,10 @@ const page = (options: PageOptions = {}) => {
 		}),
 		addEventListener: (type: string, fn: Listener) =>
 			winListeners.set(type, [...(winListeners.get(type) ?? []), fn]),
-		setTimeout: (fn: () => void) => {
+		setTimeout: (fn: () => void, delay = 0) => {
 			const id = nextTimer++
-			timers.push({ id, fn })
+			timers.push({ id, fn, delay })
+			scheduledDelays.push(delay)
 			return id
 		},
 		clearTimeout: (id: number) => {
@@ -130,11 +141,19 @@ const page = (options: PageOptions = {}) => {
 		posts,
 		html,
 		body,
+		head,
+		hitTests: () => hitTests,
+		scheduledDelays,
 		flush,
 		fireDoc,
 		fireWin,
-		mutate: () => {
-			onMutate?.()
+		mutate: (records?: ReadonlyArray<unknown>) => {
+			onMutate?.(records)
+			flush()
+		},
+		setHidden: (next: boolean) => {
+			hidden = next
+			fireDoc("visibilitychange")
 			flush()
 		},
 		setReadyState: (next: "loading" | "interactive" | "complete") => {
@@ -279,5 +298,61 @@ describe("darkPageScript", () => {
 			body: { backgroundColor: "rgb(19, 19, 20)", color: "rgb(227, 227, 227)" },
 		})
 		expect(posts).toEqual([])
+	})
+
+	it("skips layout probes when prefers-color-scheme is light or the tab is hidden", () => {
+		const light = page({
+			prefersDark: false,
+			body: { backgroundColor: "rgb(19, 19, 20)", color: "rgb(227, 227, 227)" },
+		})
+		expect(light.hitTests()).toBe(0)
+		expect(light.posts).toEqual([])
+		light.setPrefersDark(true)
+		expect(light.posts).toEqual([["dark", { nativeDark: true }]])
+		expect(light.hitTests()).toBe(9)
+
+		const bg = page({
+			hidden: true,
+			body: { backgroundColor: "rgb(19, 19, 20)", color: "rgb(227, 227, 227)" },
+		})
+		expect(bg.hitTests()).toBe(0)
+		bg.mutate()
+		expect(bg.hitTests()).toBe(0)
+		bg.setHidden(false)
+		expect(bg.posts).toEqual([["dark", { nativeDark: true }]])
+	})
+
+	it("ignores noisy post-load mutations and throttles theme checks after the first report", () => {
+		const p = page({
+			body: { backgroundColor: "rgb(19, 19, 20)", color: "rgb(227, 227, 227)" },
+		})
+		const initial = p.hitTests()
+		// Noisy DOM churn after load: <title>/<script> in <head>, portals in <body>, aria-* attributes.
+		p.mutate([
+			{ type: "childList", target: p.head, addedNodes: [{ tagName: "TITLE" }], removedNodes: [] },
+			{ type: "childList", target: p.head, addedNodes: [{ tagName: "SCRIPT" }], removedNodes: [] },
+			{ type: "childList", target: p.body, addedNodes: [{ tagName: "DIV" }], removedNodes: [] },
+			{ type: "attributes", target: p.body, attributeName: "aria-hidden" },
+			{ type: "attributes", target: p.html, attributeName: "tabindex" },
+		])
+		expect(p.hitTests()).toBe(initial)
+		expect(p.scheduledDelays).toEqual([])
+
+		// A real theme toggle via class/style or stylesheet still re-checks with the settled cooldown.
+		p.body.style.backgroundColor = "rgb(255, 255, 255)"
+		p.body.style.color = "rgb(32, 33, 36)"
+		p.mutate([{ type: "attributes", target: p.html, attributeName: "class" }])
+		expect(p.scheduledDelays).toEqual([300])
+		expect(p.posts).toEqual([
+			["dark", { nativeDark: true }],
+			["dark", { nativeDark: false }],
+		])
+
+		p.body.style.backgroundColor = "rgb(19, 19, 20)"
+		p.body.style.color = "rgb(227, 227, 227)"
+		p.mutate([
+			{ type: "childList", target: p.head, addedNodes: [{ tagName: "STYLE" }], removedNodes: [] },
+		])
+		expect(p.posts.at(-1)).toEqual(["dark", { nativeDark: true }])
 	})
 })
