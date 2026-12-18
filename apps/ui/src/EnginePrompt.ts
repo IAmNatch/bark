@@ -184,9 +184,9 @@ const EnginePromptNoDeps = EnginePromptDef.make({
 	subscriptions: ({ model }) => [
 		Subscription.make(
 			"browserState",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
-				Stream.map((state) => EnginePromptMessage.ChangedBrowserState({ state })),
-			),
+			Stream.unwrap(
+				ShellBridge.useSync((bridge) => bridge.statesWhen((state) => promptOf(state) !== null)),
+			).pipe(Stream.map((state) => EnginePromptMessage.ChangedBrowserState({ state }))),
 		),
 		promptOf(model.browser) !== null &&
 			HtmlSubscription.onDocument("keydown", ({ key }) =>

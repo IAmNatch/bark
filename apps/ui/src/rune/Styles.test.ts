@@ -576,3 +576,30 @@ it("sizes the carried tab as a row the sidebar's width and as a tile the grid's 
 		String(sidebarFavoriteWidth(3, 260)),
 	)
 })
+
+it("caches sibling extension badges separately by data-color", () => {
+	const compile = compileStyles({ hidden: false, top: true, lights: true })
+	const parent = compile({ tag: "button", attrs: new Map([["class", "extension-action"]]) })
+	const first = compile(
+		{
+			tag: "span",
+			attrs: new Map([
+				["class", "extension-badge"],
+				["data-color", "#cc2233"],
+			]),
+		},
+		parent,
+	)
+	const second = compile(
+		{
+			tag: "span",
+			attrs: new Map([
+				["class", "extension-badge"],
+				["data-color", "#118844"],
+			]),
+		},
+		parent,
+	)
+	expect(first.attrs.fill).toBe("#cc2233")
+	expect(second.attrs.fill).toBe("#118844")
+})

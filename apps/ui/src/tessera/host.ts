@@ -15,12 +15,44 @@ type Handlers = Readonly<Record<string, View.Handler<unknown, any>>>
 export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.Host["Service"]) => {
 	/** Each mounted primitive by its outer node. */
 	const live = new Map<N, Primitive<N>>()
+	/** Mounted primitives that actually implement `sync()`, so `commit()` doesn't scan every live primitive. */
+	const syncable = new Set<Primitive<N>>()
 	/** Every primitive this host built, kept across `keepAlive` detach/reattach. */
 	const created = new WeakMap<N, Primitive<N>>()
+	/** Mounted children by logical parent node, so `release()` walks only the removed subtree in O(subtree). */
+	const childrenByParent = new Map<N, Set<N>>()
+	const parentMap = new WeakMap<N, N>()
 	/** Children of a detached subtree, to restore into `live` when `keepAlive` puts it back. */
 	const parked = new WeakMap<N, ReadonlyArray<Primitive<N>>>()
 	/** A primitive's content node, back to its outer node: what `parentOf` reports. */
 	const owners = new WeakMap<N, N>()
+	const trackChild = (parent: N, child: N) => {
+		const previous = parentMap.get(child)
+		if (previous !== undefined && previous !== parent) {
+			const prevSet = childrenByParent.get(previous)
+			if (prevSet !== undefined) {
+				prevSet.delete(child)
+				if (prevSet.size === 0) childrenByParent.delete(previous)
+			}
+		}
+		parentMap.set(child, parent)
+		let set = childrenByParent.get(parent)
+		if (set === undefined) {
+			set = new Set()
+			childrenByParent.set(parent, set)
+		}
+		set.add(child)
+	}
+	const untrackChild = (child: N) => {
+		const previous = parentMap.get(child)
+		if (previous === undefined) return
+		parentMap.delete(child)
+		const prevSet = childrenByParent.get(previous)
+		if (prevSet !== undefined) {
+			prevSet.delete(child)
+			if (prevSet.size === 0) childrenByParent.delete(previous)
+		}
+	}
 	const after: Array<() => void> = []
 	/** Something changed since the last commit: primitives that read others (a field's listbox) look again. */
 	let changed = false
@@ -88,6 +120,7 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 			const primitive = tag.startsWith("ts:") ? create(kit, tag, props) : undefined
 			if (primitive === undefined) return inner.createElement(tag, props)
 			live.set(primitive.outer, primitive)
+			if (primitive.sync !== undefined) syncable.add(primitive)
 			created.set(primitive.outer, primitive)
 			if (primitive.content !== primitive.outer) owners.set(primitive.content, primitive.outer)
 			changed = true
@@ -113,6 +146,7 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 		insertBefore: (parent, node, ref) => {
 			changed = true
 			restore(node)
+			trackChild(parent, node)
 			const owner = created.get(parent)
 			if (owner?.place?.(node, ref, created.get(node)?.slot)) return
 			inner.insertBefore(owner?.content ?? parent, node, ref)
@@ -120,6 +154,7 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 		remove: (node) => {
 			changed = true
 			release(node)
+			untrackChild(node)
 			inner.remove(node)
 		},
 		parentOf,
@@ -132,7 +167,7 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 		commit: () => {
 			if (changed) {
 				changed = false
-				for (const primitive of live.values()) primitive.sync?.()
+				for (const primitive of syncable) primitive.sync?.()
 			}
 			const runs = after.splice(0)
 			inner.commit?.()
@@ -145,20 +180,19 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 	/** Before a subtree leaves: take its primitives out of `live`, remembering them in case `keepAlive` puts it back. */
 	const release = (node: N) => {
 		const saved: Array<Primitive<N>> = []
-		const primitive = live.get(node)
-		if (primitive !== undefined) {
-			live.delete(node)
-			saved.push(primitive)
-			primitive.dispose?.()
-		}
-		for (const each of [...live.values()]) {
-			for (const above of kit.ancestors(each.outer))
-				if (above === node) {
-					live.delete(each.outer)
-					saved.push(each)
-					each.dispose?.()
-					break
-				}
+		const stack: Array<N> = [node]
+		while (stack.length > 0) {
+			const current = stack.pop()
+			if (current === undefined) continue
+			const primitive = live.get(current)
+			if (primitive !== undefined) {
+				live.delete(current)
+				if (primitive.sync !== undefined) syncable.delete(primitive)
+				saved.push(primitive)
+				primitive.dispose?.()
+			}
+			const kids = childrenByParent.get(current)
+			if (kids !== undefined) for (const kid of kids) stack.push(kid)
 		}
 		if (saved.length > 0) parked.set(node, saved)
 	}
@@ -167,10 +201,16 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 		const saved = parked.get(node)
 		if (saved !== undefined) {
 			parked.delete(node)
-			for (const each of saved) live.set(each.outer, each)
+			for (const each of saved) {
+				live.set(each.outer, each)
+				if (each.sync !== undefined) syncable.add(each)
+			}
 		} else {
 			const own = created.get(node)
-			if (own !== undefined) live.set(own.outer, own)
+			if (own !== undefined) {
+				live.set(own.outer, own)
+				if (own.sync !== undefined) syncable.add(own)
+			}
 		}
 	}
 

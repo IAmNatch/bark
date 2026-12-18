@@ -37,9 +37,9 @@ export const LinkPreview = LinkPreviewDef.make({
 	subscriptions: () => [
 		Subscription.make(
 			"browserState",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
-				Stream.map((state) => LinkPreviewMessage.ChangedBrowserState({ state })),
-			),
+			Stream.unwrap(
+				ShellBridge.useSync((bridge) => bridge.statesWhen((state) => state.linkPreview !== null)),
+			).pipe(Stream.map((state) => LinkPreviewMessage.ChangedBrowserState({ state }))),
 		),
 	],
 	view: (h, { browser }) => {

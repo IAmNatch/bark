@@ -122,9 +122,9 @@ const SplitDropNoDeps = SplitDropDef.make({
 	subscriptions: () => [
 		Subscription.make(
 			"browserState",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
-				Stream.map((state) => SplitDropMessage.ChangedBrowserState({ state })),
-			),
+			Stream.unwrap(
+				ShellBridge.useSync((bridge) => bridge.statesWhen((state) => hasOverlay(state, "SplitDrop"))),
+			).pipe(Stream.map((state) => SplitDropMessage.ChangedBrowserState({ state }))),
 		),
 	],
 	view: (h, model) => {

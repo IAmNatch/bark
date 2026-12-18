@@ -51,12 +51,12 @@ impl Tree {
             .children
             .iter()
             .copied()
-            .filter(|n| self.nodes[n].attrs.contains_key("option"))
+            .filter(|n| self.nodes.get(n).is_some_and(|node| node.attrs.contains_key("option")))
             .collect();
         let chosen = options
             .iter()
             .copied()
-            .find(|n| !self.nodes[n].attrs.contains_key("hidden"));
+            .find(|n| self.nodes.get(n).is_some_and(|node| !node.attrs.contains_key("hidden")));
         let open = attr("expanded").is_some();
         if open {
             self.float(id, item, options.iter().map(|&n| self.choice(n, ink, env)).collect());
@@ -98,7 +98,7 @@ impl Tree {
         }
         // A reader meets the pop-up button the chosen option is, then the list in its place.
         let said = a11y::Kind { container: true, ..a11y::Kind::default() };
-        face = match chosen.map(|n| &self.nodes[&n]).filter(|_| !open) {
+        face = match chosen.and_then(|n| self.nodes.get(&n)).filter(|_| !open) {
             Some(choice) => a11y::describe(face, choice, said),
             None => face.a11y_hidden(),
         };
@@ -121,7 +121,9 @@ impl Tree {
         if let Some(highlight) = self.tint("tile-hover") {
             row = row.focus_highlight(highlight);
         }
-        let node = &self.nodes[&id];
+        let Some(node) = self.nodes.get(&id) else {
+            return row;
+        };
         let height = node.attrs.get("height").and_then(|v| v.parse::<f32>().ok());
         match self.mark("icon-check", ink) {
             Some(check) if node.attrs.get("check").is_some_and(|v| v == "1") => row.child(

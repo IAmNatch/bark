@@ -52,6 +52,7 @@ import {
 	Data,
 	Effect,
 	FiberHandle,
+	FiberSet,
 	FileSystem,
 	Layer,
 	Option,
@@ -221,9 +222,8 @@ export const serveControl = Effect.gen(function* () {
 	const desktop = yield* Desktop
 	const storage = yield* Storage
 	const fs = yield* FileSystem.FileSystem
-	/** The services the server's handlers run with: the engine's pages and windows, and the file system. */
-	const services = yield* Effect.context<Engine | FileSystem.FileSystem>()
-	const runFork = Effect.runForkWith(services)
+	/** Runs background control fibers in `serveControl`'s scope so shutdown interrupts them cleanly. */
+	const runFork = yield* FiberSet.makeRuntime<Engine | FileSystem.FileSystem>()
 	const popups = makePopups(browser, runFork)
 	yield* Effect.addFinalizer(() => Effect.sync(popups.dispose))
 	/** A tab's page, or an extension popup's: page requests take either id as their `tab`. */
@@ -338,31 +338,43 @@ export const serveControl = Effect.gen(function* () {
 			return hidden === undefined ? Effect.void : Effect.fail(fail("NoSuchTab", `No tab ${hidden}`))
 		})
 
+	/** Serializes approval prompts so concurrent RPCs cannot open overlapping sheets or race on `allowed`. */
+	const askLock = yield* Semaphore.make(1)
+
 	/**
 	 * Asks the user. With `untilStopped` false there is no Allow Until Stopped, and an earlier one does not
 	 * answer for it: each time is asked about.
 	 */
 	const ask = (kind: Sensitive, message: string, detail: string, untilStopped = true) =>
-		Effect.gen(function* () {
-			if (untilStopped && allowed.has(kind)) return
-			// A hidden window's dialog would be a sheet nobody sees: show the window, without taking focus.
-			if (!browser.window.isVisible()) browser.window.showInactive()
-			// The dialog closes when this is interrupted, or the minute is up.
-			const response = yield* desktop
-				.ask(browser.window, {
-					kind: "Question",
-					message,
-					detail: `${detail}\n\nAn agent connected over Bark's control socket is asking.${untilStopped ? " Allow Until Stopped allows it for every agent until you press Stop." : ""} Unanswered, this is refused in a minute.`,
-					buttons: untilStopped
-						? ["Deny", "Allow Once", "Allow Until Stopped"]
-						: ["Deny", "Allow Once"],
-					defaultButton: 0,
-					cancelButton: 0,
-				})
-				.pipe(Effect.timeoutOrElse({ duration: ASK_TIMEOUT_MS, orElse: () => Effect.succeed(0) }))
-			if (response === 0) return yield* fail("Denied", `The user did not allow this: ${message}`)
-			if (response === 2 && untilStopped) allowed = new Set([...allowed, kind])
-		})
+		askLock.withPermit(
+			Effect.gen(function* () {
+				if (untilStopped && allowed.has(kind)) return
+				// A hidden window's dialog would be a sheet nobody sees: show the window, without taking focus.
+				if (!browser.window.isVisible()) browser.window.showInactive()
+				// The dialog closes when this is interrupted, or the minute is up.
+				const response = yield* desktop
+					.ask(browser.window, {
+						kind: "Question",
+						message,
+						detail: `${detail}\n\nAn agent connected over Bark's control socket is asking.${untilStopped ? " Allow Until Stopped allows it for every agent until you press Stop." : ""} Unanswered, this is refused in a minute.`,
+						buttons: untilStopped
+							? ["Deny", "Allow Once", "Allow Until Stopped"]
+							: ["Deny", "Allow Once"],
+						defaultButton: 0,
+						cancelButton: 0,
+					})
+					.pipe(Effect.timeoutOrElse({ duration: ASK_TIMEOUT_MS, orElse: () => Effect.succeed(0) }))
+				if (response === 0) return yield* fail("Denied", `The user did not allow this: ${message}`)
+				if (response === 2 && untilStopped) allowed = new Set([...allowed, kind])
+			}),
+		)
+
+	const samePublicProfile = (expected: BrowserState["activeProfileId"]) =>
+		Effect.suspend(() =>
+			!browser.privateOnScreen() && browser.state().activeProfileId === expected
+				? Effect.void
+				: Effect.fail(fail("NotAvailable", "The active profile changed during approval. Try again.")),
+		)
 
 	/** Runs an action on the page and reports where the tab ended up. */
 	const act = <E>(tab: TabId, timeoutMs: number, action: Effect.Effect<void, E>) =>
@@ -573,18 +585,17 @@ export const serveControl = Effect.gen(function* () {
 				}),
 			),
 		action_run: ({ id }, { client }) =>
-			enterBrowser(client.id, "action_run").pipe(
-				Effect.andThen(outsidePrivate),
+			Effect.gen(function* () {
+				yield* enterBrowser(client.id, "action_run")
+				yield* outsidePrivate
+				const targetProfile = browser.state().activeProfileId
 				// Most actions act on the active tab, so its site is asked about as a tab request's is.
-				Effect.andThen(Effect.suspend(() => guardSite(activeUrl()))),
-				Effect.andThen(
-					Effect.suspend(() =>
-						actionAvailable(id, browser.agentState())
-							? Effect.sync(() => browser.runAgentAction(id))
-							: Effect.fail(fail("NotAvailable", `${id} cannot run now`)),
-					),
-				),
-			),
+				yield* guardSite(activeUrl())
+				yield* samePublicProfile(targetProfile)
+				if (!actionAvailable(id, browser.agentState()))
+					return yield* fail("NotAvailable", `${id} cannot run now`)
+				browser.runAgentAction(id)
+			}),
 
 		site_permission: ({ tab, permission, setting }, { client }) =>
 			Effect.gen(function* () {
@@ -624,7 +635,9 @@ export const serveControl = Effect.gen(function* () {
 			Effect.gen(function* () {
 				yield* enterBrowser(client.id, "extension_install")
 				yield* outsidePrivate
+				const targetProfile = browser.state().activeProfileId
 				yield* ask("extensions", "Install an extension?", `Chrome Web Store id ${id}`)
+				yield* samePublicProfile(targetProfile)
 				yield* browser
 					.installExtension(id)
 					.pipe(
@@ -637,9 +650,11 @@ export const serveControl = Effect.gen(function* () {
 			Effect.gen(function* () {
 				yield* enterBrowser(client.id, "extension_uninstall")
 				yield* outsidePrivate
+				const targetProfile = browser.state().activeProfileId
 				const name = browser.agentState().extensions.find((each) => each.id === id)?.name
 				if (name === undefined) return yield* fail("NotAvailable", `No extension ${id}`)
 				yield* ask("extensions", `Remove ${name}?`, `Extension ${id}`)
+				yield* samePublicProfile(targetProfile)
 				browser.uninstallExtension(id)
 			}),
 		extension_pin: ({ id, pinned }, { client }) =>
@@ -811,6 +826,7 @@ export const serveControl = Effect.gen(function* () {
 						"Invalid",
 						`A boost's CSS and JavaScript may be ${CODE_SHOWN} characters each`,
 					)
+				const targetProfile = browser.state().activeProfileId
 				yield* guardSite(`https://${host}/`)
 				const proposed = changedBoost(browser.boostForHost(host), fields)
 				const existing = browser.boosts().some((each) => each.id === proposed.id)
@@ -823,6 +839,7 @@ export const serveControl = Effect.gen(function* () {
 						boostJsOf(proposed) ===
 							boostJsOf(browser.boosts().find((each) => each.host === host)),
 				)
+				yield* samePublicProfile(targetProfile)
 				// The change goes on the boost as it is now, which the user may have changed while asked.
 				const boost = changedBoost(browser.boostForHost(host), fields)
 				browser.saveBoost(boost)
@@ -832,11 +849,13 @@ export const serveControl = Effect.gen(function* () {
 			Effect.gen(function* () {
 				yield* enterBrowser(client.id, "boost_delete")
 				yield* outsidePrivate
+				const targetProfile = browser.state().activeProfileId
 				const host = boostSiteOf(site)
 				const boost = browser.boosts().find((each) => each.host === host)
 				if (boost === undefined) return yield* fail("NotAvailable", `No boost for ${site}`)
 				yield* guardSite(`https://${boost.host}/`)
 				yield* ask("boosts", `Delete your boost for ${boost.host}?`, boostDetail(boost))
+				yield* samePublicProfile(targetProfile)
 				browser.deleteBoost(boost.id)
 			}),
 
@@ -1309,15 +1328,15 @@ export const serveControl = Effect.gen(function* () {
 		),
 	)
 	let enabled = browser.state().agent.enabled
-	if (enabled) yield* start
-	browser.onChange(() => {
+	if (enabled) yield* lifecycle.withPermit(start)
+	const stopWatchingChange = browser.onChange(() => {
 		const next = browser.state().agent.enabled
 		if (next === enabled) return
 		enabled = next
 		runFork(lifecycle.withPermit(next ? start : stop))
 	})
 	// Stop drops every connection; control stays on for the next agent.
-	browser.onStopAgents(() =>
+	const stopWatchingStopAgents = browser.onStopAgents(() =>
 		runFork(
 			lifecycle.withPermit(
 				Effect.andThen(
@@ -1329,6 +1348,12 @@ export const serveControl = Effect.gen(function* () {
 				),
 			),
 		),
+	)
+	yield* Effect.addFinalizer(() =>
+		Effect.sync(() => {
+			stopWatchingChange()
+			stopWatchingStopAgents()
+		}),
 	)
 	desktop.willQuit(() => removeOwnDiscovery(discoveryFile(profile)))
 })

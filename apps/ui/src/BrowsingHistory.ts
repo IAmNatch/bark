@@ -340,7 +340,7 @@ export const BrowsingHistory = HistoryDef.make({
 			),
 		Subscription.make(
 			"browser",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
+			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.statesWhen(isOpen))).pipe(
 				Stream.map((browser) => BrowsingHistoryMessage.ChangedBrowserState({ browser })),
 			),
 		),

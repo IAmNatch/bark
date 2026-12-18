@@ -60,3 +60,51 @@ it("isolates command logs across builds of the same layer and records immediate 
 	}).pipe(Effect.provide(layer))
 	return Effect.runPromise(Effect.andThen(play, play))
 })
+
+it("statesWhen skips idle updates while closed and delivers active plus closing transitions", () =>
+	Effect.gen(function* () {
+		const subscribed = yield* Deferred.make<Parameters<DocumentChannels["onState"]>[0]>()
+		const bridge = bridgeFrom({
+			onState: (receive) => {
+				Deferred.doneUnsafe(subscribed, Effect.succeed(receive))
+				return () => {}
+			},
+			ready: () => {},
+			onHistory: () => () => {},
+			send: () => {},
+		})
+		const seen = yield* bridge
+			.statesWhen((state) => state.sidebarVisible === false)
+			.pipe(Stream.take(3), Stream.runCollect, Effect.forkScoped)
+		const receive = yield* Deferred.await(subscribed)
+		const encode = Schema.encodeEffect(BrowserUpdate)
+		// Closed updates before activation are ignored.
+		receive(
+			yield* encode({ _tag: "Snapshot", revision: 1, state: { ...testBrowser, sidebarWidth: 260 } }),
+		)
+		receive(yield* encode({ _tag: "Changes", revision: 2, fields: { sidebarWidth: 280 }, tabs: [] }))
+		// Active transitions and updates are delivered.
+		receive(
+			yield* encode({
+				_tag: "Changes",
+				revision: 3,
+				fields: { sidebarVisible: false, sidebarWidth: 290 },
+				tabs: [],
+			}),
+		)
+		receive(yield* encode({ _tag: "Changes", revision: 4, fields: { sidebarWidth: 300 }, tabs: [] }))
+		// Closing transition is delivered once so exit animations can run.
+		receive(
+			yield* encode({
+				_tag: "Changes",
+				revision: 5,
+				fields: { sidebarVisible: true, sidebarWidth: 310 },
+				tabs: [],
+			}),
+		)
+		expect((yield* Fiber.join(seen)).map((state) => [state.sidebarVisible, state.sidebarWidth])).toEqual([
+			[false, 290],
+			[false, 300],
+			[true, 310],
+		])
+	}).pipe(Effect.scoped, Effect.timeout("2 seconds"), Effect.runPromise))

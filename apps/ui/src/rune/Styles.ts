@@ -799,7 +799,7 @@ export const compileStyles = ({
 	return (el: Element, parent: Computed = root): Computed => {
 		const names = el.attrs.get("class") ?? ""
 		const tint = el.attrs.get("bark-tint") ?? parent.tint
-		const key = `${el.tag}|${names}|${el.attrs.get(PART) ?? ""}|${el.attrs.get(STATES) ?? ""}|${el.attrs.has("disabled") ? "1" : ""}|${el.attrs.has("inert") ? "1" : ""}|${el.attrs.get("bark-style") ?? ""}|${tint ?? ""}`
+		const key = `${el.tag}|${names}|${el.attrs.get(PART) ?? ""}|${el.attrs.get(STATES) ?? ""}|${el.attrs.has("disabled") ? "1" : ""}|${el.attrs.has("inert") ? "1" : ""}|${el.attrs.get("bark-style") ?? ""}|${el.attrs.get("data-color") ?? ""}|${tint ?? ""}`
 		const siblings = cache.get(parent) ?? new Map<string, Computed>()
 		const existing = siblings.get(key)
 		if (existing) return existing

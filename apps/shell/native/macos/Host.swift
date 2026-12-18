@@ -62,55 +62,55 @@ extension RendererHost {
 }
 
 // Only the parent owns stdin. Web pages never receive this transport.
-// One lock serializes every stdout line written by Swift, Rust Rune, and Rust Chromium so
-// multi-kilobyte payloads (base64 captures, cookie lists) can never interleave past PIPE_BUF.
-private let stdoutLock = NSLock()
+// One dedicated serial queue writes every stdout line from Swift, Rust Rune, and Rust Chromium so:
+// 1. Multi-kilobyte payloads (base64 captures, cookie lists) never interleave past PIPE_BUF.
+// 2. Blocking pipe writes never stall the AppKit/CEF main thread if the parent pauses reading.
+private let stdoutQueue = DispatchQueue(label: "bark.stdout", qos: .userInitiated)
+private let stdoutQueueKey = DispatchSpecificKey<UInt8>()
+private let stdoutRegistered: Void = {
+  stdoutQueue.setSpecific(key: stdoutQueueKey, value: 1)
+  atexit { flushStdout() }
+}()
+private var stdoutBroken = false
 
-private func writeLineStdout(_ bytes: UnsafePointer<UInt8>?, _ count: Int) {
-  var nl: UInt8 = 10
-  withUnsafeMutablePointer(to: &nl) { nlPtr in
-    let hasPayload = bytes != nil && count > 0
-    var iov: (iovec, iovec) = (
-      hasPayload
-        ? iovec(iov_base: UnsafeMutableRawPointer(mutating: bytes!), iov_len: count)
-        : iovec(iov_base: UnsafeMutableRawPointer(nlPtr), iov_len: 1),
-      iovec(iov_base: UnsafeMutableRawPointer(nlPtr), iov_len: 1)
-    )
-    let total = hasPayload ? 2 : 1
-    withUnsafeMutablePointer(to: &iov) { tuplePtr in
-      tuplePtr.withMemoryRebound(to: iovec.self, capacity: 2) { vec in
-        var idx = 0
-        while idx < total {
-          let n = Darwin.writev(STDOUT_FILENO, vec.advanced(by: idx), Int32(total - idx))
-          if n > 0 {
-            var remaining = n
-            while idx < total && remaining > 0 {
-              if remaining >= vec[idx].iov_len {
-                remaining -= vec[idx].iov_len
-                idx += 1
-              } else {
-                vec[idx].iov_base = vec[idx].iov_base.advanced(by: remaining)
-                vec[idx].iov_len -= remaining
-                remaining = 0
-              }
-            }
-          } else if n < 0 && errno == EINTR {
-            continue
-          } else {
-            break
-          }
-        }
+private func writeAllStdout(_ frame: Data) {
+  guard !stdoutBroken else { return }
+  frame.withUnsafeBytes { raw in
+    guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+    var written = 0
+    let total = raw.count
+    while written < total {
+      let n = Darwin.write(STDOUT_FILENO, base.advanced(by: written), total - written)
+      if n > 0 {
+        written += n
+      } else if n < 0 && errno == EINTR {
+        continue
+      } else {
+        stdoutBroken = true
+        break
       }
     }
   }
 }
 
-/// Writes `bytes` followed by a newline to stdout under the shared host lock.
+/// Drains any queued stdout frames before process exit.
+public func flushStdout() {
+  guard DispatchQueue.getSpecific(key: stdoutQueueKey) == nil else { return }
+  stdoutQueue.sync {}
+}
+
+/// Enqueues `bytes` followed by a newline onto the dedicated serial stdout writer queue.
 @_cdecl("bark_stdout_write_line")
 public func barkStdoutWriteLine(_ bytes: UnsafePointer<UInt8>?, _ count: Int) {
-  stdoutLock.lock()
-  defer { stdoutLock.unlock() }
-  writeLineStdout(bytes, count)
+  _ = stdoutRegistered
+  var frame = Data(capacity: max(0, count) + 1)
+  if let bytes, count > 0 {
+    frame.append(bytes, count: count)
+  }
+  frame.append(10)
+  stdoutQueue.async {
+    writeAllStdout(frame)
+  }
 }
 
 /// Writes one complete line (without trailing newline) atomically to stdout.

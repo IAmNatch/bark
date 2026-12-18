@@ -158,17 +158,22 @@ private func iconPicture(_ data: Data) -> String? {
     return iconPng { $0.draw(image, in: CGRect(x: 0, y: 0, width: 32, height: 32)) }
   }
   // A drawing (SVG), which only AppKit reads: a short one, and only what starts as markup.
+  // AppKit's NSImage/NSGraphicsContext drawing must run on the main thread.
   guard data.count <= iconVectorLimit,
-    data.first(where: { !($0 == 0x20 || (0x09...0x0d).contains($0)) }) == UInt8(ascii: "<"),
-    let image = NSImage(data: data), image.isValid
+    data.first(where: { !($0 == 0x20 || (0x09...0x0d).contains($0)) }) == UInt8(ascii: "<")
   else { return nil }
-  return iconPng { context in
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-    NSGraphicsContext.current?.imageInterpolation = .high
-    image.draw(in: NSRect(x: 0, y: 0, width: 32, height: 32), from: .zero, operation: .copy, fraction: 1)
-    NSGraphicsContext.restoreGraphicsState()
+  let drawSvg: () -> String? = {
+    guard let image = NSImage(data: data), image.isValid else { return nil }
+    return iconPng { context in
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+      NSGraphicsContext.current?.imageInterpolation = .high
+      image.draw(
+        in: NSRect(x: 0, y: 0, width: 32, height: 32), from: .zero, operation: .copy, fraction: 1)
+      NSGraphicsContext.restoreGraphicsState()
+    }
   }
+  return Thread.isMainThread ? drawSvg() : DispatchQueue.main.sync(execute: drawSvg)
 }
 
 /// The bytes a `data:` address holds. Read here and not through `URL`: a page's address may hold a

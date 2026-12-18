@@ -152,9 +152,9 @@ const SignInNoDeps = SignInDef.make({
 	subscriptions: ({ model }) => [
 		Subscription.make(
 			"browserState",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
-				Stream.map((state) => SignInMessage.ChangedBrowserState({ state })),
-			),
+			Stream.unwrap(
+				ShellBridge.useSync((bridge) => bridge.statesWhen((state) => signInOf(state) !== null)),
+			).pipe(Stream.map((state) => SignInMessage.ChangedBrowserState({ state }))),
 		),
 		signInOf(model.browser) !== null &&
 			HtmlSubscription.onDocument("keydown", ({ key }) =>

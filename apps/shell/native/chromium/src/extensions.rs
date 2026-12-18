@@ -92,7 +92,7 @@ fn with_keeper(profile: &str, store: Option<&str>, then: Kept) {
         }
         Found::Missing => {}
     }
-    let context = with(|state| context(state, profile, store)).flatten();
+    let context = context_for(profile, store);
     let Some(mut context) = context else {
         return then(Err("Chromium has no session for the profile".into()));
     };
@@ -347,7 +347,7 @@ fn ask_directly(
     if !crate::tabs::can_ask_extensions() {
         return Err(pending);
     }
-    let Some(context) = with(|state| context(state, profile, store)).flatten() else {
+    let Some(context) = context_for(profile, store) else {
         pending.answer(Err("Chromium has no session for the profile".into()));
         return Ok(());
     };

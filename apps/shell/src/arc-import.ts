@@ -131,7 +131,7 @@ export class Arc extends Context.Service<Arc>()("bark/Arc", {
 			const source = join(profileDirIn(arcDir), "Cookies")
 			const copy = join(temporary, "Cookies")
 			yield* fs.copyFile(source, copy)
-			for (const suffix of ["-wal", "-shm"])
+			for (const suffix of ["-wal", "-shm", "-journal"])
 				yield* fs.copyFile(`${source}${suffix}`, `${copy}${suffix}`).pipe(Effect.ignore)
 			const database = yield* Effect.acquireRelease(
 				Effect.try(() => new DatabaseSync(copy, { readOnly: true })),

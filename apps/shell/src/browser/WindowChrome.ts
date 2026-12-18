@@ -131,6 +131,7 @@ export class WindowChrome extends Context.Service<WindowChrome>()("bark/browser/
 			src === null ? null : icons.url(src, { key: session.profile, value: session })
 
 		/** Each extension's button picture as a `data:` URL, by its id and version, or null for none. */
+		const MAX_EXTENSION_PICTURES = 256
 		const extensionPictures = new Map<string, string | null>()
 		/** The URL the UI shows an extension's button with, from the PNG its manifest names. */
 		const extensionIcon = (extensions: Session["extensions"], id: string, version: string) => {
@@ -140,6 +141,10 @@ export class WindowChrome extends Context.Service<WindowChrome>()("bark/browser/
 				const png = extensions.icon(id, 32)
 				picture =
 					png === undefined ? null : `data:image/png;base64,${Buffer.from(png).toString("base64")}`
+				if (extensionPictures.size >= MAX_EXTENSION_PICTURES) {
+					const oldest = extensionPictures.keys().next().value
+					if (oldest !== undefined) extensionPictures.delete(oldest)
+				}
 				extensionPictures.set(key, picture)
 			}
 			return picture === null ? undefined : icons.url(picture)

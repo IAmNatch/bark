@@ -90,11 +90,17 @@ export const memorySampler = (
 	let system: SystemMemory | undefined
 	let processes: ReadonlyMap<number, number> = new Map()
 	let asked = Number.NEGATIVE_INFINITY
+	let inFlight = false
 	const refresh = () => {
-		if (now() - asked < MEMORY_SAMPLE_MS) return
+		if (inFlight || now() - asked < MEMORY_SAMPLE_MS) return
 		asked = now()
+		inFlight = true
 		Effect.runFork(
 			request({ op: "memory", id: 0 }).pipe(
+				Effect.timeoutOrElse({
+					duration: NATIVE_REQUEST_TIMEOUT,
+					orElse: () => Effect.fail("The native side did not answer memory"),
+				}),
 				Effect.map(decodeMemory),
 				Effect.tap((sample) =>
 					Effect.sync(() => {
@@ -110,6 +116,11 @@ export const memorySampler = (
 					}),
 				),
 				Effect.ignore,
+				Effect.ensuring(
+					Effect.sync(() => {
+						inFlight = false
+					}),
+				),
 			),
 		)
 	}

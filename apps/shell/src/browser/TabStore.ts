@@ -526,6 +526,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			setGroups: groups.set,
 			addTab: (owner, zone, page, index) => addTab(owner, zone, page, index),
 			snapshots,
+			trackSave: (effect) => void runtime.save(effect),
 		})
 
 		/** The tab switcher, ⌃⇥ (`browser/switcher.ts`). */

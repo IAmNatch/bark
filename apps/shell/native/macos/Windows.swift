@@ -78,41 +78,49 @@ private var windows = [Int: Host]()
 /// moment after entering it) would strand the window: it is kept here and applied once the animation ends.
 private var wantedFullScreen = [ObjectIdentifier: Bool]()
 private var settlingFullScreen = Set<ObjectIdentifier>()
-private var fullScreenObservers = Set<ObjectIdentifier>()
+private var fullScreenObservers = [ObjectIdentifier: [NSObjectProtocol]]()
 
 /// Puts `window` in or out of full screen, now or as soon as an animation under way ends.
 func setFullScreen(_ window: NSWindow, _ value: Bool) {
   let key = ObjectIdentifier(window)
   wantedFullScreen[key] = value
-  if fullScreenObservers.insert(key).inserted {
+  if fullScreenObservers[key] == nil {
     let center = NotificationCenter.default
+    var tokens = [NSObjectProtocol]()
     for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
-      _ = center.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
-        settlingFullScreen.insert(key)
-        // A transition that fails posts no `did` notification (only the delegate hears it): let go of
-        // it after longer than any animation takes.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-          guard let window, settlingFullScreen.remove(key) != nil, let wanted = wantedFullScreen[key]
-          else { return }
-          applyFullScreen(window, wanted)
-        }
-      }
+      tokens.append(
+        center.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
+          settlingFullScreen.insert(key)
+          // A transition that fails posts no `did` notification (only the delegate hears it): let go of
+          // it after longer than any animation takes.
+          DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            guard let window, settlingFullScreen.remove(key) != nil, let wanted = wantedFullScreen[key]
+            else { return }
+            applyFullScreen(window, wanted)
+          }
+        })
     }
     for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
-      _ = center.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
+      tokens.append(
+        center.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
+          settlingFullScreen.remove(key)
+          // Asked for the other way while it animated: go there now, on the next turn of the run loop.
+          DispatchQueue.main.async {
+            guard let window, let wanted = wantedFullScreen[key] else { return }
+            applyFullScreen(window, wanted)
+          }
+        })
+    }
+    tokens.append(
+      center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) {
+        _ in
+        wantedFullScreen.removeValue(forKey: key)
         settlingFullScreen.remove(key)
-        // Asked for the other way while it animated: go there now, on the next turn of the run loop.
-        DispatchQueue.main.async {
-          guard let window, let wanted = wantedFullScreen[key] else { return }
-          applyFullScreen(window, wanted)
+        if let saved = fullScreenObservers.removeValue(forKey: key) {
+          for token in saved { center.removeObserver(token) }
         }
-      }
-    }
-    _ = center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) {
-      _ in
-      wantedFullScreen.removeValue(forKey: key)
-      settlingFullScreen.remove(key)
-    }
+      })
+    fullScreenObservers[key] = tokens
   }
   applyFullScreen(window, value)
 }

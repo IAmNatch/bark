@@ -62,6 +62,24 @@ const fromChannel = <A>(
 		),
 	)
 
+/**
+ * Emits `states` only while `active(state)` holds, plus the single transition state when it becomes inactive
+ * (so exit animations still capture `leaving` without waking closed overlays on every update).
+ */
+export const activeBrowserStates = (
+	states: Stream.Stream<BrowserState>,
+	active: (state: BrowserState) => boolean,
+): Stream.Stream<BrowserState> =>
+	Stream.suspend(() => {
+		let wasActive = false
+		return Stream.filter(states, (state) => {
+			const isActive = active(state)
+			if (!isActive && !wasActive) return false
+			wasActive = isActive
+			return true
+		})
+	})
+
 /** One subscription and one decoded snapshot per document, shared by all mounted components. */
 const browserStates = (channels: DocumentChannels, onSnapshot?: (state: BrowserState) => void) => {
 	const listeners = new Set<(state: BrowserState) => void>()
@@ -89,32 +107,48 @@ const browserStates = (channels: DocumentChannels, onSnapshot?: (state: BrowserS
 		})
 		channels.ready()
 	}
-	return Stream.callback<BrowserState>((queue) =>
-		Effect.acquireRelease(
-			Effect.sync(() => {
-				const receive = (state: BrowserState) => void Queue.offerUnsafe(queue, state)
-				listeners.add(receive)
-				if (current) receive(current.state)
-				if (!stop) connect()
-				return receive
-			}),
-			(receive) =>
+	const subscribe = (active?: (state: BrowserState) => boolean) =>
+		Stream.callback<BrowserState>((queue) =>
+			Effect.acquireRelease(
 				Effect.sync(() => {
-					listeners.delete(receive)
-					if (listeners.size === 0) {
-						stop?.()
-						stop = undefined
-						current = undefined
-						recovering = false
-					}
+					let wasActive = false
+					const receive =
+						active === undefined
+							? (state: BrowserState) => void Queue.offerUnsafe(queue, state)
+							: (state: BrowserState) => {
+									const isActive = active(state)
+									if (!isActive && !wasActive) return
+									wasActive = isActive
+									Queue.offerUnsafe(queue, state)
+								}
+					listeners.add(receive)
+					if (current) receive(current.state)
+					if (!stop) connect()
+					return receive
 				}),
-		),
-	)
+				(receive) =>
+					Effect.sync(() => {
+						listeners.delete(receive)
+						if (listeners.size === 0) {
+							stop?.()
+							stop = undefined
+							current = undefined
+							recovering = false
+						}
+					}),
+			),
+		)
+	return {
+		states: subscribe(),
+		statesWhen: (active: (state: BrowserState) => boolean) => subscribe(active),
+	}
 }
 
 export const bridgeFrom = (channels: DocumentChannels, onSnapshot?: (state: BrowserState) => void) => {
+	const { states, statesWhen } = browserStates(channels, onSnapshot)
 	return {
-		states: browserStates(channels, onSnapshot),
+		states,
+		statesWhen,
 		sync: (request: SyncRequest) => channels.sync?.(request),
 		// The shell sends it while the palette is open, so it needs no asking.
 		visitPages:

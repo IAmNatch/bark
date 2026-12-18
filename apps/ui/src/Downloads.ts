@@ -239,7 +239,9 @@ const DownloadsNoDeps = DownloadsDef.make({
 	subscriptions: ({ model }) => [
 		Subscription.make(
 			"browserState",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
+			Stream.unwrap(
+				ShellBridge.useSync((bridge) => bridge.statesWhen((state) => openOf(state) !== null)),
+			).pipe(
 				// The time comes from Effect's clock, so a test can say when "3 days ago" is counted from.
 				Stream.mapEffect((state) =>
 					Effect.map(Clock.currentTimeMillis, (now) =>

@@ -138,6 +138,8 @@ interface TabControl {
 	 * refs from the same start in different frames, and screenshots at once come out the wrong size.
 	 */
 	readonly lock: Semaphore.Semaphore
+	/** Serializes initial CDP attach and domain enablement so concurrent RPCs never race to attach. */
+	readonly attachLock: Semaphore.Semaphore
 	/** What waits on the tab (`whenReady`), told whenever something it waits on may have changed. */
 	readonly waiters: Set<() => void>
 }
@@ -330,6 +332,7 @@ export const makePages = (
 			dialog: null,
 			debugging: false,
 			lock: Semaphore.makeUnsafe(1),
+			attachLock: Semaphore.makeUnsafe(1),
 			waiters: new Set(),
 		}
 		controls.set(id, control)
@@ -349,7 +352,7 @@ export const makePages = (
 			).pipe(
 				Effect.ensuring(
 					Effect.sync(() => {
-						controls.delete(id)
+						if (controls.get(id) === control) controls.delete(id)
 						changed(control)
 					}),
 				),
@@ -411,17 +414,22 @@ export const makePages = (
 			const control = controlOf(id, tab)
 			const client = yield* devToolsOf(tab)
 			if (control.debugging && client.isAttached()) return client
-			yield* client.attach.pipe(
-				Effect.mapError(({ message }) =>
-					fail("NotAvailable", `Cannot attach to the tab: ${message}`),
-				),
+			return yield* control.attachLock.withPermit(
+				Effect.gen(function* () {
+					if (control.debugging && client.isAttached()) return client
+					yield* client.attach.pipe(
+						Effect.mapError(({ message }) =>
+							fail("NotAvailable", `Cannot attach to the tab: ${message}`),
+						),
+					)
+					control.debugging = true
+					yield* send(client, "Page.enable", {}, undefined)
+					// A tab in the background is not focused; pages that wait for focus still act as if it were.
+					yield* send(client, "Emulation.setFocusEmulationEnabled", { enabled: true }, undefined)
+					yield* send(client, "Target.setAutoAttach", AUTO_ATTACH, undefined)
+					return client
+				}),
 			)
-			control.debugging = true
-			yield* send(client, "Page.enable", {}, undefined)
-			// A tab in the background is not focused; pages that wait for focus still act as if it were.
-			yield* send(client, "Emulation.setFocusEmulationEnabled", { enabled: true }, undefined)
-			yield* send(client, "Target.setAutoAttach", AUTO_ATTACH, undefined)
-			return client
 		})
 
 	/** A command in the tab's own session: the main frame's. */

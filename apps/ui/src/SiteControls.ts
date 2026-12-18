@@ -600,9 +600,9 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 	subscriptions: ({ model }) => [
 		Subscription.make(
 			"browserState",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
-				Stream.map((state) => SiteControlsMessage.ChangedBrowserState({ state })),
-			),
+			Stream.unwrap(
+				ShellBridge.useSync((bridge) => bridge.statesWhen((state) => anchorOf(state) !== null)),
+			).pipe(Stream.map((state) => SiteControlsMessage.ChangedBrowserState({ state }))),
 		),
 		// A menu open over the popover (its "…") takes Escape for itself.
 		anchorOf(model.browser) !== null &&

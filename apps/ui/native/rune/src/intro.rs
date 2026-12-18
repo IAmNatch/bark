@@ -206,7 +206,9 @@ impl Scene {
         if item.id == self.id {
             self.size = [num(item, "width"), num(item, "height")];
             self.reveal_radius = 0.8 * self.size[0].max(self.size[1]);
-            let phase = &item.attrs["phase"];
+            let Some(phase) = item.attrs.get("phase") else {
+                return;
+            };
             if phase != &self.phase {
                 self.phase = phase.clone();
                 self.ready = false;

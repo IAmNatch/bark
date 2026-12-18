@@ -111,9 +111,9 @@ const FindBarNoDeps = FindBarDef.make({
 	subscriptions: ({ model }) => [
 		Subscription.make(
 			"browserState",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
-				Stream.map((state) => FindBarMessage.ChangedBrowserState({ state })),
-			),
+			Stream.unwrap(
+				ShellBridge.useSync((bridge) => bridge.statesWhen((state) => findOf(state) !== null)),
+			).pipe(Stream.map((state) => FindBarMessage.ChangedBrowserState({ state }))),
 		),
 		findOf(model.browser) !== null &&
 			HtmlSubscription.onDocument("keydown", ({ key }) =>

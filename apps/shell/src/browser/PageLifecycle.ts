@@ -354,16 +354,24 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			},
 		})
 
+		const MAX_TINTS = 512
+		const setTint = (src: string, value: ThemeColor | null | undefined) => {
+			if (!tints.has(src) && tints.size >= MAX_TINTS) {
+				const oldest = tints.keys().next().value
+				if (oldest !== undefined) tints.delete(oldest)
+			}
+			tints.set(src, value)
+		}
 		const tintOf = (open: OpenTab): ThemeColor | null => {
 			const src = open.favicon
 			if (src === null) return null
 			if (tints.has(src)) return tints.get(src) ?? null
-			tints.set(src, undefined)
+			setTint(src, undefined)
 			void runFork(
 				tintOfIcon(open.profile.session, src, desktop.pixels).pipe(
 					Effect.tap((tint) =>
 						Effect.sync(() => {
-							tints.set(src, tint)
+							setTint(src, tint)
 							if (tint !== null) publish()
 						}),
 					),
