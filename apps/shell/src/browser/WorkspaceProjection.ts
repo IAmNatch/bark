@@ -23,7 +23,7 @@ export class WorkspaceProjection extends Context.Service<WorkspaceProjection>()(
 	{
 		make: Effect.gen(function* () {
 			const { prefs } = yield* BrowserPrefs
-			const { iconUrl, extensionIcon, overlays } = yield* WindowChrome
+			const { iconUrl, extensionIcon, overlays, snapshots } = yield* WindowChrome
 			const { profiles, current, themeStore, browserSync } = yield* ProfileRegistry
 			const tabStore = yield* TabStore
 			const {
@@ -44,6 +44,14 @@ export class WorkspaceProjection extends Context.Service<WorkspaceProjection>()(
 
 			const tabOf = ({ id, zone }: Placed, open: OpenTab, folder: FolderId | null): Tab => {
 				const contents = live(open)
+				const overlay = overlays.current()
+				// Only the carried tab needs its saved image. Never capture or wake a page for a drag.
+				const carried =
+					overlay?._tag === "SplitDrop" &&
+					overlay.tab === id &&
+					!open.profile.private &&
+					open.profile === current() &&
+					!splitView.shown()
 				return {
 					id,
 					url: urlOf(open),
@@ -65,7 +73,9 @@ export class WorkspaceProjection extends Context.Service<WorkspaceProjection>()(
 					problem: open.problem,
 					waking: open.waking !== null,
 					asleep: contents === undefined,
-					snapshot: open.waking?.snapshot ?? null,
+					snapshot:
+						open.waking?.snapshot ??
+						(carried ? snapshots.url(open.profile.dir, urlOf(open)) : null),
 					certificateError: certificateErrorOf(urlOf(open)),
 					name: nameOf(open, zone),
 					pin:

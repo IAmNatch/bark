@@ -331,8 +331,10 @@ pub(super) fn decorate(mut el: El, item: &Item, tree: &Tree, env: DrawEnv) -> El
         }
     } else if class(cls::SPLIT_DROP_PREVIEW) || (class(cls::SPLIT_PANE) && class(cls::FOCUSED)) {
         if let Some(color) = tree.palette_color("focus") {
-            el = if class(cls::SPLIT_DROP_PREVIEW) && class(cls::REPLACE) {
-                // A pane the drop would take the place of: a ring round it, as Arc's.
+            el = if class(cls::SPLIT_DROP_PREVIEW)
+                && (class(cls::REPLACE) || item.attrs.contains_key("snapshot"))
+            {
+                // Keep the preview image or the pane being replaced visible inside the ring.
                 el.outline(2., -2., color)
             } else if class(cls::SPLIT_DROP_PREVIEW) {
                 el.fill(color.alpha(0.22)).outline(2., -2., color)

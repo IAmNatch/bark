@@ -81,6 +81,7 @@ pub mod cls {
     pub const SITE_POPOVER: &str = "site-popover";
     pub const SPARK: &str = "spark";
     pub const SPLIT_DIVIDER: &str = "split-divider";
+    pub const SPLIT_DROP_CARD: &str = "split-drop-card";
     pub const SPLIT_DROP_PREVIEW: &str = "split-drop-preview";
     pub const SPLIT_PANE: &str = "split-pane";
     pub const SPLIT_PANES: &str = "split-panes";

@@ -123,6 +123,18 @@ impl Item {
 
     pub(super) fn with_motion(&self, mut el: El, reduced: bool) -> El {
         let class = self.tokens("class");
+        // The page card follows the pointer directly, then glides into the proposed pane.
+        // Leave the snapshot mounted so the same decoded image rides the spring.
+        if class(cls::SPLIT_DROP_CARD) {
+            if reduced {
+                return el.instant_changes();
+            }
+            return if self.attrs.contains_key("settle") {
+                el.animated_changes().motion(m::GLIDE)
+            } else {
+                el.rotate(-2.5_f32.to_radians()).instant_changes()
+            };
+        }
         if self.tag == "root" {
             el = el.hover_motion_within(m::HOVER, m::HOVER);
         }

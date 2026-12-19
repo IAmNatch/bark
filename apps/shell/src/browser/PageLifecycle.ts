@@ -423,7 +423,12 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 								Effect.andThen(storage.write(join(directory, snapshotName(url)), jpeg)),
 								Effect.andThen((written) =>
 									Effect.sync(() => {
-										if (written) snapshots.taken(dir, url)
+										if (!written) return
+										snapshots.taken(dir, url)
+										// A tab just hidden by the drag may have finished its first capture.
+										const overlay = overlays.current()
+										if (overlay?._tag === "SplitDrop" && overlay.tab === open.id)
+											publish()
 									}),
 								),
 							),

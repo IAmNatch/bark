@@ -1,6 +1,6 @@
 /**
- * Where a tab dragged from the sidebar, or a link, lands when it is let go over the page: Arc's split drop
- * (`SplitViewController`'s `DropTarget`, `.insertContent` and `.replaceContent`), measured in Arc 1.173.1.
+ * Where a sidebar tab or link lands when released over the page. A lone page reserves the middle for
+ * cancelling a tab drag. Existing panes use the insert and replace regions measured in Arc 1.173.1.
  * Pure, so the HTML overlay, the Rune host and the shell all decide alike, and the geometry is tested
  * without a window.
  *
@@ -131,36 +131,25 @@ const distance = (box: Box, x: number, y: number) =>
 		Math.max(box.y - y, 0, y - (box.y + box.height)),
 	)
 
-const sameTarget = (a: SplitDropTarget, b: SplitDropTarget) =>
-	a._tag === "Insert" && b._tag === "Insert"
-		? a.index === b.index && a.orientation === b.orientation
-		: a._tag === "Replace" && b._tag === "Replace" && a.index === b.index
+const insertAtSide = (side: number) =>
+	SplitDropTarget.cases.Insert.make({ index: side % 2, orientation: side < 2 ? "Horizontal" : "Vertical" })
 
-/** A lone page's edge nearest the point: the region it opens, how far away it is, and the page's extent across it. */
-const nearestEdge = (box: Box, x: number, y: number) => {
-	const edges = [
-		{
-			target: SplitDropTarget.cases.Insert.make({ index: 0, orientation: "Horizontal" }),
-			away: x - box.x,
-			extent: box.width,
-		},
-		{
-			target: SplitDropTarget.cases.Insert.make({ index: 1, orientation: "Horizontal" }),
-			away: box.x + box.width - x,
-			extent: box.width,
-		},
-		{
-			target: SplitDropTarget.cases.Insert.make({ index: 0, orientation: "Vertical" }),
-			away: y - box.y,
-			extent: box.height,
-		},
-		{
-			target: SplitDropTarget.cases.Insert.make({ index: 1, orientation: "Vertical" }),
-			away: box.y + box.height - y,
-			extent: box.height,
-		},
-	]
-	return edges.reduce((best, edge) => (edge.away < best.away ? edge : best))
+// Keep the middle free to carry a page or cancel the drop. Once an edge opens, give it
+// a wider band so a small reversal does not close it. Compare fractions on wide windows too.
+function loneTarget(scene: DropScene, x: number, y: number, current: SplitDropTarget | null) {
+	const { width, height } = scene
+	if (width <= 0 || height <= 0) return undefined
+	const edges = [x, width - x, y, height - y].map((distance, i) =>
+		scene.link ? distance : distance / (i < 2 ? width : height),
+	)
+	const closest = Math.min(...edges)
+	const side = edges.indexOf(closest)
+	if (!scene.link && current?._tag === "Insert") {
+		const held = edges[current.index + (current.orientation === "Horizontal" ? 0 : 2)]
+		if (held !== undefined && held < 0.34 && held <= closest + 0.06) return current
+	}
+	if (closest > (scene.link ? LINK_EDGE_BAND : 0.235)) return undefined
+	return insertAtSide(side)
 }
 
 /**
@@ -168,7 +157,7 @@ const nearestEdge = (box: Box, x: number, y: number) => {
  * keeps it. `current` is the proposal shown now, which keeps the drag while the pointer stays on the region
  * it opened, so the region does not flip back and forth as the panes make room for it.
  *
- * Arc 1.173.1, measured: on a lone page the edge nearest the pointer decides, its left or right side by
+ * On a lone page, only its edges take a tab. Its left and right open panes side by
  * side, its top or bottom stacked. In a split the pane under the pointer has an edge along the split, a
  * fifth of it, at each end: the first opens the region before the pane, the other after it, and the gap
  * between two panes opens it there. The rest of the pane, its top and bottom too, is replaced; a split
@@ -184,22 +173,11 @@ export const proposeSplitDrop = (
 	const count = scene.sizes.length
 	if (count === 0 || !contains(page, x, y)) return undefined
 	if (scene.sidebarLeft && x < SIDEBAR_DROP_BAND) return undefined
+	if (count === 1) return loneTarget(scene, x, y, current)
 	const panes = paneBoxes(scene.width, scene.height, scene.sizes, scene.orientation)
 	const region =
 		current === null ? undefined : current._tag === "Insert" ? dropBox(scene, current) : undefined
 	if (!scene.full && current !== null && region !== undefined && contains(region, x, y, SPLIT_GAP / 2)) {
-		// A lone page's region reaches its middle, so a drag that crossed the middle on its way to another
-		// edge would keep the region it opened first: reaching another edge's band wins.
-		const only = panes[0]
-		if (count === 1 && only !== undefined) {
-			const edge = nearestEdge(only, x, y)
-			if (
-				edge.away <= edge.extent * PANE_EDGE_SHARE &&
-				(!scene.link || edge.away <= LINK_EDGE_BAND) &&
-				!sameTarget(edge.target, current)
-			)
-				return edge.target
-		}
 		return current
 	}
 	// The pane under the pointer, or in a gap the nearest one.
@@ -211,10 +189,6 @@ export const proposeSplitDrop = (
 		)
 	if (nearest === undefined || nearest.away > SPLIT_GAP) return undefined
 	const { box, index } = nearest
-	if (count === 1) {
-		const edge = nearestEdge(box, x, y)
-		return scene.link && edge.away > LINK_EDGE_BAND ? undefined : edge.target
-	}
 	const length = alongSplit(scene.orientation, box.width, box.height)
 	const along = alongSplit(scene.orientation, x - box.x, y - box.y)
 	const edge = scene.link ? Math.min(length * PANE_EDGE_SHARE, LINK_EDGE_BAND) : length * PANE_EDGE_SHARE
@@ -244,7 +218,7 @@ export type SplitLink = typeof SplitLink.Type
  * Where a link dropped in pane `pane` of the page lands (`SplitLink.Drop`). The page takes a drop within
  * `LINK_EDGE_BAND` of its edge in its own CSS pixels (`split-link-page.ts`), and whatever it takes opens
  * somewhere, so the same band decides here, and no drop is lost between the page and the shell. On a lone
- * page the nearest edge decides, as a tab's. In a split the drop opens a pane beside its own, on the side
+ * page the nearest edge in points decides. In a split the drop opens a pane beside its own, on the side
  * of the half it is in, even at an edge across the split, which keeps its direction. A link only ever
  * opens a pane, so this is an insert, or nothing in the middle of the page or with no room.
  */
@@ -260,8 +234,10 @@ export const linkDropTarget = (
 	// The page's point in its pane: a zoomed page has more or fewer pixels than its pane.
 	const fx = x / width
 	const fy = y / height
-	if (scene.sizes.length === 1)
-		return nearestEdge(box, box.x + fx * box.width, box.y + fy * box.height).target
+	if (scene.sizes.length === 1) {
+		const distances = [fx * box.width, (1 - fx) * box.width, fy * box.height, (1 - fy) * box.height]
+		return insertAtSide(distances.indexOf(Math.min(...distances)))
+	}
 	const along = alongSplit(scene.orientation, fx, fy)
 	return SplitDropTarget.cases.Insert.make({
 		index: along < 0.5 ? pane : pane + 1,

@@ -9,6 +9,7 @@ import {
 	SplitId,
 } from "@bark/protocol"
 import { Effect, Queue } from "effect"
+import { TestClock } from "effect/testing"
 import { expect, it, vi } from "vitest"
 import { TestShell, testShell } from "../test-shell.ts"
 import { documentFixture, sidebar, selected as withSelection } from "./fixture.ts"
@@ -501,40 +502,69 @@ it("only changes grain during a drag and refreshes the ink when the scheme chang
 		expect(switched.put[0]?.attrs["ink-text"]).not.toBe(first.attrs["ink-text"])
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
 
-it("routes the page's drag to where it would land, telling the shell only of changes", () => {
-	const base = sidebar(5)
-	const tab = base.tabs[4]!.id
-	let state: BrowserState = { ...base, overlay: { _tag: "SplitDrop" as const, tab, target: null } }
-	const send = vi.fn()
-	const route = splitDrag(() => state, send)
-	const rect: [number, number, number, number] = [260, 8, 1000, 600]
-	const motion = (x: number, y: number, kind: "dragover" | "drop" = "dragover") =>
-		route({ id: 42, kind, value: "split-panes", x, y, rect })
-	const bottom = SplitDropTarget.cases.Insert.make({ index: 1, orientation: "Vertical" })
-	motion(500, 580)
-	motion(510, 585)
-	expect(send.mock.calls).toEqual([[{ _tag: "HoverSplitDrop", target: bottom }]])
-	state = { ...state, overlay: { _tag: "SplitDrop", tab, target: bottom } }
-	// Next to the sidebar the drag is still the sidebar's.
-	motion(10, 300)
-	expect(send).toHaveBeenLastCalledWith({ _tag: "HoverSplitDrop", target: null })
-	motion(500, 580, "drop")
-	expect(send).toHaveBeenLastCalledWith({ _tag: "DropInSplit", id: tab, target: bottom })
-	state = {
-		...state,
-		splits: [
-			{
-				id: SplitId.make("full"),
-				tabs: base.tabs.slice(0, 4).map((t) => t.id),
-				sizes: [0.25, 0.25, 0.25, 0.25],
-				orientation: "Horizontal" as const,
-			},
-		],
-	}
-	const calls = send.mock.calls.length
-	motion(45, 300, "drop")
-	expect(send).toHaveBeenCalledTimes(calls)
-})
+it("routes the page's drag to where it would land, telling the shell only of changes", () =>
+	Effect.gen(function* () {
+		const base = sidebar(5)
+		const tab = base.tabs[4]!.id
+		let state: BrowserState = { ...base, overlay: { _tag: "SplitDrop" as const, tab, target: null } }
+		const send = vi.fn()
+		const route = yield* splitDrag(() => state, send)
+		const rect: [number, number, number, number] = [260, 8, 1000, 600]
+		const motion = (x: number, y: number, kind: "dragover" | "drop" = "dragover") =>
+			route({ id: 42, kind, value: "split-panes", x, y, rect })
+		const bottom = SplitDropTarget.cases.Insert.make({ index: 1, orientation: "Vertical" })
+		motion(500, 580)
+		motion(510, 585)
+		expect(send.mock.calls).toEqual([[{ _tag: "HoverSplitDrop", target: bottom }]])
+		state = { ...state, overlay: { _tag: "SplitDrop", tab, target: bottom } }
+		// Next to the sidebar the drag is still the sidebar's.
+		motion(10, 300)
+		expect(send).toHaveBeenLastCalledWith({ _tag: "HoverSplitDrop", target: null })
+		motion(500, 580, "drop")
+		expect(send).toHaveBeenLastCalledWith({ _tag: "DropInSplit", id: tab, target: bottom })
+		state = {
+			...state,
+			splits: [
+				{
+					id: SplitId.make("full"),
+					tabs: base.tabs.slice(0, 4).map((t) => t.id),
+					sizes: [0.25, 0.25, 0.25, 0.25],
+					orientation: "Horizontal" as const,
+				},
+			],
+		}
+		const calls = send.mock.calls.length
+		motion(45, 300, "drop")
+		expect(send).toHaveBeenCalledTimes(calls)
+	}).pipe(Effect.scoped, Effect.runPromise))
+
+it("carries across the left edge without flashing a split, but accepts a pause or quick drop there", () =>
+	Effect.gen(function* () {
+		const base = sidebar(2)
+		const tab = base.tabs[1]!.id
+		const state: BrowserState = { ...base, overlay: { _tag: "SplitDrop", tab, target: null } }
+		const send = vi.fn()
+		const route = yield* splitDrag(() => state, send)
+		const left = { id: 42, value: "split-panes", x: 65, y: 300, rect: [260, 8, 1000, 600] } as const
+		const target = SplitDropTarget.cases.Insert.make({ index: 0, orientation: "Horizontal" })
+		route({ kind: "dragover", ...left })
+		yield* TestClock.adjust(100)
+		route({ kind: "dragover", ...left, x: 500 })
+		yield* TestClock.adjust(250)
+		expect(send).not.toHaveBeenCalled()
+		route({ kind: "dragover", id: 0 })
+		route({ kind: "dragover", ...left })
+		yield* TestClock.adjust(120)
+		route({ kind: "dragover", ...left, x: 72 })
+		yield* TestClock.adjust(100)
+		expect(send.mock.calls).toEqual([[{ _tag: "HoverSplitDrop", target }]])
+		route({ kind: "dragend", id: 42 })
+		route({ kind: "dragover", ...left })
+		route({ kind: "drop", ...left })
+		yield* TestClock.adjust(250)
+		expect(send).toHaveBeenCalledTimes(2)
+		expect(send).toHaveBeenLastCalledWith({ _tag: "DropInSplit", id: tab, target })
+	}).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise))
 
 it("lays the drop preview where the drop would land over the page", () => {
 	const base = sidebar(2)

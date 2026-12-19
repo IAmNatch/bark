@@ -199,7 +199,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			chrome.quit()
 		}
 		/** The shell's own tree, for sending again (`resync`). */
-		let shell: { readonly resync: () => void } | undefined
+		let shell: Effect.Success<ReturnType<typeof mountShell>> | undefined
 		/** A native side that keeps losing patches is not sent the tree again and again. */
 		const resyncs = budget(RESYNCS, RESTART_WINDOW_MS)
 		const resync = (send: () => void) => {
@@ -457,6 +457,14 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		const mainLoop = Effect.gen(function* () {
 			const browser = yield* Browser
 			const desktop = yield* Desktop
+			const routeSplitDrag = yield* splitDrag(
+				() => browser.state(),
+				(command) => browser.run(command),
+				(point) => {
+					shell?.overPage(point !== null)
+					if (overlayId !== undefined) documents.get(overlayId)?.splitPointer(point)
+				},
+			)
 			// The socket agents and the `bark` command connect to, while agent control is on.
 			yield* serveControl
 			// The menu bar's menus, which follow the browser (`app-menu.ts`).
@@ -482,10 +490,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 						},
 						openLink: openMenuLink(browser, incoming.deliver),
 						menuAction: (id) => browser.runUserAction(id, "Menu"),
-						routeSplitDrag: splitDrag(
-							() => browser.state(),
-							(command) => browser.run(command),
-						),
+						routeSplitDrag,
 					}
 				}),
 				() =>
@@ -596,7 +601,7 @@ interface Running {
 	readonly menuAction: (id: ActionId) => void
 	/** A link chosen in a page's menu for a split or a Little Arc (`LinkMenu` in `PageEngine.swift`). */
 	readonly openLink: ReturnType<typeof openMenuLink>
-	readonly routeSplitDrag: ReturnType<typeof splitDrag>
+	readonly routeSplitDrag: Effect.Success<ReturnType<typeof splitDrag>>
 }
 
 /**

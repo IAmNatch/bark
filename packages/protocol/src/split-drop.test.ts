@@ -42,10 +42,13 @@ describe("proposeSplitDrop on a page on its own", () => {
 		expect(proposeSplitDrop(docked, SIDEBAR_DROP_BAND + 10, 300, null)).toEqual(insert(0))
 	})
 
-	it("keeps the region it opened while the pointer is on it, until another edge's band", () => {
-		// The right half is the region once the right edge opened it.
-		expect(proposeSplitDrop(lone, 600, 300, insert(1))).toEqual(insert(1))
-		// Its top fifth is the top edge's.
+	it("holds a preview through a small reversal and clears it in the middle", () => {
+		// The right edge holds farther into the page than it opens.
+		expect(proposeSplitDrop(lone, 700, 300, insert(1))).toEqual(insert(1))
+		expect(proposeSplitDrop(lone, 700, 300, null)).toBeUndefined()
+		expect(proposeSplitDrop(lone, 600, 300, insert(1))).toBeUndefined()
+		expect(proposeSplitDrop(lone, 500, 300, null)).toBeUndefined()
+		// Moving up switches to a stacked layout.
 		expect(proposeSplitDrop(lone, 600, 20, insert(1))).toEqual(insert(0, "Vertical"))
 		// Off the region, the nearest edge decides again.
 		expect(proposeSplitDrop(lone, 100, 300, insert(1))).toEqual(insert(0))

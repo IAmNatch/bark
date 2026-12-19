@@ -2,25 +2,27 @@
 
 As in Arc, two to four tabs can sit side by side in the page's place. **⌃⇧=** (Split View with New Tab,
 in the Tabs menu and the palette) opens the palette to pick what goes beside the page: type an address or a
-search for a new tab, or pick an open tab. Or drag a tab from the sidebar over the page and let it go
-where the page shows it would land, or right-click it for **Open in Split View**. A new pane
-goes at the end of the split, as in Arc, whichever pane has the focus. Drag the divider between two panes
-to resize them (double-click it to even them out); no pane goes under 220 pt, Arc's minimum. Where the
-split has no room for that, as four stacked panes in a short window, the minimum is half an even share
-instead (`paneMinimum`), so the dividers still move. A split is one row in the
-sidebar, its tabs side by side; dragging the row moves the split, and dragging one of its tabs elsewhere
-(or onto the page's edge) takes that tab out of it. **Separate Split View** (the Tabs menu, the palette or a
+search for a new tab, or pick an open tab. You can also right-click a tab for **Open in Split View**.
+These commands add a pane at the end of the split.
+
+Drag the divider to resize the panes. Double-click it to even them out. Each pane has a minimum size
+of 220 pt. When the split has too little room for that, as with four stacked panes in a short window,
+the minimum drops to half an even share (`paneMinimum`) so the dividers still move.
+
+A split occupies one sidebar row with its tabs side by side. Drag the row to move the split or drag
+a single tab out of the row to separate it. **Separate Split View** (the Tabs menu, the palette or a
 tab's menu) makes them rows of their own again; closing a pane closes that tab only.
 
-- **Dropping on the page**, as measured in Arc 1.173.1: on a page on its own the edge nearest the pointer
-  decides, its left or right side by side and its top or bottom stacked. In a split, a fifth of each
-  pane at either end along the split, and the gap between two panes, open a new pane there; the rest of
-  the pane (its top and bottom too) is replaced by the tab, and the pane goes back to the sidebar as a
-  tab of its own, its place keeping its size. A split keeps its direction. The empty pane the others
-  make room for shows in the accent, a pane to be replaced gets a ring, and once open the region keeps
-  the drag while the pointer stays on it, so it does not flip as the panes move. The first 40 pt next to
-  the sidebar still belong to the sidebar. A split of four takes no more panes, but its panes can still
-  be replaced.
+- **Drag another tab from the sidebar onto a single page** to carry its last saved snapshot under the pointer. Private
+  tabs and pages without a snapshot show their title. Move to the left or right edge for side-by-side
+  panes, or to the top or bottom to stack them. The current page makes room and the card shows where
+  the new pane will open. Release to split, or pull back to the middle and release to cancel. The first
+  40 pt beside a docked sidebar stay clear. A brief pause before previewing the left edge lets you
+  cross it on your way to another side.
+- **Drag into an existing split** to add a pane in a gap or in the outer fifth of a pane along the
+  split. Drop in the middle to replace that pane and return its tab to the sidebar. Dragging one of
+  the split's own tabs moves it or swaps two panes. The preview names the action and outlines the
+  destination. A split keeps its direction and holds up to four tabs.
 - **Links**: ⌥-click a web link in a page to open it in a new pane at the end of the split, as Arc's
   ⌥-click does, focused. The link script in Bark's isolated world (`apps/shell/src/engine/link-page.ts`)
   takes the click from the engine, which would download it, and the shell answers it only after a
@@ -28,7 +30,7 @@ tab's menu) makes them rows of their own again; closing a pane closes that tab o
   (`linkClickOf`).
 - **Dropped links**: a link dragged onto a page from outside it and let go within 60 of the page's own
   pixels of its edge splits there (Arc takes no link over the page). On a lone page the nearest edge
-  decides, as for a tab. In a split it opens a pane beside its own, on the side of the half it was let go
+  decides. In a split it opens a pane beside its own, on the side of the half it was let go
   in, and the split keeps its direction. A link only ever opens a pane, never replaces one. Anywhere else
   the page keeps it, so it still drops into a text field, and a drop into a text field or editable content
   stays the page's even at the edge. A link dragged within the page (a click on a nav link that slips, a

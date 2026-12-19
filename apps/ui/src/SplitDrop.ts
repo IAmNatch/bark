@@ -1,14 +1,7 @@
 /**
- * The page while a tab is dragged in the sidebar, as Arc's: let go over the page, the tab opens in Split
- * View where the page shows it would (`split-drop.ts`). On a page on its own the nearest edge decides:
- * its left or right side by side, its top or bottom stacked. In a split, a pane's ends and the gaps
- * between panes open a new pane there, and a pane's middle is replaced by the tab. The shell lays the
- * overlay's view over the page alone (not the sidebar, where the drag may still land) while
- * `BrowserState.overlay` is `SplitDrop`, and takes it away as soon as the drag ends, so there is no exit
- * to play.
- *
- * Where it would land shows in the accent: the empty pane the others make room for, or a ring round the
- * pane it would take the place of. A split that already holds four tabs takes no more panes, and says so.
+ * While a sidebar tab crosses a lone page, Rune carries the tab's saved image or its title. An edge
+ * opens a preview and the middle cancels it. In a split, pane ends and gaps add a pane and the middle
+ * replaces one. The shell fits this overlay to the page and removes it when the drag ends.
  */
 import {
 	BrowserState,
@@ -26,6 +19,7 @@ import { UI } from "@mapletechlabs/tessera"
 import { Equal, Match, Schema, Stream } from "effect"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
+import { titleOf } from "./tabs.ts"
 import { SplitDropOverlay } from "./tessera/overlays.ts"
 
 /** The drag type a tab carries while it is dragged from the sidebar. */
@@ -90,9 +84,26 @@ export const dropTargetAt = (
 	return proposeSplitDrop(scene, point.x, point.y, browser.overlay.target) ?? null
 }
 
-/** The class that says what a drop does: `insert` opens a pane, `replace` takes one's place. */
-const previewClass = (target: SplitDropTarget): "insert" | "replace" =>
-	SplitDropTarget.match(target, { Insert: () => "insert" as const, Replace: () => "replace" as const })
+/** Name the action inside the highlighted area, including swaps within an existing split. */
+const previewOf = (browser: BrowserState, tab: TabId, target: SplitDropTarget) => {
+	const split = splitOf(browser.splits, browser.activeTabId)
+	const from = split?.tabs.indexOf(tab) ?? -1
+	if (from >= 0 && (target.index === from || (target._tag === "Insert" && target.index === from + 1)))
+		return null
+	return SplitDropTarget.match(target, {
+		Insert: ({ index, orientation }) => {
+			const kind = "insert" as const
+			if (split) return { kind, label: from >= 0 ? "Move pane" : "Add pane" }
+			const [before, after] =
+				orientation === "Horizontal" ? ["Split left", "Split right"] : ["Split above", "Split below"]
+			return { kind, label: index === 0 ? before : after }
+		},
+		Replace: () => ({
+			kind: "replace" as const,
+			label: from >= 0 ? "Swap panes" : "Replace pane",
+		}),
+	})
+}
 
 const SplitDropNoDeps = SplitDropDef.make({
 	init: () => ({ browser: null }),
@@ -132,6 +143,10 @@ const SplitDropNoDeps = SplitDropDef.make({
 		const open = browser !== null && hasOverlay(browser, "SplitDrop")
 		const tab = open ? browser.overlay.tab : null
 		const target = open ? browser.overlay.target : null
+		const carried =
+			open && !splitOf(browser.splits, browser.activeTabId)
+				? browser.tabs.find((each) => each.id === tab)
+				: undefined
 		const full =
 			open &&
 			tab !== null &&
@@ -142,7 +157,8 @@ const SplitDropNoDeps = SplitDropDef.make({
 				open,
 				full,
 				maxTabs: MAX_SPLIT_TABS,
-				preview: target === null ? null : previewClass(target),
+				card: carried ? { title: titleOf(carried), snapshot: carried.snapshot } : null,
+				preview: open && target !== null ? previewOf(browser, browser.overlay.tab, target) : null,
 				accepts: TAB_DRAG,
 			})
 			.on("dragover", (point) => SplitDropMessage.MovedOver(point))

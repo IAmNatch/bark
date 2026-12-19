@@ -56,6 +56,7 @@ export const memoryEngine = () => {
 	let runScript: ((script: PageScript) => unknown) | undefined
 	/** Base64 reply for full page capture. Thumbnail requests stay independent. */
 	let screenshot: string | null = null
+	let thumbnail: string | null = null
 	const emit = (event: Event) => {
 		for (const listener of listeners) listener(event)
 	}
@@ -168,7 +169,8 @@ export const memoryEngine = () => {
 			for (const hear of hearing) hear(command)
 		},
 		request: (request) => {
-			if (request.op === "capture" && request.maxWidth === undefined) return Effect.succeed(screenshot)
+			if (request.op === "capture")
+				return Effect.succeed(request.maxWidth === undefined ? screenshot : thumbnail)
 			if (request.op === "script" && request.code === IN_USE_PROBE) {
 				const answer = inUse.get(request.id) ?? []
 				if (answer === "Fails")
@@ -211,6 +213,9 @@ export const memoryEngine = () => {
 	}
 	return {
 		transport,
+		answerThumbnail: (jpeg: string | null) => {
+			thumbnail = jpeg
+		},
 		answerCapture: (png: string | null) => {
 			screenshot = png
 		},

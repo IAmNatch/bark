@@ -1,11 +1,34 @@
-import { type BrowserState, dropBox, ShellCommand, type SplitDropTarget } from "@bark/protocol"
-import { Equal } from "effect"
+import {
+	type BrowserState,
+	dropBox,
+	ShellCommand,
+	SIDEBAR_DROP_BAND,
+	splitOf,
+	type SplitDropTarget,
+} from "@bark/protocol"
+import { Effect, Equal, FiberHandle } from "effect"
 import { dropSceneOf, dropTargetAt } from "../SplitDrop.ts"
+import { NativeClass } from "../native-contract.ts"
 import type { Input, Node } from "./Host.ts"
 
+export type SplitPointer = { readonly x: number; readonly y: number } | null
+
+/** Fit a page-shaped miniature inside the overlay, held slightly above its centre. */
+const carriedBox = (w: number, h: number, point: SplitPointer) => {
+	const scale = Math.min(0.56, 440 / w, 320 / h)
+	const width = Math.round(w * scale)
+	const height = Math.round(h * scale)
+	return {
+		x: Math.round(Math.max(0, Math.min(w - width, (point?.x ?? 0) - width * 0.47))),
+		y: Math.round(Math.max(0, Math.min(h - height, (point?.y ?? 0) - height * 0.38))),
+		width,
+		height,
+	}
+}
+
 /**
- * Lays out the overlay's drop parts over the page, `w` by `h`: the surface fills it, and the preview is
- * where the drop would land (`dropBox`), an empty pane to open or the pane it would take the place of.
+ * The hit surface always fills the page. The card follows the pointer until it takes the
+ * same bounds as the proposed pane, so the drop target stays stable while the preview moves.
  */
 export function splitDragStyle(
 	n: Node,
@@ -13,14 +36,30 @@ export function splitDragStyle(
 	w: number,
 	h: number,
 	state: BrowserState | null,
+	pointer: SplitPointer = null,
 ) {
 	if (!n.parent?.has("split-drop") || state?.overlay?._tag !== "SplitDrop") return false
 	const { tab, target } = state.overlay
 	let box = { x: 0, y: 0, width: w, height: h }
-	if (n.has("split-drop-preview")) {
+	if (n.has(NativeClass.splitDropCard)) {
+		const docked = target && dropBox(dropSceneOf(state, tab, w, h), target)
+		box = docked ?? carriedBox(w, h, pointer)
+		a.clip = "1"
+		if (!docked) {
+			if (!pointer) a.hidden = "1"
+		} else {
+			a.settle = "1"
+			delete a.shadow
+		}
+	} else if (n.has("split-drop-preview")) {
 		const placed = target === null ? undefined : dropBox(dropSceneOf(state, tab, w, h), target)
 		if (placed === undefined) return false
 		box = placed
+		if (!splitOf(state.splits, state.activeTabId)) {
+			a.align = "end"
+			a["padding-bottom"] = String(Math.min(28, Math.round(box.height * 0.1)))
+			a.snapshot = "1"
+		}
 		a.radius = "10"
 	} else if (!n.has("split-drop-surface")) return false
 	Object.assign(a, {
@@ -35,23 +74,72 @@ export function splitDragStyle(
 
 // The drag stays captured by the main window, which reports it over the page's place (`split-panes`).
 // The shell hears only where the drop would land when that changes, never raw motion for every frame.
-export function splitDrag(state: () => BrowserState, send: (command: ShellCommand) => void) {
+export const splitDrag = Effect.fnUntraced(function* (
+	state: () => BrowserState,
+	send: (command: ShellCommand) => void,
+	move?: (pointer: SplitPointer) => void,
+) {
+	const delay = yield* FiberHandle.makeRuntime<never, never, void>()
+	let entering = true
+	let waiting = false
+	const cancel = () => {
+		if (waiting) delay(Effect.void)
+		waiting = false
+	}
 	let shown: SplitDropTarget | null = null
 	return (event: typeof Input.Type) => {
 		const { kind, x, y, rect, value } = event
-		if (kind === "dragstart" || kind === "dragend") shown = null
+		if (kind === "dragstart" || kind === "dragend") {
+			cancel()
+			entering = true
+			shown = null
+			move?.(null)
+		}
 		if (kind !== "dragover" && kind !== "drop") return
 		const browser = state()
 		const dragged = browser.overlay?._tag === "SplitDrop" ? browser.overlay.tab : null
-		const target =
-			(kind === "dragover" || kind === "drop") &&
+		const point =
 			value === "split-panes" &&
 			dragged !== null &&
 			x !== undefined &&
 			y !== undefined &&
 			rect !== undefined
-				? dropTargetAt(browser, { x, y, width: rect[2], height: rect[3] })
+				? { x, y, width: rect[2], height: rect[3] }
 				: null
+		const target = point ? dropTargetAt(browser, point) : null
+		const lone = dragged !== null && !splitOf(browser.splits, browser.activeTabId)
+		if (kind === "dragover") move?.(lone ? point : null)
+		// Crossing the left edge from the sidebar should not resize the page on the way
+		// to another edge. A quick release still commits immediately.
+		if (
+			kind === "dragover" &&
+			entering &&
+			lone &&
+			target?._tag === "Insert" &&
+			target.orientation === "Horizontal" &&
+			target.index === 0
+		) {
+			if (!waiting) {
+				waiting = true
+				delay(
+					Effect.delay(
+						Effect.sync(() => {
+							waiting = false
+							const overlay = state().overlay
+							if (overlay?._tag !== "SplitDrop" || overlay.tab !== dragged) return
+							entering = false
+							shown = target
+							send(ShellCommand.cases.HoverSplitDrop.make({ target }))
+						}),
+						210,
+					),
+				)
+			}
+			return
+		}
+		cancel()
+		if (!point) entering = true
+		else if (target || point.x >= SIDEBAR_DROP_BAND) entering = false
 		if (kind === "drop" && dragged !== null && target !== null) {
 			shown = null
 			send(ShellCommand.cases.DropInSplit.make({ id: dragged, target }))
@@ -61,4 +149,4 @@ export function splitDrag(state: () => BrowserState, send: (command: ShellComman
 		shown = target
 		send(ShellCommand.cases.HoverSplitDrop.make({ target }))
 	}
-}
+})
