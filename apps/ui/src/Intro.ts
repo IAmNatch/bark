@@ -16,6 +16,7 @@ import { Onboarding } from "./Onboarding.ts"
 import { closeOverlay, finishExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
+import { IntroCover, IntroPhase, isStepping } from "./tessera/presentation.ts"
 import { shownTheme } from "./theme.ts"
 
 const IntroMessage = UiSchema.TaggedEnum({
@@ -30,24 +31,6 @@ const IntroMessage = UiSchema.TaggedEnum({
 	CompletedWaitForReturn: {},
 	CompletedWaitForOpening: {},
 })
-
-/**
- * `Starting` until the shell first says whether the intro plays. `Covering` while only the cover shows:
- * at launch while the window comes up, and before any onboarding while its steps are rehearsed unseen. `Building` while the dog is put together, `Built` once it is and the
- * shell was asked to close the overlay, and `Opening` while the window opens through it, whether the build
- * finished or was cut short. A first launch goes from `Building` to `Onboarding` instead, for as long as
- * its steps take, and then to `Returning` while the dog comes back to the middle to be opened through.
- */
-const IntroPhase = Schema.Literals([
-	"Starting",
-	"Idle",
-	"Covering",
-	"Building",
-	"Built",
-	"Onboarding",
-	"Returning",
-	"Opening",
-])
 
 const IntroModel = Schema.Struct({
 	phase: IntroPhase,
@@ -237,20 +220,17 @@ const IntroNoDeps = IntroDef.make({
 	],
 	view: (h, model) => {
 		const active = model.phase !== "Starting" && model.phase !== "Idle"
-		const stepping = model.phase === "Onboarding" || model.phase === "Returning"
-		// From the first step on the dog is whole, however much of its build was skipped.
-		const settled = model.onboarding && (stepping || model.phase === "Opening")
-		const flags = [
-			model.phase,
-			...(model.replay ? ["replay"] : []),
-			...(settled ? ["settled"] : []),
-			...(stepping ? ["stepping"] : []),
-		].join("|")
+		const stepping = isStepping(model.phase)
 		return h.dialog
+			.annotate(UI.Presentation, "custom")
+			.annotate(IntroCover, {
+				phase: model.phase,
+				dark: model.scheme === "Dark",
+				replay: model.replay,
+				onboarding: model.onboarding,
+			})
 			.open(active)
 			.size("fullscreen")
-			.destructive(model.scheme === "Dark")
-			.description(flags)
 			.on("dismiss", () => IntroMessage.RequestedSkip())
 			.children(
 				stepping &&

@@ -11,7 +11,7 @@ import {
 	type Profile,
 } from "@bark/protocol"
 import type { View } from "@effect/ui"
-import type { IconName, UI } from "@mapletechlabs/tessera"
+import { type IconName, UI } from "@mapletechlabs/tessera"
 import { shortcutText } from "../keys.ts"
 import { capsOf } from "../tessera/primitives.ts"
 
@@ -57,6 +57,7 @@ export const TsSwitch = <M>(
 	disabled = false,
 ) =>
 	h.toggle
+		.annotate(UI.Presentation, "adaptive")
 		.style("switch")
 		.label(label)
 		.checked(on)

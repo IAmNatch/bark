@@ -208,6 +208,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 		const tab = browser === null ? undefined : activeTab(browser)
 		const mac = isMac(browser)
 		return h.sheet
+			.annotate(UI.Presentation, "custom")
 			.styleSurface("formSheet")
 			.open(open)
 			.chrome("none")
@@ -256,6 +257,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 						h.stack.density("tight").children(
 							tab !== undefined &&
 								h.toggle
+									.annotate(UI.Presentation, "custom")
 									.style("checkbox")
 									.checked(model.screenshot)
 									.label("Attach a screenshot of ")
@@ -264,6 +266,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 										FeedbackMessage.ToggledScreenshot({ checked }),
 									),
 							h.toggle
+								.annotate(UI.Presentation, "custom")
 								.style("checkbox")
 								.checked(model.diagnostics)
 								.label(diagnosticsLine(browser))

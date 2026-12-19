@@ -117,8 +117,10 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 	const host: Renderer.Host<N> = {
 		...inner,
 		createElement: (tag, props) => {
-			const primitive = tag.startsWith("ts:") ? create(kit, tag, props) : undefined
-			if (primitive === undefined) return inner.createElement(tag, props)
+			if (!tag.startsWith("ts:")) return inner.createElement(tag, props)
+			// Rune draws its own controls. Reject a required system control before allocating any parts.
+			UI.resolvePresentation(tag, props[UI.ANNOTATIONS_PROP], false)
+			const primitive = create(kit, tag, props)
 			live.set(primitive.outer, primitive)
 			if (primitive.sync !== undefined) syncable.add(primitive)
 			created.set(primitive.outer, primitive)
@@ -138,7 +140,10 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 			if (primitive === undefined) return inner.setProp(node, name, value)
 			changed = true
 			// Universal Tessera wire props: row key, styling surface, semantic role, and hover group.
-			if (name === UI.KEY_PROP) {
+			if (name === UI.ANNOTATIONS_PROP) {
+				UI.resolvePresentation("ts:" + primitive.key, value, false)
+				primitive.annotations?.(value)
+			} else if (name === UI.KEY_PROP) {
 				primitive.rowKey = typeof value === "string" ? value : undefined
 				inner.setAttr(node, "data-ts-key", primitive.rowKey)
 			} else if (name === UI.SURFACE_PROP) {

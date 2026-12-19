@@ -117,6 +117,7 @@ const PeekNoDeps = PeekDef.make({
 		const page = open ?? model.leaving
 		if (page === null) return h.stack
 		return h.dialog
+			.annotate(UI.Presentation, "custom")
 			.styleSurface("peek")
 			.open(open !== null)
 			.size("large")
