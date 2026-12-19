@@ -5,6 +5,7 @@ import { tablerIcons } from "@bark/mod-ui/icons"
 import { Style } from "@bark/mod-ui/style"
 import { Equal, Option, Schema } from "effect"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
+import { resolveWidgetColor, resolveWidgetStyle } from "./WidgetDesign.ts"
 import type { Node, Input } from "./Host.ts"
 import { numberRow, WIDGET_CONTROL_ACTIONS } from "./Wire.ts"
 
@@ -134,117 +135,11 @@ const headings = new Map<string, string>(
 	}),
 )
 
-// Tessera's type scale at the compact size class, which is what a widget frame always is on the
-// web: no frame Bark gives a mod is 768 units wide. Leading is a multiple of the size.
-const type = (size: number, leading: number, tracking = 0, more: Attrs = {}): Attrs => ({
-	size: String(size),
-	leading: String(leading / size),
-	tracking: String(tracking),
-	...more,
-})
-const roles = {
-	body: type(16, 24, -0.176),
-	label: type(14, 20, -0.084),
-	caption: type(12, 16),
-	title: type(16, 24, -0.176),
-	display: type(24, 32, -0.48),
-	code: type(13, 20, 0, { family: "mono" }),
-	overline: type(12, 16, 0.6, { upper: "1", weight: "500" }),
-	kbd: type(11, 16, 0, { weight: "500" }),
-	micro: type(10, 16),
-}
-const roleOf = new Map<string, Attrs>(Object.entries(roles))
-const densities = new Map<string, number>(
-	Object.entries({
-		none: 0,
-		tight: 2,
-		snug: 6,
-		compact: 8,
-		cozy: 12,
-		regular: 16,
-		loose: 20,
-		relaxed: 24,
-	}),
-)
-// A button's sizes at the compact class: minimum height, inline padding (the recipe's own pixel of
-// border included), gap, glyph, and the side and glyph of an icon-only square.
-const size = (
-	height: number,
-	pad: number,
-	gap: number,
-	icon: number,
-	square: number,
-	squareIcon: number,
-) => ({
-	height,
-	pad,
-	gap,
-	icon,
-	square,
-	squareIcon,
-	type: icon === 14 ? roles.label : roles.body,
-})
-const regular = size(40, 14, 8, 20, 44, 20)
-const buttonSizes = new Map<string, typeof regular>(
-	Object.entries({
-		large: size(40, 14, 8, 20, 48, 24),
-		regular,
-		small: size(36, 13, 6, 18, 40, 18),
-		xsmall: size(32, 12, 6, 14, 32, 14),
-		toolbar: size(40, 12, 6, 14, 40, 14),
-	}),
-)
 // The artwork Tessera's web host draws for each icon name, so a mod's button shows the same shape here.
 const icons = new Map<string, string>(Object.entries(tablerIcons))
-// Status hues are fixed, as Tessera's are. Each mixes with the theme's text so it reads on both schemes.
-const hues = new Map<string, string>(
-	Object.entries({
-		success: "#10b981",
-		warning: "#f59e0b",
-		danger: "#ef4444",
-		info: "#0ea5e9",
-	}),
-)
-
-/** Colour roles for one surface. The top bar has its own inks over a page's colour. */
-const palette = (bar: boolean) => {
-	const ink = (name: string) => (bar ? "bar-" : "ink-") + name
-	const tone = (name: string | undefined) => {
-		const hue = name === undefined ? undefined : hues.get(name)
-		if (hue) return hue + "+" + ink("text") + "@0.6"
-		if (name === "accent") return ink("accent")
-		if (name === "muted" || name === "subtle") return ink("muted")
-		return undefined
-	}
-	const tint = (name: string | undefined) => {
-		const hue = name === undefined ? undefined : hues.get(name)
-		if (hue) return hue + "@0.16"
-		return name === "accent" ? ink("accent") + "@0.15" : undefined
-	}
-	return {
-		ink,
-		tone,
-		tint,
-		// A glyph's ink is written into its picture, so it is one colour and never a mix.
-		glyph: (name: string | undefined) =>
-			(name === undefined ? undefined : hues.get(name)) ??
-			ink(name === "accent" ? "accent" : name === "muted" || name === "subtle" ? "muted" : "text"),
-		text: ink("text"),
-		muted: ink("muted"),
-		accent: ink("accent"),
-		line: ink("line"),
-		key: ink("key"),
-		// `--ts-color-fg-3`: a key cap's ink.
-		faint: ink("text") + "+" + ink("palette") + "@0.72",
-		// `secondary-hover`: a tenth of the ink over the key fill.
-		keyHover: ink("text") + "@0.17",
-		accentHover: "#000000+" + ink("accent") + "@0.1",
-	}
-}
-type Palette = ReturnType<typeof palette>
 
 // The helper names an icon and never its picture: the markup drawn is the bundled one of that name.
-const glyph = (name: string | undefined, size: number, color: string): Kid | undefined => {
+const glyph = (name: string | undefined, size: string | number, color: string): Kid | undefined => {
 	const markup = name === undefined ? undefined : icons.get(name)
 	return markup ? box({ glyph: markup, width: String(size), height: String(size), color }) : undefined
 }
@@ -253,240 +148,224 @@ const pad = (out: Attrs, x: number, y = 0) => {
 	if (y) out["padding-top"] = out["padding-bottom"] = String(y)
 }
 
-/** A Tessera control (`ts:*`), from its recipe in `@mapletechlabs/tessera/style/recipes`. */
-function tessera(tag: string, a: Readonly<Attrs>, p: Palette, inRow: boolean): Look | undefined {
-	const out: Attrs = {}
-	const kids: Kid[] = []
+/**
+ * Resolves a Tessera control (`ts:*`) directly from Hazel's compiled recipes (`WidgetDesign.ts` ->
+ * `extendSystem(hazelSystem, ...)`) in Bark's `widget` / `widgetBar` surface.
+ */
+function tessera(tag: string, a: Readonly<Attrs>, bar: boolean, inRow: boolean): Look | undefined {
+	if (!tag.startsWith("ts:")) return undefined
+	const primitive = tag.slice(3)
 	const on = (name: string) => a[name] === "true"
+	const kids: Kid[] = []
+	const activeFlags = (...names: ReadonlyArray<string>) => names.filter((name) => on(name))
+	const ink = (token: string) => resolveWidgetColor(token, bar)
+
 	// Drawn only from the regular size class, which no widget frame reaches.
 	if (on("regularOnly")) return { tag: "div", attrs: { hidden: "1" }, kids, wraps: true }
-	if (tag === "ts:stack") {
-		const row = a.axis === "horizontal"
-		Object.assign(out, {
-			axis: row ? "row" : "column",
-			gap: String(densities.get(a.density ?? "regular") ?? 16),
-			align:
-				a.align === "center"
-					? "center"
-					: a.align === "end"
-						? "end"
-						: a.align
-							? "flex-start"
-							: "stretch",
-		})
-		if (a.inset === "page") pad(out, 16, 16)
-		if (a.inset === "bar") pad(out, 16, 12)
-		if (!row) out.shrink = "1"
+
+	if (primitive === "stack") {
+		const out = {
+			...resolveWidgetStyle("stack", bar, {
+				options: {
+					axis: a.axis,
+					density: a.density,
+					align: a.align,
+					inset: a.inset,
+				},
+			}),
+		}
+		if (a.axis !== "horizontal") out.shrink = "1"
 		return { tag: "div", attrs: out, kids, wraps: true }
 	}
-	if (tag === "ts:spacer") return { tag: "div", attrs: { grow: "1" }, kids, wraps: true }
-	if (tag === "ts:divider") {
-		const line = box({ grow: "1", height: "1", fill: p.line })
-		if (!a.label) return { tag: "div", attrs: { height: "1", fill: p.line }, kids, wraps: true }
-		Object.assign(out, { axis: "row", align: "center", gap: "12", label: cut(a.label) })
-		kids.push(line, run(a.label, { ...roles.caption, color: p.muted }), line)
+
+	if (primitive === "spacer") {
+		return { tag: "div", attrs: { ...resolveWidgetStyle("spacer", bar) }, kids, wraps: true }
+	}
+
+	if (primitive === "divider") {
+		if (!a.label) {
+			const lineAttrs = resolveWidgetStyle("divider", bar, { part: "line" })
+			return {
+				tag: "div",
+				attrs: { height: lineAttrs.height ?? "1", fill: lineAttrs.fill ?? ink("border") },
+				kids,
+				wraps: true,
+			}
+		}
+		const out = { ...resolveWidgetStyle("divider", bar), label: cut(a.label) }
+		const lineAttrs = resolveWidgetStyle("divider", bar, { part: "line" })
+		const labelAttrs = resolveWidgetStyle("divider", bar, { part: "label" })
+		const line = box({
+			grow: "1",
+			height: lineAttrs.height ?? "1",
+			fill: lineAttrs.fill ?? ink("border"),
+		})
+		kids.push(line, run(a.label, { ...labelAttrs }), line)
 		return { tag: "div", attrs: out, kids, wraps: false }
 	}
-	if (tag === "ts:text") {
-		Object.assign(out, roleOf.get(a.role ?? "body") ?? roles.body, { shrink: "1" })
-		out.weight = on("strong") || a.role === "overline" || a.role === "kbd" ? "500" : "400"
-		out.color = p.tone(a.tone) ?? (a.role === "kbd" ? p.faint : p.text)
-		if (on("numeric")) out.numeric = "tabular"
-		if (a.role === "kbd") {
-			Object.assign(out, {
-				axis: "row",
-				align: "center",
-				justify: "center",
-				minHeight: "22",
-				radius: "4",
-				fill: p.ink("palette"),
-				border: p.line,
-			})
-			pad(out, 6)
+
+	if (primitive === "text") {
+		const out = {
+			...resolveWidgetStyle("text", bar, {
+				options: { role: a.role, tone: a.tone },
+				flags: activeFlags("strong", "numeric", "truncate", "clamp"),
+			}),
+			shrink: "1",
 		}
-		if (on("clamp")) out.lines = "3"
 		return { tag: "div", attrs: out, kids, wraps: !on("truncate") && a.role !== "kbd" }
 	}
-	if (tag === "ts:badge") {
-		const small = a.size === "small"
-		const large = a.size === "large"
-		const plain = a.style === "plain"
-		Object.assign(out, small ? roles.micro : plain ? roles.label : roles.caption, {
-			axis: "row",
-			align: "center",
-			gap: small || plain || (!a.style && !large) ? "4" : "6",
-			weight: plain ? "400" : "500",
-			numeric: "tabular",
-			radius: on("pill") ? "999" : small ? "4" : "6",
-			color: p.tone(a.tone) ?? p.text,
-			label: cut(a.label ?? ""),
-		})
-		const fill = p.tint(a.tone) ?? p.key
-		if (a.style === "outline" || a.style === "quietOutline") out.border = p.line
-		else if (!plain) out.fill = a.style === "quiet" ? p.key : fill
-		if (a.style === "quiet" || a.style === "quietOutline") out.color = p.muted
-		if (plain) out.radius = "0"
-		else pad(out, on("pill") ? (small ? 6 : 8) : small ? 4 : large ? 8 : 6, small ? 1 : large ? 0 : 2)
-		if (large) out.minHeight = "28"
+
+	if (primitive === "badge") {
+		const query = {
+			options: { tone: a.tone, style: a.style, size: a.size, severity: a.severity },
+			flags: activeFlags("pill", "truncate"),
+		}
+		const out = { ...resolveWidgetStyle("badge", bar, query) }
+		out.label = cut(a.label ?? "")
 		if (on("truncate")) Object.assign(out, { maxWidth: "128", shrink: "1" })
-		const quietInk = a.style === "quiet" || a.style === "quietOutline"
-		const icon = glyph(a.icon, small ? 10 : large ? 16 : 12, quietInk ? p.muted : p.glyph(a.tone))
+		const iconAttrs = resolveWidgetStyle("badge", bar, { ...query, part: "icon" })
+		const detailAttrs = resolveWidgetStyle("badge", bar, { ...query, part: "detail" })
+		const icon = glyph(a.icon, iconAttrs.width ?? "12", iconAttrs.color ?? out.color ?? ink("fg"))
 		if (icon) kids.push(icon)
 		kids.push(run(a.label ?? ""))
-		if (a.detail) kids.push(run(a.detail, { weight: "400", opacity: "0.8" }))
+		if (a.detail) kids.push(run(a.detail, { ...detailAttrs }))
 		if (a.title) out.title = cut(a.title)
 		return { tag: "div", attrs: out, kids, wraps: false }
 	}
-	if (tag === "ts:progress") {
+
+	if (primitive === "progress") {
 		const label = a.label ?? ""
+		const query = { options: { style: a.style } }
+		const out = { ...resolveWidgetStyle("progress", bar, query) }
 		if (a.style === "spinner") {
-			Object.assign(out, {
-				axis: "column",
-				align: "center",
-				justify: "center",
-				gap: "12",
-				color: p.muted,
-			})
-			pad(out, 0, 40)
-			kids.push(box({ spinner: "1", width: "14", height: "14", color: p.muted }))
-			if (label)
-				kids.push(run(label, { ...roles.caption, weight: "400", color: p.muted, centerText: "1" }))
+			const spinnerAttrs = resolveWidgetStyle("progress", bar, { ...query, part: "spinner" })
+			const labelAttrs = resolveWidgetStyle("progress", bar, { ...query, part: "label" })
+			kids.push(
+				box({
+					spinner: "1",
+					width: spinnerAttrs.width ?? "14",
+					height: spinnerAttrs.height ?? "14",
+					color: out.color ?? ink("muted-fg"),
+				}),
+			)
+			if (label) kids.push(run(label, { ...labelAttrs }))
 			return { tag: "div", attrs: out, kids, wraps: true }
 		}
 		if (a.style === "inline") {
-			Object.assign(out, {
-				spinner: "1",
-				width: "14",
-				height: "14",
-				color: p.accent,
-				label: cut(label),
-			})
-			return { tag: "div", attrs: out, kids, wraps: false }
+			const spinnerAttrs = resolveWidgetStyle("progress", bar, { ...query, part: "spinner" })
+			return {
+				tag: "div",
+				attrs: {
+					spinner: "1",
+					width: spinnerAttrs.width ?? "14",
+					height: spinnerAttrs.height ?? "14",
+					color: out.color ?? ink("accent-fg"),
+					label: cut(label),
+				},
+				kids,
+				wraps: false,
+			}
 		}
 		const meter = a.style === "meter"
 		const value = Number(a.value ?? 0)
+		const trackStyle = resolveWidgetStyle("progress", bar, { ...query, part: "track" })
 		const track = {
-			height: meter ? "4" : "6",
+			height: trackStyle.minHeight ?? (meter ? "4" : "6"),
 			radius: "3",
-			fill: p.key,
+			fill: trackStyle.fill ?? ink("secondary"),
 			label: cut(label),
 			progress: String(Number.isFinite(value) ? Math.min(100, Math.max(0, value * 100)) : 0),
 		}
-		Object.assign(out, { axis: "column", gap: meter ? "0" : "8" })
-		// A bar takes a row's spare width. Down a column it is already as wide as the column.
-		if (meter) out.minWidth = "80"
-		else Object.assign(out, inRow ? { grow: "1", shrink: "1" } : { shrink: "1" })
-		if (label && !meter) kids.push(run(label, { ...roles.label, weight: "500", color: p.text }))
+		if (!meter && !inRow) delete out.grow
+		if (label && !meter) {
+			const labelAttrs = resolveWidgetStyle("progress", bar, { ...query, part: "label" })
+			kids.push(run(label, { ...labelAttrs }))
+		}
 		kids.push(box(on("indeterminate") ? { ...track, waiting: "1" } : track))
 		return { tag: "div", attrs: out, kids, wraps: false }
 	}
-	if (tag === "ts:toggle") {
+
+	if (primitive === "toggle") {
 		const checkbox = a.style === "checkbox"
-		const words = box({ axis: "column", gap: "4", grow: "1", shrink: "1" }, [
-			run(a.label ?? "", { ...roles.body, weight: "500", color: p.text, wrap: "1" }),
-			...(a.description
-				? [run(a.description, { ...roles.caption, weight: "400", color: p.muted, wrap: "1" })]
-				: []),
+		const states = [
+			...(on("checked") ? (["selected"] as const) : []),
+			...(a.disabled !== undefined ? (["disabled"] as const) : []),
+		]
+		const query = {
+			options: { style: a.style },
+			flags: activeFlags("indeterminate"),
+			states,
+		}
+		const out = { ...resolveWidgetStyle("toggle", bar, query) }
+		const textAttrs = resolveWidgetStyle("toggle", bar, { ...query, part: "text" })
+		const labelAttrs = resolveWidgetStyle("toggle", bar, { ...query, part: "label" })
+		const descAttrs = resolveWidgetStyle("toggle", bar, { ...query, part: "description" })
+		const words = box({ ...textAttrs, shrink: "1" }, [
+			run(a.label ?? "", { ...labelAttrs, wrap: "1" }),
+			...(a.description ? [run(a.description, { ...descAttrs, wrap: "1" })] : []),
 		])
-		Object.assign(out, { axis: "row", align: "flex-start", gap: checkbox ? "12" : "24" })
 		if (checkbox) {
+			const controlAttrs = resolveWidgetStyle("toggle", bar, { ...query, part: "control" })
+			const boxAttrs = resolveWidgetStyle("toggle", bar, { ...query, part: "box" })
+			const markAttrs = resolveWidgetStyle("toggle", bar, { ...query, part: "mark" })
 			const mark = on("indeterminate") ? "icon-minus" : on("checked") ? "icon-check" : undefined
-			const tick = { width: "18", height: "18", radius: "4", align: "center", justify: "center" }
 			kids.push(
-				box({ height: "24", axis: "row", align: "center" }, [
+				box({ ...controlAttrs, height: controlAttrs.minHeight ?? "24" }, [
 					mark
-						? box({ ...tick, fill: p.accent }, [
-								box({ glyph: mark, width: "16", height: "16", color: p.ink("palette") }),
+						? box({ ...boxAttrs }, [
+								box({
+									glyph: mark,
+									width: markAttrs.width ?? "16",
+									height: markAttrs.height ?? "16",
+									color: boxAttrs.color ?? ink("primary-fg"),
+								}),
 							])
-						: box({ ...tick, border: p.text + "@0.25" }),
+						: box({ ...boxAttrs, border: boxAttrs.ring ?? ink("input") }),
 				]),
 				words,
 			)
 		} else {
 			kids.push(words)
-			// `toggle-track` is Bark's pressed role; the thumb is 18 in a 40 by 24 track.
 			Object.assign(out, {
 				switch: on("checked") ? "on" : "off",
 				switchSize: "40 24 3",
-				switchTrack: p.ink("pressed"),
-				switchEdge: p.line,
+				switchTrack: ink("toggle-track"),
+				switchEdge: ink("toggle-edge"),
 			})
 		}
 		return { tag: "button", attrs: out, kids, wraps: true }
 	}
-	if (tag === "ts:button") {
-		const variant = a.variant ?? "primary"
-		const size = buttonSizes.get(a.size ?? "") ?? regular
-		const selected = on("selected")
-		Object.assign(out, size.type, {
-			axis: "row",
-			align: "center",
-			justify: "center",
-			gap: String(a.size === "toolbar" && variant === "ghost" ? 4 : size.gap),
-			minHeight: String(size.height),
-			radius: on("circle") ? "999" : "8",
-			weight: "500",
-			color: p.text,
-		})
-		pad(out, size.pad)
-		let iconInk = p.muted
-		const solid = (fill: string, ink: string, hover: string) => {
-			Object.assign(out, { fill, color: ink, hover, press: hover })
-			iconInk = ink
-		}
-		const quiet = () => Object.assign(out, { hover: p.key, press: p.key })
-		if (variant === "primary") solid(p.accent, p.ink("palette"), p.accentHover)
-		else if (variant === "danger") solid("#dc2626", "#ffffff", "#000000+#dc2626@0.1")
-		else if (variant === "warning") solid("#fbbf24", "#451a03", "#000000+#fbbf24@0.1")
-		else if (variant === "secondary")
-			Object.assign(out, { fill: p.key, hover: p.keyHover, press: p.keyHover })
-		else if (variant === "tag") {
-			Object.assign(out, roles.caption, { fill: p.key, press: p.keyHover })
-			Object.assign(out, { weight: "400", minHeight: "20", gap: "4", radius: "4" })
-			Object.assign(out, { "padding-left": "7", "padding-right": "5" })
-		} else if (variant === "filter") {
-			Object.assign(out, roles.label, { fill: p.key + "@0.5", border: p.line, weight: "400", gap: "4" })
-			Object.assign(out, { press: p.key, "padding-left": "11", "padding-right": "1" })
-		} else if (variant === "outline" || variant === "dashed") {
-			out.border = p.line
-			quiet()
-			if (variant === "dashed") out.color = p.faint
-		} else if (variant === "chip") {
-			Object.assign(out, roles.label, {
-				color: p.muted,
-				border: p.line,
-				radius: "999",
-				minHeight: "32",
-			})
-			out.gap = "6"
-			pad(out, 15)
-			if (selected)
-				Object.assign(out, { fill: p.accent + "@0.08", border: p.accent + "@0.5", color: p.text })
-			else quiet()
-		} else if (variant === "quiet") {
-			Object.assign(out, roles.caption, { color: p.muted, weight: "600", minHeight: "0", gap: "6" })
-			pad(out, 0)
-		} else quiet()
-		if (variant === "ghost" && on("toggle") && selected) {
-			out.fill = p.key
-			iconInk = p.text
-		}
-		if (variant === "ghost" && on("destructive")) {
-			const danger = p.tone("danger") ?? p.text
-			Object.assign(out, { color: danger, hover: "#ef4444@0.12", press: "#ef4444@0.12" })
-			iconInk = p.glyph("danger")
-			if (selected) out.fill = "#ef4444@0.12"
-		}
+
+	if (primitive === "button") {
 		const loading = on("loading")
-		const label = a.label ?? ""
-		const icon = glyph(a.icon, variant === "quiet" ? 16 : size.icon, iconInk)
+		const hasIconArtwork = a.icon !== undefined && icons.has(a.icon)
 		// A square needs its glyph. A name with no artwork leaves the label to keep the button readable.
-		const bare = (on("iconOnly") || on("compactIconOnly")) && icon !== undefined
-		const spinner = box({ spinner: "1", width: "14", height: "14", color: out.color ?? p.text })
+		const bare = (on("iconOnly") || on("compactIconOnly")) && hasIconArtwork
+		const flags = [...(bare ? ["iconOnly"] : []), ...activeFlags("circle", "toggle", "destructive")]
+		const states = [
+			...(on("selected") ? (["selected"] as const) : []),
+			...(loading ? (["loading"] as const) : []),
+			...(a.disabled !== undefined ? (["disabled"] as const) : []),
+		]
+		const query = {
+			options: { variant: a.variant, size: a.size },
+			flags,
+			states,
+		}
+		const out = { ...resolveWidgetStyle("button", bar, query) }
+		const iconAttrs = resolveWidgetStyle("button", bar, { ...query, part: "icon" })
+		const detailAttrs = resolveWidgetStyle("button", bar, { ...query, part: "detail" })
+		const labelAttrs = resolveWidgetStyle("button", bar, { ...query, part: "label" })
+		const trailingAttrs = resolveWidgetStyle("button", bar, { ...query, part: "trailingIcon" })
+		const removeAttrs = resolveWidgetStyle("button", bar, { ...query, part: "remove" })
+		const iconSize = iconAttrs.width ?? "20"
+		const iconInk = iconAttrs.color ?? out.color ?? ink("muted-fg")
+		const icon = glyph(a.icon, iconSize, iconInk)
+		const label = a.label ?? ""
+		const spinner = box({ spinner: "1", width: "14", height: "14", color: out.color ?? ink("fg") })
 		if (bare) {
-			Object.assign(out, { width: String(size.square), height: String(size.square) })
-			pad(out, 0)
-			kids.push(loading ? spinner : (glyph(a.icon, size.squareIcon, iconInk) ?? icon))
+			if (loading) kids.push(spinner)
+			else if (icon) kids.push(icon)
 		} else {
 			// With no icon to stand in for, the spinner sits over the label, which keeps its room.
 			const over = loading && icon === undefined
@@ -499,21 +378,31 @@ function tessera(tag: string, a: Readonly<Attrs>, p: Palette, inRow: boolean): L
 				)
 			else if (loading) kids.push(spinner)
 			else if (icon) kids.push(icon)
-			if (a.detail && label) kids.push(run(a.detail, { color: p.muted, ...faded }))
-			if (label) kids.push(run(label, variant === "filter" ? { ...faded, weight: "500" } : faded))
-			const trailing = glyph(a.trailingIcon, a.size === "toolbar" ? 14 : 12, p.muted)
+			if (a.detail && label) kids.push(run(a.detail, { ...detailAttrs, ...faded }))
+			if (label) kids.push(run(label, { ...labelAttrs, ...faded }))
+			const trailing = glyph(
+				a.trailingIcon,
+				trailingAttrs.width ?? "12",
+				trailingAttrs.color ?? ink("muted-fg"),
+			)
 			if (trailing) kids.push(trailing)
 			// The mark is pressed on its own; Delete and Backspace on the button do the same.
-			const mark = variant === "tag" ? "10" : "16"
+			const mark = removeAttrs.width ?? "16"
 			if (on("removable"))
 				kids.push({
 					tag: "button",
 					event: "remove",
 					attrs: { width: mark, height: mark, label: "Remove", widgetButton: "1", events: "click" },
-					kids: [box({ glyph: "icon-close", width: mark, height: mark, color: p.muted })],
+					kids: [
+						box({
+							glyph: "icon-close",
+							width: mark,
+							height: mark,
+							color: removeAttrs.color ?? ink("muted-fg"),
+						}),
+					],
 				})
 		}
-		if (loading) out.opacity = "0.7"
 		out.label = cut(a.detail && label ? a.detail + " " + label : label)
 		return { tag: "button", attrs: out, kids, wraps: false }
 	}
@@ -521,14 +410,11 @@ function tessera(tag: string, a: Readonly<Attrs>, p: Palette, inRow: boolean): L
 }
 
 /** A Bark kit part or a plain HTML element, from `packages/mod-ui/src/styles.ts`. */
-function kit(
-	p: Part,
-	palette: Palette,
-	bar: boolean,
-	inside: ReadonlySet<string>,
-	flows: boolean,
-	inRow: boolean,
-): Look {
+function kit(p: Part, bar: boolean, inside: ReadonlySet<string>, flows: boolean, inRow: boolean): Look {
+	const ink = (name: string) => (bar ? "bar-" : "ink-") + name
+	const textColor = ink("text")
+	const lineColor = ink("line")
+	const keyColor = ink("key")
 	const { attrs: a, tag } = p
 	const names = (a.class ?? "").split(" ")
 	const has = (name: string) => names.includes(name)
@@ -550,7 +436,7 @@ function kit(
 		Object.assign(out, { axis: "row", align: "center", justify: "center" })
 		if (menuItem) {
 			// `.bk-menu button`: a plain row in the body font.
-			Object.assign(out, { justify: "start", radius: "6", hover: palette.ink("hover") })
+			Object.assign(out, { justify: "start", radius: "6", hover: ink("hover") })
 			pad(out, 9, 7)
 		} else if (tag === "summary") {
 			Object.assign(out, {
@@ -560,11 +446,11 @@ function kit(
 				size: "12",
 				weight: "550",
 			})
-			Object.assign(out, { hover: palette.ink("hover"), tracking: "0" })
+			Object.assign(out, { hover: ink("hover"), tracking: "0" })
 			pad(out, 8)
 		} else if (has("bk-compact")) {
 			Object.assign(out, { height: "28", grow: "1", gap: "6", radius: "7", size: "12", weight: "600" })
-			Object.assign(out, { numeric: "tabular", tracking: "0", hover: palette.ink("hover") })
+			Object.assign(out, { numeric: "tabular", tracking: "0", hover: ink("hover") })
 			pad(out, 3)
 		} else if (has("bk-switch")) {
 			// `justify-content: space-between`: the track keeps its size at the trailing edge.
@@ -572,25 +458,25 @@ function kit(
 			Object.assign(out, {
 				switch: a["aria-checked"] === "true" ? "on" : "off",
 				switchSize: "30 18 2",
-				switchTrack: palette.line,
+				switchTrack: lineColor,
 			})
 		} else {
 			Object.assign(out, { minHeight: "28", radius: "7", size: "12", weight: "550", tracking: "0" })
 			pad(out, 9, 5)
 			if (has("bk-primary")) {
-				const text = palette.ink("text")
-				const mix = (share: number) => text + "+" + palette.ink("palette") + "@" + share
+				const text = ink("text")
+				const mix = (share: number) => text + "+" + ink("palette") + "@" + share
 				Object.assign(out, {
 					fill: text,
-					color: palette.ink("palette"),
+					color: ink("palette"),
 					hover: mix(0.86),
 					press: mix(0.74),
 				})
 			} else
 				Object.assign(out, {
-					fill: palette.key,
-					hover: palette.ink("hover"),
-					press: palette.ink("pressed"),
+					fill: keyColor,
+					hover: ink("hover"),
+					press: ink("pressed"),
 				})
 		}
 	}
@@ -611,14 +497,13 @@ function kit(
 		// `.bk-button .bk-key`: set off from the label, in a wash of the button's own ink.
 		if (inside.has("bk-button")) {
 			out["margin-left"] = "7"
-			if (!own?.background)
-				out.fill = (inside.has("bk-primary") ? palette.ink("palette") : palette.text) + "@0.15"
+			if (!own?.background) out.fill = (inside.has("bk-primary") ? ink("palette") : textColor) + "@0.15"
 		}
 	}
-	if (has("bk-actions")) out.ruleTop = palette.line
+	if (has("bk-actions")) out.ruleTop = lineColor
 	if (has("bk-field")) Object.assign(out, { minHeight: "28", justify: "center" })
 	if (tag === "hr") {
-		Object.assign(out, { height: "1", fill: palette.line })
+		Object.assign(out, { height: "1", fill: lineColor })
 		out["margin-top"] = out["margin-bottom"] = "2"
 	}
 	if (tag === "input" || tag === "textarea") {
@@ -655,7 +540,6 @@ const events = ["click", "pointerenter", "pointerleave", "input", "blur", "keydo
 /** One element of a mod's tree as native attributes. `inside` holds the classes of its ancestors. */
 function appearance(p: Part, scope: Scope, bar: boolean, inside: ReadonlySet<string>, flows: boolean): Look {
 	const { attrs: a, tag } = p
-	const colors = palette(bar)
 	if (tag === "#text") {
 		const attrs: Attrs = {}
 		for (const name of inherited) if (scope.attrs[name]) attrs[name] = scope.attrs[name]
@@ -663,7 +547,7 @@ function appearance(p: Part, scope: Scope, bar: boolean, inside: ReadonlySet<str
 		return { tag: "text", attrs, kids: [], wraps: scope.wraps }
 	}
 	const inRow = scope.attrs.axis === "row"
-	const look = tessera(tag, a, colors, inRow) ?? kit(p, colors, bar, inside, flows, inRow)
+	const look = tessera(tag, a, bar, inRow) ?? kit(p, bar, inside, flows, inRow)
 	const out = look.attrs
 	const pressable = look.tag === "button"
 	for (const name of inherited)
@@ -843,7 +727,13 @@ export function attachWidget(from: string | Launch, owner: Node, browser: Browse
 		focus(expanded ? buttons()[0] : parts.find((p) => p.tag === "summary"))
 	}
 	const base = (): Scope => ({
-		attrs: { size: "13", weight: "400", leading: "1.35", tracking: "0", color: palette(bar()).text },
+		attrs: {
+			size: "13",
+			weight: "400",
+			leading: "1.35",
+			tracking: "0",
+			color: resolveWidgetColor("fg", bar()),
+		},
 		wraps: true,
 	})
 	function place(
@@ -895,7 +785,9 @@ export function attachWidget(from: string | Launch, owner: Node, browser: Browse
 		if (message !== undefined) {
 			// The web's words stand as the web sets them, in the widget's own text. The host's are a note.
 			const look: Attrs =
-				message === BROKEN ? { wrap: "1" } : { size: "12", color: palette(bar()).muted }
+				message === BROKEN
+					? { wrap: "1" }
+					: { size: "12", color: resolveWidgetColor("muted-fg", bar()) }
 			place("notice", "text", { ...start.attrs, ...look, title: message }, root, message)
 		}
 		const scopes = new Map<number, Scope>()
@@ -916,7 +808,7 @@ export function attachWidget(from: string | Launch, owner: Node, browser: Browse
 					actions: "1",
 					pin: numberRow("pin", [null, null, 0, SUMMARY_HEIGHT + 6]),
 					width: "205",
-					border: palette(bar()).line,
+					border: resolveWidgetColor("border", bar()),
 					lift: "1",
 					scroll: "1",
 					maxHeight: String(Math.max(60, (Number.isFinite(room) ? room : 420) - 60)),

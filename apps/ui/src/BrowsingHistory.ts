@@ -369,6 +369,7 @@ export const BrowsingHistory = HistoryDef.make({
 		const hasFilter =
 			model.query.text !== "" || model.start.text !== "" || model.end.text !== "" || model.hidden
 		return h.sheet
+			.styleSurface("palette")
 			.open(open)
 			.chrome("none")
 			.placement("top")
@@ -399,6 +400,7 @@ export const BrowsingHistory = HistoryDef.make({
 						.on("change", (edit) => BrowsingHistoryMessage.ChangedQuery(edit))
 						.on("key", ({ chord }) => BrowsingHistoryMessage.PressedKey({ chord })),
 					h.stack
+						.styleRole("palette.band")
 						.axis("horizontal")
 						.align("center")
 						.children(
@@ -443,6 +445,7 @@ export const BrowsingHistory = HistoryDef.make({
 									)
 									.actions(
 										h.button
+											.styleRole("palette.bannerAction")
 											.variant("secondary")
 											.label("Reload history")
 											.on("press", () => BrowsingHistoryMessage.ClickedRetry()),
@@ -473,10 +476,11 @@ export const BrowsingHistory = HistoryDef.make({
 											),
 										),
 					h.stack
+						.styleRole("palette.band")
 						.axis("horizontal")
 						.align("center")
 						.children(
-							h.text.tone("muted").children(visitCount(page)),
+							h.text.styleRole("palette.bandText").tone("muted").children(visitCount(page)),
 							h.button
 								.variant("secondary")
 								.disabled(offset === 0)

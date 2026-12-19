@@ -1,32 +1,21 @@
 /**
- * Rune styles for Tessera Settings screens and controls (`ts:scroll`, `ts:section`, `ts:frame`,
- * `ts:property`, `ts:toggle` switch, `ts:select`, `ts:slider`, `ts:button`, `ts:badge`, `ts:grid`,
- * `bark.mark`, `bark.tile`, `bark.profileMark`, `bark.themeSwatch`, `bark.windowPreview`).
- * Called from `TesseraStyles.ts` for nodes inside Settings (or a Settings sheet).
+ * Rune styles for Tessera Settings screens and controls (`surface: "settings"`),
+ * resolved declaratively from `BarkDesign.ts` via `resolveForRune`, `resolveRole`, and `resolveExtension`.
+ * Only viewport-responsive frame dimensions and live `BrowserState`-driven values (theme backdrops,
+ * grain, slider ranges, select option lists, tab indicator shift) are computed dynamically here.
  */
 import { backdropOf, type BrowserState } from "@bark/protocol"
+import type { State } from "@mapletechlabs/tessera/style"
 import { grainOpacity, shownTheme } from "../theme.ts"
+import { resolveExtension, resolveForRune, resolveRole } from "./BarkDesign.ts"
 import type { Node } from "./Host.ts"
-import { backdropPaint, nativeStyle, type ShellStyle } from "./Styles.ts"
+import { backdropPaint } from "./Styles.ts"
 import { numberRow } from "./Wire.ts"
 
 type Size = { width: number; height: number }
 type Attributes = Record<string, string>
 
-export const SIDES = ["top", "right", "bottom", "left"] as const
-export const BOX = [
-	"axis",
-	"align",
-	"justify",
-	"gap",
-	"width",
-	"height",
-	"radius",
-	"fill",
-	"hover",
-	"press",
-	"grow",
-]
+const SURFACE = "settings"
 
 const between = (low: number, value: number, high: number) => Math.max(low, Math.min(value, high))
 
@@ -53,21 +42,7 @@ export const settingsFrame = (w: number, h: number) => {
 
 const ROW_HEIGHT = 40
 const ROW_GAP = 2
-
-const tag = (n: Node | undefined) => n?.attrs.get("data-ts")
-const part = (n: Node | undefined) => n?.attrs.get("data-ts-part")
-const option = (n: Node | undefined, name: string) => n?.attrs.get(`data-${name}`)
-const partOf = (n: Node | undefined, name: string, owner: string) =>
-	n !== undefined && part(n) === name && tag(n.parent) === owner
-
-const SURFACE = "ink-palette+#ffffff@0.4|ink-palette+#ffffff@0.95"
 const DIVIDER = "ink-text@0.09"
-export const CARD = { fill: SURFACE, border: DIVIDER, shadows: "0 1 2 0 #00000008" } satisfies Attributes
-const CONTROL = "ink-palette+#ffffff@0.2|#ffffff1a"
-const CONTROL_SHADOW = "0 0 0 1 ink-line;0 1 3 0 #00000014"
-const CONTROL_HOVER = { hoverFill: "ink-key" } satisfies Attributes
-const FOCUS = numberRow("focusRing", [2, 2], "ink-muted")
-const FIELD_FOCUS = numberRow("focusRing", [2, 0])
 const SELECT_FACE = [12, 20, 6] as const
 
 const TILES = new Map<string, readonly [string, string]>([
@@ -86,244 +61,20 @@ const TILES = new Map<string, readonly [string, string]>([
 	["teal", ["#6ee7f0", "#0ea5b7"]],
 ])
 
+const tag = (n: Node | undefined) => n?.attrs.get("data-ts")
+const part = (n: Node | undefined) => n?.attrs.get("data-ts-part")
+const option = (n: Node | undefined, name: string) => n?.attrs.get(`data-${name}`)
+const roleOf = (n: Node | undefined) => n?.attrs.get("data-ts-role")
+const partOf = (n: Node | undefined, name: string, owner: string) =>
+	n !== undefined && part(n) === name && tag(n.parent) === owner
+
 const themeColumns = (content: number) => Math.max(1, Math.floor((content + 14) / (96 + 14)))
 const columnsOf = (width: number, least: number) => Math.max(1, Math.floor((width + 8) / (least + 8)))
-const SELECTION_RING = (gap: string) => `0 0 0 2 ${gap};0 0 0 4 ink-text`
-
-const look = (style: ShellStyle, extra: Attributes = {}): Attributes => ({
-	...nativeStyle(style, false),
-	...extra,
-})
-
-const S = {
-	page: look({ expand: true }, { scroll: "1", scrollMargin: "8", scrollBar: "1" }),
-	groupTitle: look({ margin: [0, 0, 9, 0], size: 14, weight: 650, tracking: -0.21 }),
-	card: look({ radius: 15, padding: 1 }, CARD),
-	row: look({ layout: "row", gap: 16, margin: [0, 16, 0, 16], inset: [12, 0, 12, 0] }, { minHeight: "52" }),
-	rowText: look({ gap: 3, expand: true }),
-	rowLabel: look({ size: 13.5, weight: 500, tracking: -0.135 }),
-	rowDetail: look({ foreground: "muted", size: 12.5, weight: 400, leading: 1.4 }),
-	rowControl: look({ layout: "row", gap: 10 }),
-	intro: look({ margin: [0, 0, 16, 0], foreground: "muted", size: 13, weight: 400, leading: 1.5 }),
-	button: look(
-		{
-			layout: "row",
-			justify: "center",
-			height: 30,
-			inset: [0, 12, 0, 12],
-			radius: 9,
-			foreground: "text",
-			size: 12.5,
-		},
-		{ fill: CONTROL, shadows: CONTROL_SHADOW, ...CONTROL_HOVER, pressScale: "0.96", focusRing: FOCUS },
-	),
-	iconButton: look(
-		{
-			layout: "row",
-			justify: "center",
-			width: 30,
-			height: 30,
-			radius: 9,
-			foreground: "muted",
-			hover: "line",
-		},
-		{ pressScale: "0.96", focusRing: FOCUS, anchor: "1" },
-	),
-	switchTrack: look(
-		{ layout: "row", width: 36, height: 21, radius: 10.5, padding: 2 },
-		{ fill: "#00000029|#ffffff2e", focusRing: FOCUS },
-	),
-	switchKnob: look(
-		{ width: 17, height: 17, radius: 8.5 },
-		{ fill: "#ffffff", shadows: "0 1 2 0 #00000040" },
-	),
-	slider: look({ layout: "row", gap: 8 }),
-	sliderValue: look(
-		{ layout: "row", justify: "end", foreground: "muted", size: 12.5, numeric: "tabular" },
-		{ minWidth: "40.5" },
-	),
-	badge: look({ layout: "row", gap: 5, foreground: "muted", size: 12 }),
-	aboutMark: look(
-		{ width: 48, height: 48, radius: 12, align: "center", justify: "center" },
-		{ fill: "cedar", color: "#ffffff" },
-	),
-	navMark: look(
-		{ width: 34, height: 34, radius: 10, align: "center", justify: "center" },
-		{
-			linear: "145 amber 0 cedar 0.7",
-			shadows: "0 1 0 0 #ffffff59 inset;0 2 6 0 cedar-deep@0.3",
-		},
-	),
-	tile: look(
-		{ width: 28, height: 28, radius: 8, align: "center", justify: "center" },
-		{
-			color: "#ffffff",
-			shadows: "0 1 0 0 #ffffff4d inset;0 -1 0 0 #0000001f inset;0 1 2 0 #0000002e",
-		},
-	),
-	profileIcon: look({
-		width: 32,
-		height: 32,
-		radius: 9,
-		align: "center",
-		justify: "center",
-		background: "card",
-		shadow: "card",
-		size: 16,
-	}),
-	storeField: look(
-		{
-			layout: "row",
-			gap: 8,
-			margin: [14, 0, 0, 0],
-			inset: [4, 4, 4, 12],
-			radius: 11,
-			foreground: "muted",
-		},
-		{ fill: "ink-key", focusRing: FIELD_FOCUS },
-	),
-	note: look({ margin: [8, 2, 0, 2], foreground: "muted", size: 12 }),
-	empty: look(
-		{ inset: [21, 17, 21, 17], radius: 14, align: "center", foreground: "muted", size: 13 },
-		{ dash: "1 ink-text@0.2 4 3" },
-	),
-	track: look({ layout: "row", gap: 2, padding: 3, radius: 10, background: "key" }),
-	segment: look(
-		{
-			layout: "row",
-			justify: "center",
-			gap: 5,
-			height: 26,
-			inset: [0, 10, 0, 10],
-			radius: 7,
-			foreground: "muted",
-			size: 12,
-		},
-		{ hoverGroup: "1", focusRing: FOCUS },
-	),
-	segmentOn: look({ background: "card", shadow: "card", foreground: "text" }),
-	appIcons: look({ inset: [11, 8, 10, 8] }, { ruleTop: "ink-line", gap: "2" }),
-	appIcon: look({
-		layout: "column",
-		align: "center",
-		gap: 5,
-		inset: [8, 2, 6, 2],
-		radius: 10,
-		foreground: "muted",
-		hover: "hover",
-	}),
-	appIconPicture: look({ width: 52, height: 52 }),
-	appIconCheck: look(
-		{
-			background: "text",
-			foreground: "palette",
-			width: 18,
-			height: 18,
-			radius: 9,
-			align: "center",
-			justify: "center",
-		},
-		{ absolute: "1", left: "35", top: "35", shadows: "0 0 0 2 ink-palette", order: "1" },
-	),
-	appIconName: look({ size: 11.5, margin: [0, -8, 0, -8] }),
-	appIconHero: look({ width: 64, height: 64, margin: [-4, 0, -4, 0] }),
-	themeDelete: look(
-		{ width: 20, height: 20, radius: 10, align: "center", justify: "center" },
-		{ pin: numberRow("pin", [null, 4, 4, null]), fill: "#00000094", color: "#ffffff", reveal: "1" },
-	),
-	kbd: look(
-		{
-			layout: "row",
-			justify: "center",
-			height: 22,
-			inset: [0, 5, 0, 5],
-			radius: 6,
-			size: 12,
-			weight: 500,
-			numeric: "tabular",
-		},
-		{
-			minWidth: "22",
-			fill: "ink-text@0.04",
-			color: "ink-muted",
-			ring: "ink-line",
-			ringWidth: "1",
-			lip: "ink-line",
-		},
-	),
-	measure: look({ foreground: "muted", size: 12.5, numeric: "tabular" }),
-	windowPreview: look({ height: 54, radius: 9 }),
-	windowPage: look(
-		{ radius: 4 },
-		{ fill: "surface", shadows: `0 1 3 0 #0000001f;0 0 0 1 ${DIVIDER} inset` },
-	),
-	windowTabs: look(
-		{ width: 16, height: 3, radius: 1.5 },
-		{
-			fill: "ink-muted",
-			opacity: "0.55",
-			shadows: "0 7 0 0 ink-muted;0 14 0 0 ink-muted;0 21 0 0 ink-muted",
-		},
-	),
-	windowAddress: look({ height: 5, radius: 2.5 }, { fill: "ink-text", opacity: "0.76" }),
-}
-
-/** Whether `n` sits inside a Settings sheet (`ts:sheet[data-fill]`) or a standalone Settings page (`ts:scroll[data-inset=page]`). */
-export const inSettingsPage = (n: Node): boolean => {
-	for (let up: Node | undefined = n; up !== undefined; up = up.parent)
-		if (
-			(tag(up) === "sheet" && option(up, "fill") !== undefined) ||
-			(tag(up) === "scroll" && option(up, "inset") === "page")
-		)
-			return true
-	return false
-}
 
 const choicesOf = (select: Node) => {
 	const options = select.children.filter((child) => child.tag === "option")
 	const value = select.attrs.get("value")
 	return { options, chosen: options.find((each) => each.attrs.get("value") === value) ?? options[0] }
-}
-
-const resetControl = (n: Node, a: Attributes) => {
-	if (n.tag === "button" || n.tag === "select" || n.tag === "input") {
-		for (const key of BOX) delete a[key]
-		for (const side of SIDES) delete a["padding-" + side]
-	}
-}
-
-/** Styles text nodes inside a Tessera Settings page. */
-export function tesseraSettingsText(n: Node, a: Attributes): boolean {
-	if (!inSettingsPage(n)) return false
-	if (
-		(part(n.parent) === "description" &&
-			part(n.parent?.parent) === "text" &&
-			tag(n.parent?.parent?.parent) === "property") ||
-		(tag(n.parent) === "text" &&
-			(tag(n.parent?.parent) === "scroll" || partOf(n.parent?.parent, "content", "section")))
-	) {
-		a.wrap = "1"
-		a.pretty = "wrap"
-	} else if (
-		(part(n.parent) === "label" &&
-			part(n.parent?.parent) === "text" &&
-			tag(n.parent?.parent?.parent) === "property") ||
-		tag(n.parent) === "banner" ||
-		partOf(n.parent, "description", "banner") ||
-		tag(n.parent) === "emptyState" ||
-		partOf(n.parent, "title", "emptyState") ||
-		partOf(n.parent, "description", "emptyState")
-	) {
-		a.wrap = "1"
-	}
-	if (
-		tag(n.parent) === "emptyState" ||
-		partOf(n.parent, "title", "emptyState") ||
-		partOf(n.parent, "description", "emptyState")
-	)
-		a.centerText = "1"
-	if (part(n.parent) === "choice" && option(n.parent, "selected") === undefined) a.hoverColor = "ink-text"
-	return true
 }
 
 const themed = (backdrop: Parameters<typeof backdropPaint>[0], strength = 1): Attributes => ({
@@ -332,153 +83,208 @@ const themed = (backdrop: Parameters<typeof backdropPaint>[0], strength = 1): At
 	backdrop: String(strength),
 })
 
-/** Styles Tessera nodes inside the Settings sheet (`ts:sheet[width=wide]`) and Settings pages (`ts:scroll[inset=page]`). */
+/** Whether `n` sits inside the Settings surface (`styleSurface("settings")`). */
+export const inSettingsPage = (n: Node): boolean => n.style?.surface === SURFACE
+
+/** Styles text nodes inside a Tessera Settings page. */
+export function tesseraSettingsText(n: Node, a: Attributes): boolean {
+	if (n.style?.surface !== SURFACE) return false
+	const parent = n.parent
+	if (
+		(part(parent) === "description" &&
+			part(parent?.parent) === "text" &&
+			tag(parent?.parent?.parent) === "property") ||
+		roleOf(parent) === "settings.intro" ||
+		(tag(parent) === "text" &&
+			(roleOf(parent?.parent) === "settings.page" || partOf(parent?.parent, "content", "section")))
+	) {
+		a.wrap = "1"
+		a.pretty = "wrap"
+	} else if (
+		(part(parent) === "label" &&
+			part(parent?.parent) === "text" &&
+			tag(parent?.parent?.parent) === "property") ||
+		tag(parent) === "banner" ||
+		partOf(parent, "description", "banner") ||
+		tag(parent) === "emptyState" ||
+		partOf(parent, "title", "emptyState") ||
+		partOf(parent, "description", "emptyState")
+	) {
+		a.wrap = "1"
+	}
+	if (
+		tag(parent) === "emptyState" ||
+		partOf(parent, "title", "emptyState") ||
+		partOf(parent, "description", "emptyState")
+	)
+		a.centerText = "1"
+	if (part(parent) === "choice" && option(parent, "selected") === undefined) a.hoverColor = "ink-text"
+	return true
+}
+
+/** Styles Tessera nodes inside the Settings sheet & standalone Settings pages (`surface: "settings"`). */
 export function tesseraSettingsStyle(
 	n: Node,
 	a: Attributes,
 	{ width: w, height: h }: Size,
 	state: BrowserState | null,
-) {
-	if (!inSettingsPage(n)) return false
+): boolean {
+	if (n.style?.surface !== SURFACE) return false
 	const t = tag(n)
 	const p = part(n)
+	const role = roleOf(n)
 	const frame = settingsFrame(w, h)
 
-	// Settings outer sheet backdrop & wide panel
+	// 1. Settings sheet backdrop & panel (dynamic responsive frame over declarative recipe)
 	if (partOf(n, "backdrop", "sheet")) {
-		Object.assign(a, {
-			absolute: "1",
-			left: "0",
-			top: "0",
-			width: "100%",
-			height: "100%",
-			fill: "scrim",
-			surfaceMotion: "scrim",
-		})
+		Object.assign(a, resolveForRune({ target: "sheet", part: "backdrop", surface: SURFACE }))
 		return true
 	}
 	if (partOf(n, "panel", "sheet")) {
-		for (const side of SIDES) delete a["padding-" + side]
-		Object.assign(
-			a,
-			look(
-				{
-					layout: "row",
-					align: "stretch",
-					width: frame.width,
-					height: frame.height,
-					radius: 22,
-					background: "palette",
-					shadow: "palette",
-				},
-				{
-					panel: "1",
-					clip: "1",
-					gap: "0",
-					absolute: "1",
-					left: String((w - frame.width) / 2),
-					top: String((h - frame.height) / 2),
-					surfaceMotion: "sheet",
-				},
-			),
-		)
+		Object.assign(a, resolveForRune({ target: "sheet", part: "panel", surface: SURFACE }), {
+			width: String(frame.width),
+			height: String(frame.height),
+			absolute: "1",
+			left: String((w - frame.width) / 2),
+			top: String((h - frame.height) / 2),
+		})
 		return true
 	}
 
-	// Root horizontal split inside Settings panel (`Nav` + `Panel`)
-	if (t === "stack" && part(n.parent) === "panel" && tag(n.parent?.parent) === "sheet") {
-		Object.assign(a, { axis: "row", align: "stretch", gap: "0", width: "100%", height: "100%" })
-		return true
-	}
-
-	// Settings left navigation scroll column (`ts:scroll[inset=none]`)
-	if (t === "scroll" && option(n, "inset") !== "page") {
-		Object.assign(a, look({ width: frame.nav, inset: [0, 13, 12, 12] }, { scroll: "1", scrollBar: "1" }))
-		if (state) {
-			const { backdrop } = shownTheme(state)
-			Object.assign(a, themed(backdrop, 0.4), {
-				grain: String(grainOpacity(backdrop.grain)),
-				grainTile: "120",
-			})
+	// 2. Semantic Settings roles (eliminating all parent?.parent?.parent?.parent DOM forensics)
+	if (role !== undefined && role !== "settings.windowPreviewGroup") {
+		if (role === "settings.nav") {
+			Object.assign(a, resolveRole(role, { surface: SURFACE }), { width: String(frame.nav) })
+			if (state) {
+				const { backdrop } = shownTheme(state)
+				Object.assign(a, themed(backdrop, 0.4), {
+					grain: String(grainOpacity(backdrop.grain)),
+					grainTile: "120",
+				})
+			}
+			return true
 		}
+		if (role === "settings.navHeader") {
+			Object.assign(a, resolveRole(role, { surface: SURFACE }), { height: String(frame.header) })
+			if (frame.compact) {
+				delete a["padding-left"]
+				delete a["padding-right"]
+				a.justify = "center"
+			}
+			return true
+		}
+		if (role === "settings.navTitle") {
+			if (frame.compact) a.hidden = "1"
+			else Object.assign(a, resolveRole(role, { surface: SURFACE }))
+			return true
+		}
+		if (role === "settings.panel") {
+			Object.assign(a, resolveRole(role, { surface: SURFACE }), {
+				before: numberRow("before", [-1, 0, null, 0, 1, null, null], DIVIDER),
+			})
+			return true
+		}
+		if (role === "settings.panelHeader") {
+			Object.assign(a, resolveRole(role, { surface: SURFACE }), {
+				height: String(frame.header),
+				"padding-left": String(frame.gutter),
+				"padding-right": String(frame.gutter - 6),
+			})
+			return true
+		}
+		if (role === "settings.page") {
+			Object.assign(a, resolveRole(role, { surface: SURFACE }), {
+				"padding-left": String(frame.gutter),
+				"padding-right": String(frame.gutter),
+			})
+			return true
+		}
+		if (role === "settings.groupFoot") {
+			Object.assign(
+				a,
+				resolveRole(role, { surface: SURFACE, flags: n.children.length > 1 ? ["split"] : undefined }),
+			)
+			return true
+		}
+		if (role === "settings.cardRow" || role === "settings.cardSubSection") {
+			const subsequent = n.parent?.children[0] !== n
+			Object.assign(
+				a,
+				resolveRole(role, { surface: SURFACE, flags: subsequent ? ["subsequent"] : undefined }),
+			)
+			return true
+		}
+		if (role === "settings.fieldBar") {
+			const inCard = tag(n.parent?.parent) === "frame"
+			Object.assign(
+				a,
+				resolveRole(role, { surface: SURFACE, options: { place: inCard ? "inCard" : "standalone" } }),
+			)
+			return true
+		}
+		if (role === "settings.cardBody") {
+			const density = option(n, "density") === "relaxed" ? "relaxed" : "regular"
+			const align = option(n, "align") === "start" ? "start" : "stretch"
+			Object.assign(a, resolveRole(role, { surface: SURFACE, options: { density, align } }))
+			return true
+		}
+		if (role === "settings.intro") {
+			const inSection = partOf(n.parent, "content", "section")
+			Object.assign(
+				a,
+				resolveRole(role, { surface: SURFACE, flags: inSection ? ["inSection"] : undefined }),
+			)
+			return true
+		}
+		Object.assign(a, resolveRole(role, { surface: SURFACE }))
 		return true
 	}
 
-	// Settings navigation header (`BarkMark` + `Settings` heading)
-	if (t === "stack" && tag(n.parent) === "scroll" && option(n.parent, "inset") !== "page") {
-		Object.assign(
-			a,
-			look(
-				{ layout: "row", gap: 9, inset: frame.compact ? [0, 0, 0, 0] : [0, 8, 0, 8] },
-				{ height: String(frame.header), align: "center" },
-			),
-		)
-		if (frame.compact) a.justify = "center"
-		return true
-	}
-	if (
-		t === "heading" &&
-		tag(n.parent?.parent) === "scroll" &&
-		option(n.parent?.parent, "inset") !== "page"
-	) {
-		if (frame.compact) a.hidden = "1"
-		else Object.assign(a, look({ size: 16, weight: 640, tracking: -0.4 }))
-		return true
-	}
-
-	// Settings navigation vertical tabBar (`ts:tabBar`)
+	// 3. Settings navigation vertical tabBar (`ts:tabBar`)
 	if (t === "tabBar") {
-		Object.assign(a, look({ gap: ROW_GAP, inset: [0, 0, 12, 0] }))
+		Object.assign(a, resolveForRune({ target: "tabBar", surface: SURFACE }))
 		return true
 	}
 	if (partOf(n, "indicator", "tabBar")) {
 		const index = Number(n.attrs.get("data-at") ?? 0)
-		Object.assign(
-			a,
-			look(
-				{ height: ROW_HEIGHT, radius: 11, background: "card", shadow: "card" },
-				{
-					absolute: "1",
-					left: "0",
-					top: "0",
-					width: "100%",
-					inert: "1",
-					shift: "0 " + index * (ROW_HEIGHT + ROW_GAP),
-					shiftMs: "230",
-				},
-			),
-		)
+		Object.assign(a, resolveForRune({ target: "tabBar", part: "indicator", surface: SURFACE }), {
+			shift: "0 " + index * (ROW_HEIGHT + ROW_GAP),
+			shiftMs: "230",
+		})
 		return true
 	}
 	if (partOf(n, "tab", "tabBar")) {
-		resetControl(n, a)
 		const selected = option(n, "selected") !== undefined
 		Object.assign(
 			a,
-			look(
-				{
-					layout: "row",
-					gap: 10,
-					height: ROW_HEIGHT,
-					inset: frame.compact ? [0, 0, 0, 0] : [0, 8, 0, 8],
-					radius: 11,
-					size: 13.5,
-				},
-				{ focusRing: numberRow("focusRing", [1, 1], "ink-muted"), hot: "1" },
-			),
+			resolveForRune({
+				target: "tabBar",
+				part: "tab",
+				surface: SURFACE,
+				states: selected ? ["selected"] : undefined,
+			}),
 		)
-		delete a.fill
-		if (!selected) a.hover = "ink-hover"
-		if (frame.compact) a.justify = "center"
+		if (frame.compact) {
+			delete a["padding-left"]
+			delete a["padding-right"]
+			a.justify = "center"
+		}
 		return true
 	}
 	if (p === "tile" && part(n.parent) === "tab") {
-		Object.assign(a, S.tile)
+		const selected = option(n.parent, "selected") !== undefined
+		Object.assign(
+			a,
+			resolveForRune({
+				target: "tabBar",
+				part: "tile",
+				surface: SURFACE,
+				states: selected ? ["selected"] : undefined,
+			}),
+		)
 		const pair = TILES.get(option(n, "tint") ?? "") ?? ["#9a9aa2", "#5c5c66"]
 		a.linear = `160 ${pair[0]} 0 ${pair[1]} 1`
-		const selected = option(n.parent, "selected") !== undefined
-		Object.assign(a, selected ? { turn: "-4", scale: "1.06" } : { turn: "0", scale: "1" })
-		a.hotPose = numberRow("hotPose", [1.06, -4])
+		if (!selected) Object.assign(a, { turn: "0", scale: "1" })
 		return true
 	}
 	if (n.has("icon") && part(n.parent) === "tile") {
@@ -487,217 +293,106 @@ export function tesseraSettingsStyle(
 	}
 	if (p === "label" && part(n.parent) === "tab") {
 		if (frame.compact) a.hidden = "1"
-		else a.shrink = "1"
+		else Object.assign(a, resolveForRune({ target: "tabBar", part: "label", surface: SURFACE }))
 		return true
 	}
 
-	// Settings navigation profile footer button (`ts:item[style=account]`)
-	if (t === "item" && option(n, "style") === "account") {
-		const tabBarNode = n.parent?.children.find((child) => tag(child) === "tabBar")
-		const rows = tabBarNode?.children.filter((child) => part(child) === "tab").length ?? 0
-		const above = frame.header + rows * ROW_HEIGHT + Math.max(0, rows - 1) * ROW_GAP + 12
-		a["margin-top"] = String(Math.max(0, frame.height - above - 44 - 12))
-		return true
-	}
-	if (partOf(n, "control", "item") && option(n.parent, "style") === "account") {
-		delete a.fill
-		Object.assign(
-			a,
-			look(
-				{
-					layout: "row",
-					gap: 10,
-					inset: frame.compact ? [8, 0, 8, 0] : [8, 8, 8, 8],
-					radius: 11,
-					size: 13.5,
-					hover: "hover",
-				},
-				{ focusRing: FOCUS },
-			),
-		)
-		if (frame.compact) a.justify = "center"
-		return true
-	}
-	if (
-		part(n) === "title" &&
-		part(n.parent) === "control" &&
-		option(n.parent?.parent, "style") === "account"
-	) {
-		if (frame.compact) a.hidden = "1"
-		else a.shrink = "1"
-		return true
-	}
-
-	// Settings right panel container & header
-	if (
-		t === "stack" &&
-		tag(n.parent) === "stack" &&
-		part(n.parent?.parent) === "panel" &&
-		tag(n.parent?.parent?.parent) === "sheet"
-	) {
-		Object.assign(a, {
-			axis: "column",
-			grow: "1",
-			before: numberRow("before", [-1, 0, null, 0, 1, null, null], DIVIDER),
-		})
-		return true
-	}
-	if (
-		t === "stack" &&
-		option(n, "axis") === "horizontal" &&
-		tag(n.parent) === "stack" &&
-		tag(n.parent?.parent) === "stack" &&
-		part(n.parent?.parent?.parent) === "panel"
-	) {
-		Object.assign(
-			a,
-			look(
-				{ layout: "row", justify: "between", inset: [0, frame.gutter - 6, 0, frame.gutter] },
-				{ height: String(frame.header), align: "center" },
-			),
-		)
-		return true
-	}
-	if (
-		t === "heading" &&
-		tag(n.parent) === "stack" &&
-		tag(n.parent?.parent) === "stack" &&
-		tag(n.parent?.parent?.parent) === "stack" &&
-		part(n.parent?.parent?.parent?.parent) === "panel"
-	) {
-		Object.assign(a, look({ size: 22, weight: 650, tracking: -0.55 }))
-		return true
-	}
-	if (
-		t === "button" &&
-		option(n, "circle") !== undefined &&
-		tag(n.parent) === "stack" &&
-		tag(n.parent?.parent) === "stack" &&
-		tag(n.parent?.parent?.parent) === "stack" &&
-		part(n.parent?.parent?.parent?.parent) === "panel"
-	) {
-		resetControl(n, a)
-		Object.assign(
-			a,
-			look(
-				{
-					layout: "row",
-					justify: "center",
-					width: 28,
-					height: 28,
-					radius: 14,
-					foreground: "muted",
-					hover: "line",
-				},
-				{ pressScale: "0.96", focusRing: FOCUS },
-			),
-		)
-		return true
-	}
-
-	if (t === "scroll" && option(n, "inset") === "page") {
-		Object.assign(a, S.page, {
-			"padding-top": "4",
-			"padding-right": String(frame.gutter),
-			"padding-bottom": "28",
-			"padding-left": String(frame.gutter),
-		})
-		return true
-	}
-
-	// Bark mark (About hero or Nav badge)
+	// 4. Custom extensions (`bark.mark`, `bark.tile`, `bark.profileMark`, `bark.themeSwatch`, `bark.windowPreview`)
 	if (p === "barkMark") {
-		const surface = option(n, "surface")
-		if (surface === "about") Object.assign(a, S.aboutMark)
-		else if (surface === "nav") Object.assign(a, S.navMark)
+		const markSurface = option(n, "surface") === "nav" ? "nav" : "about"
+		Object.assign(
+			a,
+			resolveExtension("bark.mark", { surface: SURFACE, options: { surface: markSurface } }),
+		)
 		return true
 	}
 	if (n.has("mark") && part(n.parent) === "barkMark") {
-		const surface = option(n.parent, "surface")
-		const size = surface === "about" ? "34" : "20"
-		Object.assign(a, { width: size, height: size, color: "#ffffff" })
+		const markSurface = option(n.parent, "surface") === "nav" ? "nav" : "about"
+		Object.assign(
+			a,
+			resolveExtension("bark.mark", {
+				surface: SURFACE,
+				part: "glyph",
+				options: { surface: markSurface },
+			}),
+		)
 		return true
 	}
-
-	// Tinted gradient tile (settings nav / mod tiles)
 	if (p === "barkTile") {
-		Object.assign(a, S.tile)
 		const inCatalog =
 			option(n.parent, "ts-slot") === "leading" &&
 			tag(n.parent?.parent?.parent?.parent) === "grid" &&
 			option(n.parent?.parent?.parent?.parent, "density") === "tight"
-		if (inCatalog) Object.assign(a, { width: "34", height: "34", radius: "10" })
-		else if (option(n, "large") !== undefined)
-			Object.assign(a, { width: "44", height: "44", radius: "12" })
-		if (option(n, "letter") !== undefined) Object.assign(a, { size: "14", weight: "700" })
+		const tileSize = inCatalog ? "catalog" : option(n, "large") !== undefined ? "large" : "regular"
+		const flags = option(n, "letter") !== undefined ? ["letter"] : undefined
+		Object.assign(
+			a,
+			resolveExtension("bark.tile", { surface: SURFACE, options: { size: tileSize }, flags }),
+		)
 		const pair = TILES.get(option(n, "tint") ?? "")
 		if (pair) a.linear = `160 ${pair[0]} 0 ${pair[1]} 1`
 		return true
 	}
-	if (n.has("icon") && n.parent !== undefined && part(n.parent) === "barkTile") {
+	if (n.has("icon") && part(n.parent) === "barkTile") {
 		const tile = n.parent
 		const inCatalog =
-			option(tile.parent, "ts-slot") === "leading" &&
-			tag(tile.parent?.parent?.parent?.parent) === "grid" &&
-			option(tile.parent?.parent?.parent?.parent, "density") === "tight"
-		if (inCatalog) Object.assign(a, { width: "20", height: "20", color: "#ffffff" })
-		else if (option(tile, "large") !== undefined)
-			Object.assign(a, { width: "24", height: "24", color: "#ffffff" })
-		else Object.assign(a, { color: "#ffffff" })
+			option(tile?.parent, "ts-slot") === "leading" &&
+			tag(tile?.parent?.parent?.parent?.parent) === "grid" &&
+			option(tile?.parent?.parent?.parent?.parent, "density") === "tight"
+		const tileSize = inCatalog ? "catalog" : option(tile, "large") !== undefined ? "large" : "regular"
+		Object.assign(
+			a,
+			resolveExtension("bark.tile", { surface: SURFACE, part: "icon", options: { size: tileSize } }),
+		)
 		return true
 	}
-
-	// Profile mark in Profiles page or Settings nav footer
 	if (p === "profileMark") {
 		const inNav = option(n.parent?.parent?.parent, "style") === "account"
+		Object.assign(
+			a,
+			resolveExtension("bark.profileMark", {
+				surface: SURFACE,
+				options: { place: inNav ? "nav" : "row" },
+			}),
+		)
 		if (inNav) {
-			Object.assign(
-				a,
-				look(
-					{ width: 28, height: 28, radius: 14, align: "center", justify: "center", size: 14 },
-					{ shadows: `0 0 0 1 ${DIVIDER} inset` },
-				),
-			)
 			if (state) Object.assign(a, themed(shownTheme(state).backdrop))
 		} else {
-			Object.assign(a, S.profileIcon)
 			const id = n.attrs.get("data-theme")
 			const theme = id ? state?.themes.find((each) => each.id === id) : undefined
-			if (theme && state)
-				Object.assign(a, backdropPaint(backdropOf(theme, state.appearance)), {
-					flat: "1",
-					backdrop: "1",
-				})
+			if (theme && state) Object.assign(a, themed(backdropOf(theme, state.appearance)))
 		}
 		return true
 	}
-	if (n.has("profile-glyph") && part(n.parent) === "profileMark") {
-		if (option(n.parent?.parent?.parent?.parent, "style") === "account") a.color = "ink-text"
+	if ((n.has("profile-glyph") || n.has("profile-emoji")) && part(n.parent) === "profileMark") {
+		const inNav = option(n.parent?.parent?.parent?.parent, "style") === "account"
+		if (inNav) {
+			Object.assign(
+				a,
+				resolveExtension("bark.profileMark", {
+					surface: SURFACE,
+					part: n.has("profile-glyph") ? "glyph" : "emoji",
+					options: { place: "nav" },
+				}),
+			)
+		}
 		return true
 	}
-	if (n.has("profile-emoji") && part(n.parent) === "profileMark") {
-		if (option(n.parent?.parent?.parent?.parent, "style") === "account")
-			Object.assign(a, look({ size: 14, leading: 1 }))
-		return true
-	}
-
-	// Theme swatch
 	if (p === "themeSwatch") {
 		const columns = themeColumns(frame.content)
-		Object.assign(a, {
-			radius: "9",
-			height: String(((frame.content - (columns - 1) * 14) / columns) * 0.625),
-			ring: "#00000024|#ffffff2e",
-			ringWidth: "0.5",
-			hoverScale: "1.03",
-		})
+		const selected = option(n.parent?.parent?.parent, "selected") !== undefined
+		Object.assign(
+			a,
+			resolveExtension("bark.themeSwatch", {
+				surface: SURFACE,
+				states: selected ? ["selected"] : undefined,
+			}),
+			{ height: String(((frame.content - (columns - 1) * 14) / columns) * 0.625) },
+		)
 		const id = n.attrs.get("data-theme")
 		const theme = id ? state?.themes.find((each) => each.id === id) : undefined
-		if (theme && state)
-			Object.assign(a, backdropPaint(backdropOf(theme, state.appearance)), { flat: "1", backdrop: "1" })
-		const item = n.parent?.parent?.parent
-		if (option(item, "selected") !== undefined) a.shadows = SELECTION_RING("ink-palette")
-		else
+		if (theme && state) Object.assign(a, themed(backdropOf(theme, state.appearance)))
+		if (!selected) {
 			a.after = numberRow(
 				"after",
 				[0, 0, 0, 0, null, null, 9],
@@ -705,187 +400,25 @@ export function tesseraSettingsStyle(
 				"0.5",
 				"#00000024|#ffffff2e",
 			)
-		return true
-	}
-
-	// Grids: theme swatches (regular), Bark Store mod catalog (tight), popular extensions (relaxed)
-	if (t === "grid") {
-		const density = option(n, "density")
-		if (density === "tight")
-			Object.assign(a, {
-				columns: String(Math.max(1, Math.min(columnsOf(frame.content, 224), n.children.length))),
-				gap: "8",
-			})
-		else if (density === "relaxed")
-			Object.assign(a, { columns: String(columnsOf(frame.content, 230)), gap: "8" })
-		else Object.assign(a, { columns: String(themeColumns(frame.content)), gap: "14" })
-		return true
-	}
-	if (t === "item" && tag(n.parent) === "grid") {
-		const index = n.parent?.children.indexOf(n) ?? 0
-		const catalog = option(n.parent, "density") === "tight"
-		Object.assign(a, { axis: "column", hoverGroup: "1", shrink: "1" })
-		if (!catalog && index >= themeColumns(frame.content)) a["margin-top"] = "2"
-		return true
-	}
-	if (partOf(n, "control", "item") && tag(n.parent?.parent) === "grid") {
-		delete a.fill
-		if (option(n.parent?.parent, "density") === "tight") {
-			Object.assign(a, {
-				axis: "row",
-				align: "flex-start",
-				gap: "10",
-				"padding-top": "10",
-				"padding-right": "11",
-				"padding-bottom": "9",
-				"padding-left": "13",
-				radius: "12",
-				fill: "ink-key",
-				color: "ink-text",
-				hoverFill: "ink-hover",
-				pressFill: "ink-pressed",
-				focusRing: numberRow("focusRing", [2, 1], "ink-accent"),
-			})
-		} else {
-			Object.assign(a, {
-				axis: "column",
-				gap: "6",
-				radius: "9",
-				color: "ink-text",
-				shrink: "1",
-				focusRing: FOCUS,
-			})
-		}
-		return true
-	}
-	if (
-		part(n) === "words" &&
-		part(n.parent) === "control" &&
-		tag(n.parent?.parent?.parent) === "grid" &&
-		option(n.parent?.parent?.parent, "density") === "tight"
-	) {
-		Object.assign(a, { axis: "column", gap: "2", grow: "1", shrink: "1" })
-		return true
-	}
-	if (
-		part(n) === "title" &&
-		(part(n.parent) === "control" || part(n.parent) === "words") &&
-		(tag(n.parent?.parent?.parent) === "grid" || tag(n.parent?.parent?.parent?.parent) === "grid")
-	) {
-		const grid =
-			tag(n.parent?.parent?.parent) === "grid"
-				? n.parent?.parent?.parent
-				: n.parent?.parent?.parent?.parent
-		if (option(grid, "density") === "tight")
-			Object.assign(a, { size: "13", weight: "600", leading: String(18 / 13) })
-		else Object.assign(a, { size: "12", shrink: "1" })
-		return true
-	}
-	if (
-		part(n) === "subtitle" &&
-		part(n.parent) === "words" &&
-		tag(n.parent?.parent?.parent?.parent) === "grid"
-	) {
-		Object.assign(a, S.rowDetail)
-		return true
-	}
-	if (
-		option(n, "ts-slot") === "trailing" &&
-		part(n.parent) === "control" &&
-		tag(n.parent?.parent?.parent) === "grid" &&
-		option(n.parent?.parent?.parent, "density") === "tight"
-	) {
-		const installed = option(n.parent?.parent, "selected") !== undefined
-		Object.assign(a, {
-			width: "23",
-			height: "23",
-			radius: "11.5",
-			align: "center",
-			justify: "center",
-			"margin-top": "-2",
-			color: installed ? "ink-muted" : "ink-text",
-		})
-		if (!installed) Object.assign(a, { fill: "ink-card", groupFill: "ink-accent" })
-		return true
-	}
-	if (
-		t === "icon" &&
-		option(n.parent, "ts-slot") === "trailing" &&
-		tag(n.parent?.parent?.parent?.parent) === "grid"
-	) {
-		const installed = option(n.parent?.parent?.parent, "selected") !== undefined
-		Object.assign(a, { width: "15", height: "15" })
-		if (!installed) a.hoverColor = "ink-palette"
-		return true
-	}
-	if (
-		t === "button" &&
-		option(n.parent, "ts-slot") === "actions" &&
-		tag(n.parent?.parent?.parent?.parent) === "grid"
-	) {
-		resetControl(n, a)
-		Object.assign(a, S.themeDelete)
-		return true
-	}
-	if (n.has("icon") && tag(n.parent) === "button" && option(n.parent?.parent, "ts-slot") === "actions") {
-		Object.assign(a, { width: "12", height: "12", color: "#ffffff" })
-		return true
-	}
-
-	// ChoiceGroup (segmented controls, layout window previews & App Icon card grid)
-	if (t === "choiceGroup") {
-		if (option(n, "style") === "cards") Object.assign(a, { axis: "column" })
-		else Object.assign(a, { axis: "row" })
-		return true
-	}
-	if (partOf(n, "choices", "choiceGroup")) {
-		if (option(n.parent, "style") === "cards") {
-			const hasPreview = n.children.some((c) => c.children.some((g) => part(g) === "windowPreview"))
-			if (hasPreview) Object.assign(a, { axis: "row", gap: "14", padding: "4" })
-			else
-				Object.assign(a, S.appIcons, {
-					columns: String(Math.max(1, Math.floor((frame.content - 16) / 74))),
-				})
-		} else Object.assign(a, S.track)
-		return true
-	}
-	if (part(n) === "choice" && part(n.parent) === "choices") {
-		resetControl(n, a)
-		const cards = option(n.parent?.parent, "style") === "cards"
-		if (cards) {
-			const hasPreview = n.children.some((c) => part(c) === "windowPreview")
-			if (hasPreview) {
-				Object.assign(a, {
-					axis: "column",
-					align: "center",
-					gap: "8",
-					size: "12",
-					color: option(n, "selected") !== undefined ? "ink-text" : "ink-muted",
-					hoverGroup: "1",
-					focusRing: FOCUS,
-				})
-				delete a.fill
-			} else {
-				Object.assign(a, S.appIcon, { shrink: "1" })
-				delete a.fill
-				if (option(n, "selected") !== undefined) a.color = "ink-text"
-			}
-		} else {
-			Object.assign(a, S.segment)
-			if (option(n, "selected") !== undefined) Object.assign(a, S.segmentOn)
-			else delete a.fill
 		}
 		return true
 	}
 	if (p === "windowPreview" && part(n.parent) === "choice") {
 		const tight = frame.content < 520
-		Object.assign(a, S.windowPreview, { width: String(tight ? 74 : 86) })
-		if (option(n.parent, "selected") !== undefined) a.shadows = SELECTION_RING(SURFACE)
-		else {
+		const selected = option(n.parent, "selected") !== undefined
+		Object.assign(
+			a,
+			resolveExtension("bark.windowPreview", {
+				surface: SURFACE,
+				states: selected ? ["selected"] : undefined,
+			}),
+			{ width: String(tight ? 74 : 86) },
+		)
+		if (!selected) {
 			a.after = numberRow("after", [0, 0, 0, 0, null, null, 9], "#00000000", "1", DIVIDER)
 			a.groupBox = numberRow("groupBox", [-2, -2, -2, -2, null, null, 11], "#00000000", "2", "ink-line")
 		}
-		if (state) Object.assign(a, backdropPaint(shownTheme(state).backdrop), { flat: "1", backdrop: "1" })
+		if (state) Object.assign(a, themed(shownTheme(state).backdrop))
 		return true
 	}
 	if (part(n.parent) === "windowPreview") {
@@ -898,468 +431,479 @@ export function tesseraSettingsStyle(
 			if (tall !== undefined) a.height = String(tall)
 		}
 		if (p === "windowPage") {
-			Object.assign(a, S.windowPage)
+			Object.assign(a, resolveExtension("bark.windowPreview", { surface: SURFACE, part: "page" }))
 			at(26, unified ? 15 : 4, width - 30, unified ? 35 : 46)
 		} else if (p === "windowTabs") {
-			Object.assign(a, S.windowTabs)
+			Object.assign(a, resolveExtension("bark.windowPreview", { surface: SURFACE, part: "tabs" }))
 			at(5, 17, 16)
 		} else if (p === "windowAddress") {
-			Object.assign(a, S.windowAddress)
+			Object.assign(a, resolveExtension("bark.windowPreview", { surface: SURFACE, part: "address" }))
 			if (layout === "Sidebar") at(4, 8, 18)
 			else if (unified) at(20, 5, width - 40)
 			else at(32, 8, width - 42)
 		}
 		return true
 	}
-	if (p === "picture" && part(n.parent) === "choice") {
-		Object.assign(a, S.appIconPicture)
-		if (option(n.parent, "selected") !== undefined)
+
+	// 5. Grids & grid/account items (`ts:grid`, `ts:item`)
+	if (t === "grid") {
+		const density = option(n, "density")
+		if (density === "tight") {
 			Object.assign(a, {
-				before: numberRow("before", [0, 0, 0, 0, null, null, 15], "#00000000", "2", "ink-text"),
-				after: numberRow("after", [2, 2, 2, 2, null, null, 13], "#00000000", "2", "ink-palette"),
+				columns: String(Math.max(1, Math.min(columnsOf(frame.content, 224), n.children.length))),
+				gap: "8",
 			})
+		} else if (density === "relaxed") {
+			Object.assign(a, { columns: String(columnsOf(frame.content, 230)), gap: "8" })
+		} else {
+			Object.assign(a, { columns: String(themeColumns(frame.content)), gap: "14" })
+		}
 		return true
 	}
-	if (n.tag === "img" && part(n.parent) === "picture") {
-		Object.assign(a, { width: "52", height: "52" })
-		return true
+	if (t === "item") {
+		if (option(n, "style") === "account") {
+			const tabBarNode = n.parent?.children.find((child) => tag(child) === "tabBar")
+			const rows = tabBarNode?.children.filter((child) => part(child) === "tab").length ?? 0
+			const above = frame.header + rows * ROW_HEIGHT + Math.max(0, rows - 1) * ROW_GAP + 12
+			a["margin-top"] = String(Math.max(0, frame.height - above - 44 - 12))
+			return true
+		}
+		if (tag(n.parent) === "grid") {
+			const catalog = option(n.parent, "density") === "tight"
+			Object.assign(
+				a,
+				resolveForRune({
+					target: "item",
+					surface: SURFACE,
+					options: { style: catalog ? "catalog" : "theme" },
+				}),
+			)
+			const index = n.parent?.children.indexOf(n) ?? 0
+			if (!catalog && index >= themeColumns(frame.content)) a["margin-top"] = "2"
+			return true
+		}
 	}
-	if (p === "check" && part(n.parent) === "picture") {
-		Object.assign(a, S.appIconCheck)
-		return true
+	if (
+		partOf(n, "control", "item") ||
+		part(n.parent) === "control" ||
+		part(n.parent) === "words" ||
+		(t === "icon" && option(n.parent, "ts-slot") === "trailing")
+	) {
+		const owner = findItemOwner(n)
+		if (owner !== undefined) {
+			const itemStyle =
+				option(owner, "style") === "account"
+					? "account"
+					: tag(owner.parent) === "grid" && option(owner.parent, "density") === "tight"
+						? "catalog"
+						: "theme"
+			const states: ReadonlyArray<State> | undefined =
+				option(owner, "selected") !== undefined ? ["selected"] : undefined
+			const itemPart = partOf(n, "control", "item")
+				? "control"
+				: p === "words"
+					? "words"
+					: p === "title"
+						? "title"
+						: p === "subtitle"
+							? "subtitle"
+							: option(n, "ts-slot") === "trailing"
+								? "trailing"
+								: t === "icon" && option(n.parent, "ts-slot") === "trailing"
+									? "trailingIcon"
+									: undefined
+			if (itemPart !== undefined) {
+				if (itemStyle === "account" && itemPart === "title" && frame.compact) {
+					a.hidden = "1"
+					return true
+				}
+				Object.assign(
+					a,
+					resolveForRune({
+						target: "item",
+						part: itemPart,
+						surface: SURFACE,
+						options: { style: itemStyle },
+						states,
+					}),
+				)
+				if (itemStyle === "account" && itemPart === "control" && frame.compact) {
+					delete a["padding-left"]
+					delete a["padding-right"]
+					a.justify = "center"
+				}
+				return true
+			}
+		}
 	}
-	if (n.has("icon") && part(n.parent) === "check") {
-		Object.assign(a, { width: "11", height: "11", color: "ink-palette" })
-		return true
-	}
-	if (p === "name" && part(n.parent) === "choice") {
-		Object.assign(a, S.appIconName)
-		return true
-	}
-	if (t === "image") {
-		Object.assign(a, S.appIconHero)
-		return true
-	}
-	if (p === "shortcut" && tag(n.parent) === "button") {
-		Object.assign(a, { axis: "row", gap: "3" })
-		return true
-	}
-	if (n.tag === "kbd" && part(n.parent) === "shortcut") {
-		Object.assign(a, S.kbd)
+	if (n.has("icon") && tag(n.parent) === "button" && roleOf(n.parent) === "settings.themeDelete") {
+		Object.assign(a, { width: "12", height: "12", color: "#ffffff" })
 		return true
 	}
 
-	// Section (Settings group)
+	// 6. ChoiceGroup (segmented, app icons cards, layout window previews)
+	if (
+		t === "choiceGroup" ||
+		partOf(n, "choices", "choiceGroup") ||
+		(p === "choice" && part(n.parent) === "choices") ||
+		(p === "picture" && part(n.parent) === "choice") ||
+		(n.tag === "img" && part(n.parent) === "picture") ||
+		(p === "check" && part(n.parent) === "picture") ||
+		(n.has("icon") && part(n.parent) === "check") ||
+		(p === "name" && part(n.parent) === "choice")
+	) {
+		const group = findChoiceGroup(n)
+		const style =
+			roleOf(group) === "settings.windowPreviewGroup"
+				? "previews"
+				: option(group, "style") === "cards"
+					? "cards"
+					: "segmented"
+		if (t === "choiceGroup") {
+			Object.assign(a, resolveForRune({ target: "choiceGroup", surface: SURFACE, options: { style } }))
+			return true
+		}
+		if (partOf(n, "choices", "choiceGroup")) {
+			Object.assign(
+				a,
+				resolveForRune({
+					target: "choiceGroup",
+					part: "choices",
+					surface: SURFACE,
+					options: { style },
+				}),
+			)
+			if (style === "cards") {
+				a.columns = String(Math.max(1, Math.floor((frame.content - 16) / 74)))
+			}
+			return true
+		}
+		if (p === "choice") {
+			const selected = option(n, "selected") !== undefined
+			Object.assign(
+				a,
+				resolveForRune({
+					target: "choiceGroup",
+					part: "choice",
+					surface: SURFACE,
+					options: { style },
+					states: selected ? ["selected"] : undefined,
+				}),
+			)
+			return true
+		}
+		if (p === "picture") {
+			Object.assign(
+				a,
+				resolveForRune({
+					target: "choiceGroup",
+					part: "picture",
+					surface: SURFACE,
+					options: { style },
+				}),
+			)
+			if (option(n.parent, "selected") !== undefined) {
+				Object.assign(a, {
+					before: numberRow("before", [0, 0, 0, 0, null, null, 15], "#00000000", "2", "ink-text"),
+					after: numberRow("after", [2, 2, 2, 2, null, null, 13], "#00000000", "2", "ink-palette"),
+				})
+			}
+			return true
+		}
+		const choicePart =
+			n.tag === "img" ? "img" : p === "check" ? "check" : n.has("icon") ? "checkIcon" : "name"
+		Object.assign(
+			a,
+			resolveForRune({ target: "choiceGroup", part: choicePart, surface: SURFACE, options: { style } }),
+		)
+		return true
+	}
+
+	// 7. Section & Card Frame & Property rows
 	if (t === "section") {
-		Object.assign(a, { axis: "column", gap: "0", "margin-bottom": "24" })
+		Object.assign(a, resolveForRune({ target: "section", surface: SURFACE }))
 		return true
 	}
 	if (partOf(n, "title", "section")) {
 		if (n.children.every((c) => c.text === "")) a.hidden = "1"
-		else Object.assign(a, S.groupTitle)
+		else Object.assign(a, resolveForRune({ target: "section", part: "title", surface: SURFACE }))
 		return true
 	}
 	if (partOf(n, "content", "section")) {
-		Object.assign(a, { axis: "column", gap: "0" })
+		Object.assign(a, resolveForRune({ target: "section", part: "content", surface: SURFACE }))
 		return true
 	}
-
-	// Card frame (`surface` defaults to "card" and is omitted from the wire)
 	if (t === "frame" && (option(n, "surface") === undefined || option(n, "surface") === "card")) {
-		if (tag(n.parent) === "grid" && option(n.parent, "density") === "relaxed") {
-			Object.assign(a, S.card, { axis: "row", gap: "10", align: "center", padding: "13" })
-		} else {
-			Object.assign(a, S.card)
-			if (tag(n.parent) === "scroll" || tag(n.parent) === "stack") a.width = "100%"
-		}
+		const fullWidth = tag(n.parent) === "scroll" || tag(n.parent) === "stack"
+		Object.assign(
+			a,
+			resolveForRune({
+				target: "frame",
+				surface: SURFACE,
+				flags: fullWidth ? ["fullWidth"] : undefined,
+			}),
+		)
 		return true
 	}
-
-	// Property row inside a Settings card
 	if (t === "property") {
-		Object.assign(a, S.row, { align: "center" })
-		if (n.parent?.children[0] !== n) Object.assign(a, { ruleTop: DIVIDER, "padding-top": "13" })
+		const subsequent = n.parent?.children[0] !== n
+		Object.assign(
+			a,
+			resolveForRune({
+				target: "property",
+				surface: SURFACE,
+				flags: subsequent ? ["subsequent"] : undefined,
+			}),
+		)
 		return true
 	}
-	if (partOf(n, "text", "property")) {
-		Object.assign(a, S.rowText)
-		return true
-	}
-	if (partOf(n, "label", "property")) {
-		Object.assign(a, S.rowLabel)
-		return true
-	}
-	if (partOf(n, "description", "property")) {
-		Object.assign(a, S.rowDetail)
-		return true
-	}
-	if (partOf(n, "value", "property")) {
-		Object.assign(a, S.rowControl)
+	if (
+		partOf(n, "text", "property") ||
+		partOf(n, "label", "property") ||
+		partOf(n, "description", "property") ||
+		partOf(n, "value", "property")
+	) {
+		Object.assign(a, resolveForRune({ target: "property", part: p, surface: SURFACE }))
 		return true
 	}
 
-	// Switch toggle
+	// 8. Switch toggle
 	if (t === "toggle" && option(n, "style") !== "checkbox") {
-		resetControl(n, a)
-		const on = option(n, "checked") !== undefined
-		Object.assign(a, S.switchTrack)
-		if (on) Object.assign(a, { fill: "ink-accent", justify: "end" })
-		else a.justify = "start"
-		if (option(n, "disabled") !== undefined) a.opacity = "0.45"
+		const states: State[] = []
+		if (option(n, "checked") !== undefined) states.push("checked")
+		if (option(n, "disabled") !== undefined) states.push("disabled")
+		Object.assign(
+			a,
+			resolveForRune({
+				target: "toggle",
+				surface: SURFACE,
+				states: states.length ? states : undefined,
+			}),
+		)
 		return true
 	}
 	if (partOf(n, "knob", "toggle")) {
-		Object.assign(a, S.switchKnob)
+		Object.assign(a, resolveForRune({ target: "toggle", part: "knob", surface: SURFACE }))
 		return true
 	}
 
-	// Buttons in Settings
+	// 9. Buttons & shortcut caps
 	if (t === "button") {
-		resetControl(n, a)
-		const variant = option(n, "variant") ?? "primary"
-		if (option(n, "iconOnly") !== undefined) {
-			Object.assign(a, S.iconButton)
-		} else if (variant === "chip") {
-			Object.assign(
-				a,
-				look(
-					{
-						layout: "row",
-						gap: 3,
-						inset: [2, 6, 2, 6],
-						radius: 6,
-						background: "key",
-						foreground: "muted",
-						size: 11,
-					},
-					{ minHeight: "23", hoverFill: "ink-hover", focusRing: FOCUS },
-				),
-			)
-			if (option(n, "selected") !== undefined) Object.assign(a, { fill: "ink-card", color: "ink-text" })
-		} else {
-			Object.assign(a, S.button)
-			if (n.children.some((c) => c.has("icon"))) a.gap = "7"
-			if (variant === "primary") {
-				Object.assign(a, {
-					fill: "ink-text",
-					color: "ink-palette",
-					hoverFill: "ink-text+ink-palette@0.86",
-				})
-				delete a.shadows
-			} else if (variant === "danger") {
-				Object.assign(a, { fill: "#bf3029", color: "#ffffff", hoverFill: "#a3211b" })
-				delete a.shadows
-			} else if (variant === "ghost") {
-				delete a.fill
-				delete a.shadows
-				Object.assign(a, { color: "ink-muted" })
-			}
-			if (option(n, "destructive") !== undefined) Object.assign(a, { color: "#b32922|#ff9685" })
-		}
-		if (option(n, "disabled") !== undefined || n.attrs.has("disabled")) {
-			a.opacity = "0.46"
-			delete a.hoverFill
-			delete a.pressScale
-		}
+		const variant = option(n, "iconOnly") !== undefined ? "iconOnly" : (option(n, "variant") ?? "primary")
+		const flags =
+			variant !== "iconOnly" && variant !== "chip" && n.children.some((c) => c.has("icon"))
+				? ["hasIcon"]
+				: undefined
+		const states: State[] = []
+		if (option(n, "selected") !== undefined) states.push("selected")
+		if (option(n, "destructive") !== undefined) states.push("destructive")
+		if (option(n, "disabled") !== undefined || n.attrs.has("disabled")) states.push("disabled")
+		Object.assign(
+			a,
+			resolveForRune({
+				target: "button",
+				surface: SURFACE,
+				options: { variant },
+				flags,
+				states: states.length ? states : undefined,
+			}),
+		)
 		return true
 	}
 	if (n.has("icon") && tag(n.parent) === "button") {
-		const variant = option(n.parent, "variant")
-		if (variant === "chip") {
-			Object.assign(a, { width: "12", height: "12" })
-			if (option(n.parent, "selected") === undefined) a.opacity = "0"
-		} else if (option(n.parent, "iconOnly") === undefined) {
-			Object.assign(a, { width: "15", height: "15" })
-		}
+		const variant =
+			option(n.parent, "iconOnly") !== undefined
+				? "iconOnly"
+				: (option(n.parent, "variant") ?? "primary")
+		const states: ReadonlyArray<State> | undefined =
+			option(n.parent, "selected") !== undefined ? ["selected"] : undefined
+		Object.assign(
+			a,
+			resolveForRune({
+				target: "button",
+				part: "icon",
+				surface: SURFACE,
+				options: { variant },
+				states,
+			}),
+		)
+		return true
+	}
+	if (p === "shortcut" && tag(n.parent) === "button") {
+		Object.assign(a, resolveForRune({ target: "button", part: "shortcut", surface: SURFACE }))
+		return true
+	}
+	if (n.tag === "kbd" && part(n.parent) === "shortcut") {
+		Object.assign(a, resolveForRune({ target: "button", part: "kbd", surface: SURFACE }))
 		return true
 	}
 
-	// Native select & its options
+	// 10. Select & options
 	if (t === "select") {
-		resetControl(n, a)
 		const { options, chosen } = choicesOf(n)
-		Object.assign(a, S.button, {
-			select: numberRow("select", [...SELECT_FACE]),
-			chosen: chosen?.children.map((c) => c.text).join("") ?? "",
-			sizer: options.map((each) => each.children.map((c) => c.text).join("")).join("\n"),
-		})
+		const disabled = option(n, "disabled") !== undefined || n.attrs.has("disabled")
+		Object.assign(
+			a,
+			resolveForRune({
+				target: "select",
+				surface: SURFACE,
+				states: disabled ? ["disabled"] : undefined,
+			}),
+			{
+				select: numberRow("select", [...SELECT_FACE]),
+				chosen: chosen?.children.map((c) => c.text).join("") ?? "",
+				sizer: options.map((each) => each.children.map((c) => c.text).join("")).join("\n"),
+			},
+		)
 		if (n.attrs.has("expanded")) a.expanded = "1"
-		if (option(n, "disabled") !== undefined || n.attrs.has("disabled")) {
-			a.opacity = "0.46"
-			delete a.hoverFill
-			delete a.pressScale
-		}
 		return true
 	}
 	if (n.tag === "option" && n.parent && tag(n.parent) === "select") {
 		const selected = choicesOf(n.parent).chosen === n
-		for (const key of BOX) delete a[key]
-		for (const side of SIDES) delete a["padding-" + side]
 		if (n.parent.attrs.has("expanded")) {
-			Object.assign(
-				a,
-				nativeStyle(
-					{
-						layout: "row",
-						height: 28,
-						inset: [0, 8, 0, 26],
-						radius: 7,
-						foreground: "text",
-						size: 13,
-					},
-					false,
-				),
-				{ check: selected ? "1" : "0" },
-			)
-		} else if (!selected) a.hidden = "1"
+			Object.assign(a, resolveForRune({ target: "select", part: "option", surface: SURFACE }), {
+				check: selected ? "1" : "0",
+			})
+		} else if (!selected) {
+			a.hidden = "1"
+		}
 		Object.assign(a, { option: "1", label: n.label() })
 		return true
 	}
 
-	// Range slider
+	// 11. Range slider
 	if (t === "slider") {
-		Object.assign(a, S.slider)
+		Object.assign(a, resolveForRune({ target: "slider", surface: SURFACE }))
 		return true
 	}
 	if (partOf(n, "input", "slider")) {
-		resetControl(n, a)
-		delete a.opacity
-		Object.assign(a, {
-			width: "140",
-			height: "16",
+		Object.assign(a, resolveForRune({ target: "slider", part: "input", surface: SURFACE }), {
 			slider: numberRow("slider", [8, 16]),
 			range: n.attrs.get("value") ?? "0",
 			min: n.attrs.get("min") ?? "0",
 			max: n.attrs.get("max") ?? "100",
 			step: n.attrs.get("step") ?? "1",
 		})
-		if (n.attrs.has("disabled"))
+		if (n.attrs.has("disabled")) {
 			Object.assign(a, {
 				sliderFade: "0.4",
 				sliderFill: "ink-text+ink-palette@0.22|ink-text+ink-palette@0.42",
 				sliderTrack: "ink-text+ink-palette@0.02|ink-text+ink-palette@0.12",
 				sliderEdge: "ink-text+ink-palette@0.18|ink-text+ink-palette@0.32",
 			})
-		else
+		} else {
 			Object.assign(a, {
 				sliderTrack: "ink-text+ink-palette@0.07|ink-text+ink-palette@0.14",
 				sliderEdge: "ink-text+ink-palette@0.32|ink-text+ink-palette@0.48",
 			})
-		return true
-	}
-	if (partOf(n, "value", "slider")) {
-		Object.assign(a, S.sliderValue)
-		return true
-	}
-
-	// Badge (e.g., "Active" / "Cleared" status)
-	if (t === "badge") {
-		Object.assign(a, S.badge)
-		return true
-	}
-	if (n.has("icon") && tag(n.parent) === "badge") {
-		Object.assign(a, { width: "14", height: "14", color: "ink-accent" })
-		return true
-	}
-
-	// Text fields inside Settings cards (standalone or inside an inline search/keyword/route input bar)
-	if (t === "textField") {
-		const inBar =
-			tag(n.parent) === "stack" &&
-			option(n.parent, "axis") === "horizontal" &&
-			n.parent?.children.some((c) => tag(c) === "icon" || tag(c) === "ext")
-		if (inBar) Object.assign(a, { axis: "row", grow: "1" })
-		else Object.assign(a, S.storeField)
-		return true
-	}
-	if (t === "textArea") {
-		Object.assign(a, { axis: "column" })
-		return true
-	}
-	if (partOf(n, "label", "textField") || partOf(n, "label", "textArea")) {
-		a.hidden = "1"
-		return true
-	}
-	if (partOf(n, "input", "textField")) {
-		resetControl(n, a)
-		Object.assign(a, {
-			height: "28",
-			grow: "1",
-			size: "13",
-			color: "ink-text",
-			caret: "ink-accent",
-			selection: "ink-accent",
-			selectionInk: "ink-palette",
-			placeholderInk: "ink-muted",
-		})
-		return true
-	}
-	if (partOf(n, "input", "textArea")) {
-		resetControl(n, a)
-		Object.assign(a, {
-			height: "198",
-			fill: "ink-card",
-			clip: "1",
-			radius: "9",
-			padding: "10",
-			size: "12.5",
-			color: "ink-text",
-			caret: "ink-accent",
-			selection: "ink-accent",
-			selectionInk: "ink-palette",
-			placeholderInk: "ink-muted",
-			border: DIVIDER,
-		})
-		return true
-	}
-
-	// Banner inline alerts (Sync problem, mismatch, Privacy clear summary, Extensions install notes)
-	if (t === "banner") {
-		if (tag(n.parent) === "stack" && partOf(n.parent?.parent, "content", "section")) {
-			Object.assign(a, S.rowDetail, { shrink: "1" })
-		} else {
-			Object.assign(a, S.note)
-			const tone = option(n, "tone")
-			if (tone === "danger") a.color = "#c4321f|#ff7a66"
-			else if (tone === "success") a.color = "#17803d|#4fe07a"
 		}
 		return true
 	}
-	if (partOf(n, "description", "banner")) {
-		if (tag(n.parent?.parent) === "stack" && partOf(n.parent?.parent?.parent, "content", "section"))
-			Object.assign(a, S.rowDetail, { shrink: "1" })
+	if (partOf(n, "value", "slider")) {
+		Object.assign(a, resolveForRune({ target: "slider", part: "value", surface: SURFACE }))
 		return true
 	}
 
-	// Empty state in Settings
+	// 12. Badge
+	if (t === "badge") {
+		Object.assign(a, resolveForRune({ target: "badge", surface: SURFACE }))
+		return true
+	}
+	if (n.has("icon") && tag(n.parent) === "badge") {
+		Object.assign(a, resolveForRune({ target: "badge", part: "icon", surface: SURFACE }))
+		return true
+	}
+
+	// 13. TextField & TextArea
+	if (t === "textField") {
+		const parentRole = roleOf(n.parent)
+		const inBar =
+			parentRole === "settings.fieldBar" ||
+			parentRole === "settings.storeSearch" ||
+			(tag(n.parent) === "stack" &&
+				option(n.parent, "axis") === "horizontal" &&
+				n.parent?.children.some((c) => tag(c) === "icon" || c.attrs.has("data-ext")))
+		Object.assign(
+			a,
+			resolveForRune({
+				target: "textField",
+				surface: SURFACE,
+				options: { place: inBar ? "inBar" : "standalone" },
+			}),
+		)
+		return true
+	}
+	if (t === "textArea") {
+		Object.assign(a, resolveForRune({ target: "textArea", surface: SURFACE }))
+		return true
+	}
+	if (partOf(n, "label", "textField") || partOf(n, "label", "textArea")) {
+		Object.assign(
+			a,
+			resolveForRune({
+				target: tag(n.parent) === "textArea" ? "textArea" : "textField",
+				part: "label",
+				surface: SURFACE,
+			}),
+		)
+		return true
+	}
+	if (partOf(n, "input", "textField")) {
+		Object.assign(a, resolveForRune({ target: "textField", part: "input", surface: SURFACE }))
+		return true
+	}
+	if (partOf(n, "input", "textArea")) {
+		Object.assign(a, resolveForRune({ target: "textArea", part: "input", surface: SURFACE }))
+		return true
+	}
+
+	// 14. Banner & EmptyState
+	if (t === "banner") {
+		const inFoot = roleOf(n.parent) === "settings.groupFoot"
+		const options: Record<string, string> = {}
+		options.place = inFoot ? "inFoot" : "note"
+		const tone = option(n, "tone")
+		if (tone === "danger" || tone === "success") options.tone = tone
+		Object.assign(a, resolveForRune({ target: "banner", surface: SURFACE, options }))
+		return true
+	}
+	if (partOf(n, "description", "banner")) {
+		if (roleOf(n.parent?.parent) === "settings.groupFoot") {
+			Object.assign(
+				a,
+				resolveForRune({
+					target: "banner",
+					part: "description",
+					surface: SURFACE,
+					options: { place: "inFoot" },
+				}),
+			)
+		}
+		return true
+	}
 	if (t === "emptyState") {
-		Object.assign(a, S.empty, { gap: "12" })
+		Object.assign(a, resolveForRune({ target: "emptyState", surface: SURFACE }))
 		return true
 	}
 	if (n.has("icon") && tag(n.parent) === "emptyState") {
-		Object.assign(a, { width: "30", height: "30" })
+		Object.assign(a, resolveForRune({ target: "emptyState", part: "icon", surface: SURFACE }))
 		return true
 	}
 
-	// Stacks & headings & text in Settings
+	// 15. Generic stacks, headings, text
 	if (t === "stack") {
-		if (option(n, "axis") === "horizontal") {
+		const axis = option(n, "axis") === "horizontal" ? "horizontal" : "vertical"
+		if (axis === "horizontal") {
 			const density = option(n, "density")
-			const isGroupFoot = partOf(n.parent, "content", "section")
-			const isFieldBar = n.children.some((c) => tag(c) === "textField")
-			const isTabRow =
-				tag(n.parent) === "scroll" &&
-				option(n, "wrap") !== undefined &&
-				n.children.some((c) => tag(c) === "choiceGroup")
-			const isSectionLine =
-				option(n, "wrap") !== undefined && n.children.some((c) => tag(c) === "heading")
-			const isCardRow =
-				tag(n.parent) === "frame" &&
-				(option(n.parent, "surface") === undefined || option(n.parent, "surface") === "card")
-			const isCompanion =
-				tag(n.parent) === "scroll" && option(n, "wrap") !== undefined && !isTabRow && !isSectionLine
-			if (isGroupFoot) {
-				Object.assign(a, {
-					axis: "row",
-					align: "center",
-					gap: "12",
-					"margin-top": "14",
-					justify: n.children.length > 1 ? "between" : "end",
-				})
-			} else if (isTabRow) {
-				Object.assign(a, {
-					axis: "row",
-					justify: "between",
-					align: "center",
-					gap: "10",
-					flexWrap: "1",
-					"margin-bottom": "14",
-				})
-			} else if (isSectionLine) {
-				Object.assign(a, {
-					axis: "row",
-					justify: "between",
-					align: "center",
-					gap: "10",
-					flexWrap: "1",
-					"margin-bottom": "8",
-					color: "ink-muted",
-					size: "11.5",
-				})
-			} else if (isCompanion) {
-				Object.assign(
-					a,
-					look(
-						{
-							layout: "row",
-							justify: "between",
-							gap: 10,
-							margin: [0, 0, 14, 0],
-							inset: [12, 14, 12, 14],
-							radius: 10,
-							background: "key",
-						},
-						{ flexWrap: "1", align: "center" },
-					),
-				)
-			} else if (isCardRow) {
-				Object.assign(a, S.row, { align: "center" })
-				if (n.parent?.children[0] !== n) Object.assign(a, { ruleTop: DIVIDER, "padding-top": "13" })
-			} else if (isFieldBar) {
-				const isStoreSearch = tag(n.parent) === "stack" && tag(n.parent?.parent) === "scroll"
-				if (isStoreSearch)
-					Object.assign(a, S.storeField, {
-						"margin-top": "0",
-						"margin-bottom": "17",
-						"padding-right": "6",
-					})
-				else {
-					Object.assign(a, S.storeField)
-					if (tag(n.parent) === "stack" && tag(n.parent?.parent) === "frame") delete a["margin-top"]
-				}
-			} else {
-				Object.assign(a, {
-					axis: "row",
-					gap: density === "relaxed" ? "14" : density === "tight" ? "4" : "8",
-				})
-				if (option(n, "align") === "center") a.align = "center"
-				if (option(n, "wrap") !== undefined) a.flexWrap = "1"
-				// About header stack at top of About page
-				if (n.children.some((c) => part(c) === "barkMark")) a["margin-bottom"] = "20"
-				// Store / Detail header row fills its card width
-				if (n.children.some((c) => part(c) === "barkTile" && option(c, "large") !== undefined))
-					a.width = "100%"
-			}
+			Object.assign(a, {
+				axis: "row",
+				gap: density === "relaxed" ? "14" : density === "tight" ? "4" : "8",
+			})
+			if (option(n, "align") === "center") a.align = "center"
+			if (option(n, "wrap") !== undefined) a.flexWrap = "1"
 		} else {
-			if (
-				tag(n.parent) === "frame" &&
-				(option(n.parent, "surface") === undefined || option(n.parent, "surface") === "card")
-			) {
-				if (tag(n.parent?.parent) === "grid") {
-					Object.assign(a, { axis: "column", gap: "2", grow: "1", shrink: "1" })
-				} else {
-					const isSingleCardBody = n.parent?.children.length === 1
-					if (isSingleCardBody) {
-						Object.assign(a, {
-							axis: "column",
-							align: option(n, "align") === "start" ? "flex-start" : "stretch",
-							gap: option(n, "density") === "relaxed" ? "14" : "10",
-							padding: option(n, "density") === "relaxed" ? "19" : "16",
-						})
-					} else {
-						Object.assign(a, {
-							axis: "column",
-							align: "stretch",
-							gap: "8",
-							"margin-left": "16",
-							"margin-right": "16",
-							"padding-top": "12",
-							"padding-bottom": "12",
-						})
-						if (n.parent?.children[0] !== n)
-							Object.assign(a, { ruleTop: DIVIDER, "padding-top": "13" })
-					}
-				}
+			if (roleOf(n.parent) === "settings.popularCard") {
+				Object.assign(a, { axis: "column", gap: "2", grow: "1", shrink: "1" })
 			} else {
 				const inRow = tag(n.parent) === "stack" && option(n.parent, "axis") === "horizontal"
 				Object.assign(a, {
@@ -1373,32 +917,33 @@ export function tesseraSettingsStyle(
 		return true
 	}
 	if (t === "heading") {
-		const inSectionLine =
-			tag(n.parent) === "stack" &&
-			option(n.parent, "axis") === "horizontal" &&
-			option(n.parent, "wrap") !== undefined
-		if (inSectionLine)
-			Object.assign(a, {
-				size: "12",
-				weight: "650",
-				color: "ink-text",
-				"margin-bottom": "0",
-				tracking: "-0.18",
-			})
-		else Object.assign(a, { size: "16", weight: "650" })
+		Object.assign(a, resolveForRune({ target: "heading", surface: SURFACE }))
 		return true
 	}
 	if (t === "text") {
-		if (option(n, "role") === "kbd") Object.assign(a, S.kbd)
-		else if (option(n, "role") === "caption") Object.assign(a, S.measure)
-		else if (tag(n.parent) === "scroll") Object.assign(a, S.intro)
-		else if (partOf(n.parent, "content", "section"))
-			Object.assign(a, S.intro, { "margin-top": "-4", "margin-bottom": "12" })
-		else if (option(n, "tone") === "muted") Object.assign(a, S.rowDetail)
-		else if (option(n, "tone") === "danger") Object.assign(a, S.note, { color: "#c4321f|#ff7a66" })
-		else if (option(n, "strong") !== undefined) Object.assign(a, S.rowLabel)
+		const options: Record<string, string> = {}
+		const textRole = option(n, "role")
+		const tone = option(n, "tone")
+		if (textRole !== undefined) options.role = textRole
+		if (tone !== undefined) options.tone = tone
+		const flags = option(n, "strong") !== undefined ? ["strong"] : undefined
+		Object.assign(a, resolveForRune({ target: "text", surface: SURFACE, options, flags }))
 		return true
 	}
 
 	return false
+}
+
+const findItemOwner = (n: Node): Node | undefined => {
+	for (let up = n.parent, d = 0; up !== undefined && d < 5; up = up.parent, d++) {
+		if (tag(up) === "item") return up
+	}
+	return undefined
+}
+
+const findChoiceGroup = (n: Node): Node | undefined => {
+	for (let up: Node | undefined = n, d = 0; up !== undefined && d < 6; up = up.parent, d++) {
+		if (tag(up) === "choiceGroup") return up
+	}
+	return undefined
 }

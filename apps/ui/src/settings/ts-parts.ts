@@ -21,7 +21,8 @@ export const activeProfileOf = (browser: BrowserState): Profile | undefined =>
 	browser.profiles.find((each) => each.id === browser.activeProfileId)
 
 /** The scrolling column a Settings page's groups sit in. */
-export const TsPage = <M>(h: SettingsH<M>) => h.scroll.inset("page")
+export const TsPage = <M>(h: SettingsH<M>) =>
+	h.scroll.styleSurface("settings").styleRole("settings.page").inset("page")
 
 /** A titled (or untitled) Settings section with its bordered card of rows. */
 export const TsGroup = <M, R = never>(

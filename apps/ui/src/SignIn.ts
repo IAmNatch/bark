@@ -61,13 +61,15 @@ const reply = (model: SignInModel, signIn: boolean) => {
 
 const Card = (h: H, request: SignInPrompt, model: SignInModel) =>
 	h.stack.children(
-		h.text.children(
-			request.proxy ? "The proxy " : "",
-			h.text.strong().children(request.host),
-			" asks you to sign in",
-		),
-		request.realm !== "" && h.text.tone("muted").children(`“${request.realm}”`),
-		h.stack.children(
+		h.text
+			.styleRole("prompt.text")
+			.children(
+				request.proxy ? "The proxy " : "",
+				h.text.strong().children(request.host),
+				" asks you to sign in",
+			),
+		request.realm !== "" && h.text.styleRole("prompt.frame").tone("muted").children(`“${request.realm}”`),
+		h.stack.styleRole("prompt.fields").children(
 			h.textField
 				.ref(UsernameField)
 				.label("Username")
@@ -83,10 +85,12 @@ const Card = (h: H, request: SignInPrompt, model: SignInModel) =>
 				.on("change", SignInMessage.TypedPassword)
 				.on("submit", () => SignInMessage.PressedEnter()),
 		),
-		h.grid.children(
-			h.button.variant("secondary").label("Cancel").on("press", SignInMessage.ClickedCancel()),
-			h.button.variant("primary").label("Sign In").on("press", SignInMessage.ClickedSignIn()),
-		),
+		h.grid
+			.styleRole("prompt.buttons")
+			.children(
+				h.button.variant("secondary").label("Cancel").on("press", SignInMessage.ClickedCancel()),
+				h.button.variant("primary").label("Sign In").on("press", SignInMessage.ClickedSignIn()),
+			),
 	)
 
 const SignInNoDeps = SignInDef.make({
@@ -167,6 +171,7 @@ const SignInNoDeps = SignInDef.make({
 		const request = signInOf(browser)
 		if (browser === null || request === null) return h.stack
 		return h.popover
+			.styleSurface("promptPopover")
 			.open(open)
 			.width("regular")
 			.title("Sign In")

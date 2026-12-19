@@ -127,6 +127,7 @@ const BrowsingDataGroup = (h: H, browser: BrowserState, model: PrivacyModel) => 
 	const foot =
 		model.clearStep === "Confirming"
 			? h.stack
+					.styleRole("settings.groupFoot")
 					.axis("horizontal")
 					.align("center")
 					.children(
@@ -146,6 +147,7 @@ const BrowsingDataGroup = (h: H, browser: BrowserState, model: PrivacyModel) => 
 							),
 					)
 			: h.stack
+					.styleRole("settings.groupFoot")
 					.axis("horizontal")
 					.align("center")
 					.children(
@@ -161,7 +163,10 @@ const BrowsingDataGroup = (h: H, browser: BrowserState, model: PrivacyModel) => 
 		.style("sidebar")
 		.title("Clear browsing data")
 		.children(
-			h.text.tone("muted").children(`Only data in ${profile?.name ?? "this profile"} will be cleared.`),
+			h.text
+				.styleRole("settings.intro")
+				.tone("muted")
+				.children(`Only data in ${profile?.name ?? "this profile"} will be cleared.`),
 			h.frame.surface("card").children(
 				TsRow(
 					h,

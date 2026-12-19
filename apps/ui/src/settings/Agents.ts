@@ -39,6 +39,7 @@ export const AgentsSettings = UI.core({
 			const { agent } = browser
 			return TsPage(h).children(
 				h.text
+					.styleRole("settings.intro")
 					.tone("muted")
 					.children(
 						"Agents can control Bark through the local command line or MCP server. The sidebar marks tabs an agent is using.",

@@ -125,6 +125,7 @@ export const ShortcutsSettings = ShortcutsDef.make({
 			Object.keys(browser.keyBindings.keys).length + Object.keys(browser.keyBindings.priorities).length
 		return TsPage(h).children(
 			h.text
+				.styleRole("settings.intro")
 				.tone("muted")
 				.children(
 					"Click a shortcut to change its keys. While a website has the keyboard, Prefer Websites lets it use the keys first, and Use Both gives them to Bark when pressed twice.",

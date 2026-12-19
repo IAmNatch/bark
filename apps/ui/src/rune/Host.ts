@@ -21,6 +21,7 @@ import {
 import { isReadOnly, type Spoken, spoken } from "./Semantics.ts"
 import { DECLARED, NativeClass } from "../native-contract.ts"
 import { PART, STATES } from "../part.ts"
+import { derivedPaletteSize, evaluateDerivedPalette } from "./BarkDesign.ts"
 import type { Item, Patch } from "./Wire.ts"
 
 export const Input = Schema.Struct({
@@ -271,6 +272,7 @@ export const runeHost = (
 	let compute = compileStyles(environment)
 	let colors = paintEnvironment(null)
 	let paint = themePaint(colors)
+	let syncedDerived = derivedPaletteSize()
 	/** The sidebar out over the page, last drawn (`Styles.ts`, `.sidebar.floating`). */
 	let floating: Node | undefined
 	let serial = 0
@@ -419,7 +421,10 @@ export const runeHost = (
 				inputs.page === colors.page &&
 				Equal.equals({ ...colors.backdrop, grain: inputs.backdrop.grain }, inputs.backdrop)
 			if (grainOnly) paint.grain = String(grainOpacity(inputs.backdrop.grain))
-			else paint = themePaint(inputs)
+			else {
+				paint = themePaint(inputs)
+				syncedDerived = derivedPaletteSize()
+			}
 			colors = inputs
 			for (const child of root.children) dirty.add(child)
 			// The floating sidebar wears the backdrop, whatever its style says.
@@ -541,6 +546,25 @@ export const runeHost = (
 			put.push(item)
 		}
 		dirty.forEach(update)
+		// If any node in this commit interned new complex/oklab derived palette entries, evaluate them
+		// once against the current root palette and update the root node in the same commit (O(1) drag).
+		const nextDerived = derivedPaletteSize()
+		if (nextDerived !== syncedDerived) {
+			syncedDerived = nextDerived
+			Object.assign(paint, evaluateDerivedPalette(paint))
+			for (const child of root.children) {
+				if (
+					child.has(NativeClass.app) ||
+					child.has(NativeClass.littleArc) ||
+					child.has(NativeClass.modWindow) ||
+					child.has(NativeClass.overlay) ||
+					child.has(NativeClass.tePageBlank)
+				) {
+					dirty.add(child)
+				}
+			}
+			dirty.forEach(update)
+		}
 		glide = undefined
 		if (whole) {
 			whole = false

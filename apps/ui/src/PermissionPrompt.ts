@@ -87,6 +87,7 @@ const originHost = (origin: string): string =>
 const Card = (h: H, prompt: Prompt, armed: boolean) =>
 	h.stack.children(
 		h.stack
+			.styleRole("prompt.glyphs")
 			.axis("horizontal")
 			.align("center")
 			.children(
@@ -96,29 +97,36 @@ const Card = (h: H, prompt: Prompt, armed: boolean) =>
 						.children(h.extension(Glyph, { name: PERMISSION_GLYPHS[permission] })),
 				),
 			),
-		h.text.children(
-			h.text.strong().children(originHost(prompt.origin)),
-			` wants to ${promptWish(prompt.permissions, prompt.link)}`,
-		),
+		h.text
+			.styleRole("prompt.text")
+			.children(
+				h.text.strong().children(originHost(prompt.origin)),
+				` wants to ${promptWish(prompt.permissions, prompt.link)}`,
+			),
 		prompt.embedder !== null &&
-			h.text.tone("muted").children(`In a frame on ${originHost(prompt.embedder)}`),
-		h.grid.children(
-			h.button
-				.variant("secondary")
-				.disabled(!armed)
-				.label("Block")
-				.on("press", PermissionPromptMessage.ClickedBlock()),
-			h.button
-				.variant("secondary")
-				.disabled(!armed)
-				.label("Allow Once")
-				.on("press", PermissionPromptMessage.ClickedAllowOnce()),
-			h.button
-				.variant("primary")
-				.disabled(!armed)
-				.label("Allow")
-				.on("press", PermissionPromptMessage.ClickedAllow()),
-		),
+			h.text
+				.styleRole("prompt.frame")
+				.tone("muted")
+				.children(`In a frame on ${originHost(prompt.embedder)}`),
+		h.grid
+			.styleRole("prompt.buttons")
+			.children(
+				h.button
+					.variant("secondary")
+					.disabled(!armed)
+					.label("Block")
+					.on("press", PermissionPromptMessage.ClickedBlock()),
+				h.button
+					.variant("secondary")
+					.disabled(!armed)
+					.label("Allow Once")
+					.on("press", PermissionPromptMessage.ClickedAllowOnce()),
+				h.button
+					.variant("primary")
+					.disabled(!armed)
+					.label("Allow")
+					.on("press", PermissionPromptMessage.ClickedAllow()),
+			),
 	)
 
 /**
@@ -195,6 +203,7 @@ const PermissionPromptNoDeps = PermissionPromptDef.make({
 		const prompt = promptOf(browser)
 		if (browser === null || prompt === null) return h.stack
 		return h.popover
+			.styleSurface("promptPopover")
 			.open(open)
 			.width("regular")
 			.title("Permission Request")

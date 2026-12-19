@@ -23,6 +23,7 @@ export const EmptyPage = (h: H, browser: BrowserState) => {
 					? shortcutKeys(shortcutOf("ReopenClosedTab", browser.keyBindings) ?? "", mac)
 					: null,
 		})
+		.styleSurface("topBar")
 		.key("empty-page")
 		.on("newTab", () => AppMessage.ClickedNewTab())
 		.on("reopenClosedTab", () => AppMessage.ClickedReopenClosedTab())

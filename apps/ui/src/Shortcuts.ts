@@ -119,6 +119,7 @@ const ShortcutsNoDeps = ShortcutsDef.make({
 		const open = isOpen(model.browser)
 		const sections = browser === null ? [] : shortcutMatches(model.query.text, browser)
 		return h.sheet
+			.styleSurface("palette")
 			.open(open)
 			.chrome("none")
 			.placement("top")

@@ -47,23 +47,31 @@ const pageOf = (browser: BrowserState | null): PeekPage | null =>
 const Header = (h: H, page: PeekPage) => {
 	const address = displayAddress(page.url)
 	return h.stack
+		.styleRole("peek.header")
 		.axis("horizontal")
 		.align("center")
 		.children(
 			h.stack
+				.styleRole("peek.heading")
 				.axis("horizontal")
 				.align("center")
 				.children(
 					h.text
+						.styleRole("peek.title")
 						.strong()
 						.tone(page.loading ? "muted" : "default")
 						.children(page.title === "" ? address : page.title),
-					page.title !== "" && h.text.tone("muted").children(address),
+					page.title !== "" && h.text.styleRole("peek.address").tone("muted").children(address),
 				),
 			h
 				.extension(PeekOpenButton, {})
 				.on("press", ({ inSourceTab }) => PeekMessage.ClickedOpenInTab({ inSourceTab })),
-			h.button.iconOnly().icon("close").label("Close").on("press", PeekMessage.ClickedClose()),
+			h.button
+				.styleRole("peek.close")
+				.iconOnly()
+				.icon("close")
+				.label("Close")
+				.on("press", PeekMessage.ClickedClose()),
 		)
 }
 
@@ -109,6 +117,7 @@ const PeekNoDeps = PeekDef.make({
 		const page = open ?? model.leaving
 		if (page === null) return h.stack
 		return h.dialog
+			.styleSurface("peek")
 			.open(open !== null)
 			.size("large")
 			.title(page.title === "" ? "Peek" : page.title)

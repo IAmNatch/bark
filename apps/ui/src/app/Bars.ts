@@ -73,6 +73,7 @@ export const UnifiedBar = (h: H, model: AppModel) => {
 	const controlling = hasOverlay(browser, "SiteControls")
 	return h
 		.extension(UnifiedChromeBar, {})
+		.styleSurface("topBar")
 		.key("unified-bar")
 		.children(
 			h
@@ -118,6 +119,7 @@ export const TopBar = (h: H, model: AppModel) => {
 	const tab = activeTab(browser)
 	return h
 		.extension(TopChromeBar, {})
+		.styleSurface("topBar")
 		.key("top-bar")
 		.children(
 			browser?.windowButtons === "Windows" && !browser.sidebarVisible && CaptionButtons(h),

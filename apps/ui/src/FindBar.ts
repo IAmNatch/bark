@@ -134,6 +134,7 @@ const FindBarNoDeps = FindBarDef.make({
 			found.uncounted === true,
 		)
 		return h.popover
+			.styleSurface("findBar")
 			.open(open)
 			.width("auto")
 			.title("Find in Page")

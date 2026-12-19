@@ -51,6 +51,7 @@ const MODES: ReadonlyArray<{ readonly value: ThemeMode; readonly label: string; 
 const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 	const selected = theme.id === browser.themeId
 	return h.item
+		.hoverGroup()
 		.key(theme.id)
 		.title(theme.name)
 		.selected(selected)
@@ -58,6 +59,7 @@ const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 		.actions(
 			theme.origin !== "Preset" &&
 				h.button
+					.styleRole("settings.themeDelete")
 					.variant("ghost")
 					.icon("close")
 					.iconOnly()
@@ -121,10 +123,12 @@ const AppIconGroup = (h: H, browser: BrowserState) => {
 		.children(
 			h.frame.surface("card").children(
 				h.stack
+					.styleRole("settings.cardRow")
 					.axis("horizontal")
 					.align("center")
 					.children(
 						h.image
+							.styleRole("settings.appIconHero")
 							.key(chosen)
 							.src(appIconPicture(chosen, browser.appearance))
 							.width(64)
@@ -212,7 +216,10 @@ export const AppearanceSettings = AppearanceDef.make({
 			]),
 			AppIconGroup(h, browser),
 			profile?.private === true
-				? h.text.tone("muted").children("Private browsing always uses its own dark theme.")
+				? h.text
+						.styleRole("settings.intro")
+						.tone("muted")
+						.children("Private browsing always uses its own dark theme.")
 				: h.section
 						.style("sidebar")
 						.title(`Theme for ${profile?.name ?? "this profile"}`)
@@ -223,6 +230,7 @@ export const AppearanceSettings = AppearanceDef.make({
 									pickableThemes(browser.themes).map((each) => ThemeCard(h, each, browser)),
 								),
 							h.stack
+								.styleRole("settings.groupFoot")
 								.axis("horizontal")
 								.align("end")
 								.children(

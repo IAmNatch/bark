@@ -965,6 +965,8 @@ const ext: Make = <N>(kit: Kit<N>, key: string, props: Readonly<Record<string, u
 			props.args,
 		)
 	const outer = drawing?.node ?? kit.el("div", { "data-ts": key })
+	const extName = textOf(props.ext)
+	if (extName !== "") kit.attr(outer, "data-ext", extName)
 	const content = drawing?.content ?? outer
 	let unseen: N | undefined
 	self = {

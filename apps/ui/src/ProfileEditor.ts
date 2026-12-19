@@ -83,6 +83,7 @@ const sameIcon = (a: ProfileIcon, b: ProfileIcon) =>
 
 const Choice = (h: H, profile: Profile, icon: ProfileIcon, label: string) =>
 	h.item
+		.hoverGroup()
 		.title(label)
 		.selected(sameIcon(profile.icon, icon))
 		.leading(h.extension(ProfileMarkExt, { icon, private: false }))
@@ -190,6 +191,7 @@ const EditorNoDeps = EditorDef.make({
 		const shown = openFor(open ? model.browser : model.leaving)
 		if (shown === null) return h.stack
 		return h.popover
+			.styleSurface("profileEditor")
 			.open(open)
 			.compactSheet()
 			.title(`Edit ${shown.profile.name}`)

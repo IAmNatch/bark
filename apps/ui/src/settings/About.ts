@@ -54,6 +54,7 @@ export const AboutSettings = UI.core({
 			const shortcuts = shortcutOf("ShowShortcuts", browser.keyBindings)
 			return TsPage(h).children(
 				h.stack
+					.styleRole("settings.aboutHeader")
 					.axis("horizontal")
 					.density("relaxed")
 					.align("center")

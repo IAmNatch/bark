@@ -107,6 +107,7 @@ export const TabSwitcher = TabSwitcherDef.make({
 		const { browser } = model
 		const open = hasOverlay(browser, "TabSwitcher")
 		return h.sheet
+			.styleSurface("switcher")
 			.open(open)
 			.style("card")
 			.chrome("none")

@@ -130,6 +130,7 @@ const Peek = (h: H, browser: BrowserState, now: number) => {
 			? Empty(h)
 			: h.list.children(...shown.map((each) => DownloadItem(h, each, now, "row", browser.revealLabel))),
 		h.stack
+			.styleRole("dl.peekFooter")
 			.axis("horizontal")
 			.align("center")
 			.children(
@@ -144,6 +145,7 @@ const Peek = (h: H, browser: BrowserState, now: number) => {
 
 const Big = (h: H, browser: BrowserState, now: number) => [
 	h.stack
+		.styleRole("dl.header")
 		.axis("horizontal")
 		.align("center")
 		.children(
@@ -264,6 +266,7 @@ const DownloadsNoDeps = DownloadsDef.make({
 		if (browser === null || open === null) return h.stack
 		const peek = !open.expanded
 		const base = h.popover
+			.styleSurface("downloads")
 			.open(!leaving)
 			.trigger("hover")
 			.width(open.expanded ? "regular" : "auto")
