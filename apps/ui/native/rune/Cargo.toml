@@ -5,6 +5,8 @@ version = "0.1.0"
 publish = false
 
 [dependencies]
+# Settings uses the native player. Keep its dependency independent of the offscreen tools.
+tessera-slice = { git = "https://github.com/MapleTechLabs/tessera", rev = "c8ff2266887dbddb13626f3a0be07d687ee0d406", optional = true }
 base64 = "0.22"
 rune = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e", default-features = false, features = [
 	"accessibility",
@@ -39,12 +41,13 @@ accesskit_macos = "0.27.2"
 
 [features]
 # Chromium pages are Bark's default. `--no-default-features` builds WebKit alone.
-default = ["chromium"]
+default = ["chromium", "settings-player"]
 chromium = ["dep:bark-chromium"]
 # The offscreen tools (`--fixture`, `--stream`, `BARK_RUNE_REPLAY`): Rune's layout, gestures and frames
 # replayed with no window, for the tests, the smoke run's input and the benchmark. A development build
 # has them (`apps/shell/scripts/rune.ts`); `bun run build`, which the app Bark ships is packed from, not.
 offscreen = []
+settings-player = ["dep:tessera-slice"]
 windows-bootstrap = ["chromium", "bark-chromium/windows-bootstrap"]
 
 [patch.crates-io]

@@ -399,7 +399,7 @@ impl Tree {
 
     // Animate changes to surface visibility and live controls. Typing, scroll
     // and high-frequency data patches must not restart presence or ease layout.
-    pub(super) fn receive(&mut self, patch: Patch) {
+    pub(super) fn prepare_motion(&mut self, patch: &Patch) {
         // Core Animation fades the cover and a closing palette's last frame as one picture.
         let composited = patch.put.iter().any(|item| {
             item.class(cls::INTRO_LAYER)
@@ -409,7 +409,7 @@ impl Tree {
         let pace = if composited {
             Pace::Still
         } else {
-            self.pace(&patch).max(self.moving.unwrap_or(Pace::Still))
+            self.pace(patch).max(self.moving.unwrap_or(Pace::Still))
         };
         self.moving = Some(pace);
         // A reload arrow drawn anew turns once round; a part that tilts in is drawn turned for a
@@ -428,7 +428,6 @@ impl Tree {
                 self.arrivals.borrow_mut().push(item.id);
             }
         }
-        self.apply(patch);
     }
 
     fn pace(&self, patch: &Patch) -> Pace {
@@ -471,6 +470,14 @@ impl Tree {
     fn moves(&self, patch: &Patch) -> bool {
         patch.put.iter().any(|next| {
             let prev = self.nodes.get(&next.id);
+            // The chosen row can change without moving the fallback indicator.
+            // Keep the tile springs in the ordinary motion decision.
+            #[cfg(feature = "settings-player")]
+            if prev.is_some_and(|old| old.tokens("aria")("selected") != next.tokens("aria")("selected"))
+                && self.settings.borrow().has_tile(next)
+            {
+                return true;
+            }
             next.attrs.contains_key("settle")
                 // A grid that takes another number of columns, as the Favorites do as the sidebar
                 // is sized, moves its tiles to their new rows rather than landing them there.
@@ -554,6 +561,8 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
     if let Some(next) = tree.bobbing.values().copied().reduce(f64::min) {
         tx.wake_after(std::time::Duration::from_secs_f64((next - now).max(0.)));
     }
+    #[cfg(feature = "settings-player")]
+    tree.settings.get_mut().poll(now, tx);
     let turns = due > 0 || ended;
     match tree.moving.take() {
         Some(Pace::Glides) => {

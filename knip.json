@@ -13,8 +13,8 @@
 			"entry": ["examples/*/widget.ts", "src/*.typetest.ts", "src/rune.ts"]
 		},
 		"apps/ui": {
-			// Prepended to the widget bundle by the Rune build.
-			"entry": ["native/rune/widget-prelude.js"]
+			// The Rune build prepends the widget prelude and links the Settings sheets.
+			"entry": ["native/rune/widget-prelude.js", "scripts/settings-player.ts"]
 		},
 		"apps/shell": {
 			// Native packaging tools supplied by Rust and Debian, and Xcode's Swift compiler, which the native

@@ -1,5 +1,7 @@
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { waitFor } from "./wait-for.ts"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import type { Patch } from "./Host.ts"
 import { settingsFrame } from "./TesseraSettings.ts"
@@ -64,6 +66,91 @@ it("slides the navigation's indicator to the chosen section over 230ms", async (
 		await waitFor(() => expect(indicator()).toMatchObject({ shift: "0 84", shiftMs: "230" }))
 	} finally {
 		doc.dispose()
+	}
+})
+
+it("retains the stock motion attributes with the player disabled", async () => {
+	vi.stubEnv("BARK_SETTINGS_PLAYER", "0")
+	const { doc, patches } = settings("General")
+	try {
+		await waitFor(() => expect(doc.find("Profiles")).toBeDefined())
+		const { named } = projected(patches)
+		const tile = named("ts-tabBar-tile")[0]!
+		expect(tile.attrs.hotPose).toBe("1.06 -4")
+		expect(tile.attrs.settingsPlayer).toBeUndefined()
+		expect(named("ts-tabBar-indicator")[0]!.attrs.shiftMs).toBe("230")
+		expect(named("ts-toggle")[0]!.attrs.glidingSwitch).toBe("1")
+	} finally {
+		doc.dispose()
+		vi.unstubAllEnvs()
+	}
+})
+
+it.each([
+	[1440, 900],
+	[640, 720],
+] as const)("binds the Settings player at %i × %i", async (width, height) => {
+	vi.stubEnv("BARK_SETTINGS_PLAYER", undefined)
+	const { doc, patches, commands, state } = settings("General", { searchSuggestions: "Off" })
+	try {
+		doc.resize({ width, height })
+		// Record exactly what the document sends. The offscreen host can replay
+		// the same timeline with or without the Settings player.
+		const replay: string[] = []
+		let from = 0
+		function record(seconds: number) {
+			if (seconds) replay.push("at " + seconds)
+			replay.push(...patches.slice(from))
+			from = patches.length
+		}
+		const part = (name: string) => projected(patches).named(name)
+		await waitFor(() => expect(part("ts-toggle-knob").length).toBeGreaterThan(0))
+		const bar = part("ts-tabBar")[0]!
+		const indicator = () => part("ts-tabBar-indicator")[0]!
+		expect(indicator().attrs).toMatchObject({
+			settingsPlayer: "indicator",
+			settingsOwner: String(bar.id),
+		})
+		const rows = part("ts-tabBar-tab")
+		expect(part("ts-tabBar-tile")).toHaveLength(rows.length)
+		for (const tile of part("ts-tabBar-tile")) {
+			const row = rows.find((item) => item.children.includes(tile.id))!
+			expect(tile.attrs).toMatchObject({ settingsPlayer: "tile", settingsOwner: String(row.id) })
+		}
+		const track = () => part("ts-toggle").find((item) => item.attrs.label === "Show search suggestions")!
+		expect(track().attrs).toMatchObject({ settingsPlayer: "switch", aria: "unchecked" })
+		const knob = part("ts-toggle-knob").find((item) => track().children.includes(item.id))!
+		expect(knob.attrs).toMatchObject({ settingsPlayer: "knob", settingsOwner: String(track().id) })
+		record(0)
+		doc.input({ kind: "click", id: track().id })
+		await waitFor(() => expect(commands).toContainEqual({ _tag: "SetSearchSuggestions", mode: "On" }))
+		state({ ...testBrowser, searchSuggestions: "On", overlay: { _tag: "Settings", section: "General" } })
+		await waitFor(() => expect(track().attrs.aria).toBe("checked"))
+		expect(track().children).toContain(knob.id)
+		record(0.4)
+		const select = async (label: Section, seconds: number) => {
+			doc.input({ kind: "click", id: doc.find(label)! })
+			await waitFor(() =>
+				expect(part("ts-tabBar-tab").find((row) => row.attrs.aria === "selected")?.attrs.label).toBe(
+					label,
+				),
+			)
+			expect(indicator().attrs.settingsOwner).toBe(String(bar.id))
+			record(seconds)
+		}
+		await select("Profiles", 1.1)
+		expect(part("ts-toggle-knob").find((node) => node.id === knob.id)).toBeUndefined()
+		await select("General", 1.95)
+		expect(track().attrs.aria).toBe("checked")
+		await select("Appearance", 2.55)
+		const dir = process.env.BARK_SETTINGS_REPLAY
+		if (dir) {
+			mkdirSync(dir, { recursive: true })
+			writeFileSync(join(dir, width + "x" + height + ".patch"), replay.join("\n") + "\n")
+		}
+	} finally {
+		doc.dispose()
+		vi.unstubAllEnvs()
 	}
 })
 

@@ -17,6 +17,14 @@ type Attributes = Record<string, string>
 
 const SURFACE = "settings"
 
+// Preserve the regular paint attributes alongside bindings so
+// the same document can be replayed by a stock Rune build for comparison.
+function bindPlayer(a: Attributes, part: "indicator" | "tile" | "switch" | "knob", owner?: Node) {
+	if (process.env.BARK_SETTINGS_PLAYER === "0") return
+	a.settingsPlayer = part
+	if (owner) a.settingsOwner = String(owner.id)
+}
+
 const between = (low: number, value: number, high: number) => Math.max(low, Math.min(value, high))
 
 /**
@@ -246,6 +254,7 @@ export function tesseraSettingsStyle(
 		return true
 	}
 	if (partOf(n, "indicator", "tabBar")) {
+		bindPlayer(a, "indicator", n.parent)
 		const index = Number(n.attrs.get("data-at") ?? 0)
 		Object.assign(a, resolveForRune({ target: "tabBar", part: "indicator", surface: SURFACE }), {
 			shift: "0 " + index * (ROW_HEIGHT + ROW_GAP),
@@ -272,6 +281,7 @@ export function tesseraSettingsStyle(
 		return true
 	}
 	if (p === "tile" && part(n.parent) === "tab") {
+		bindPlayer(a, "tile", n.parent)
 		const selected = option(n.parent, "selected") !== undefined
 		Object.assign(
 			a,
@@ -669,6 +679,7 @@ export function tesseraSettingsStyle(
 
 	// 8. Switch toggle
 	if (t === "toggle" && option(n, "style") !== "checkbox") {
+		bindPlayer(a, "switch")
 		const states: State[] = []
 		if (option(n, "checked") !== undefined) states.push("checked")
 		if (option(n, "disabled") !== undefined) states.push("disabled")
@@ -683,6 +694,7 @@ export function tesseraSettingsStyle(
 		return true
 	}
 	if (partOf(n, "knob", "toggle")) {
+		bindPlayer(a, "knob", n.parent)
 		Object.assign(a, resolveForRune({ target: "toggle", part: "knob", surface: SURFACE }))
 		return true
 	}

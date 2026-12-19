@@ -24,6 +24,8 @@ mod reader;
 mod reveal;
 mod rows;
 mod select;
+#[cfg(feature = "settings-player")]
+mod settings_player;
 mod shell;
 #[cfg(target_os = "macos")]
 mod surface;

@@ -194,6 +194,8 @@ impl Tree {
             el = el.child(wash);
         }
         if attr("hot").is_some() {
+            #[cfg(feature = "settings-player")]
+            let animate_tile = !reduced && self.settings.borrow().has_tile(item);
             el = el.on_hover_change(move |tree: &mut Tree, over, tx| {
                 let next = if over {
                     Some(id)
@@ -206,6 +208,15 @@ impl Tree {
                     return tx.live_only();
                 }
                 tree.hot = next;
+                #[cfg(feature = "settings-player")]
+                if animate_tile {
+                    // Preserve the tile's explicit transform springs while
+                    // ordinary hover layout and colors still land at once.
+                    tx.animated();
+                    tx.motion(Spring::NONE);
+                    tx.color_motion(Spring::NONE);
+                    return;
+                }
                 tx.instant()
             });
         }
