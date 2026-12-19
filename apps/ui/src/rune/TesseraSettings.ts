@@ -17,10 +17,10 @@ type Attributes = Record<string, string>
 
 const SURFACE = "settings"
 
-// Only the development pilot adds bindings. Preserve the regular paint attributes so
+// Preserve the regular paint attributes alongside bindings so
 // the same document can be replayed by a stock Rune build for comparison.
 function bindPlayer(a: Attributes, part: "indicator" | "tile" | "switch" | "knob", owner?: Node) {
-	if (process.env.BARK_SETTINGS_PLAYER !== "1") return
+	if (process.env.BARK_SETTINGS_PLAYER === "0") return
 	a.settingsPlayer = part
 	if (owner) a.settingsOwner = String(owner.id)
 }

@@ -1,4 +1,4 @@
-//! Opt-in pilot. Only the Settings document supplies bindings. Rune owns layout,
+//! Only the Settings document supplies bindings. Rune owns layout,
 //! gradients, shadows, text, focus, scrolling, hit testing and the window palette.
 //! The linked sheets own the indicator, tile poses and switches.
 use crate::{HashMap, Id, Item, Patch, Tree, paint::Corner};
@@ -22,7 +22,8 @@ struct TileCurve {
 impl TileCurve {
     fn new(spring: Spring) -> Self {
         let seconds = spring.settling_duration(0.02);
-        let steps = (seconds * 120.).ceil().max(1.) as usize;
+        // Keep interpolation error low even for springs that finish in 120 ms.
+        let steps = (seconds * 360.).ceil().max(1.) as usize;
         let mut stops = Vec::with_capacity(steps + 1);
         for i in 0..steps {
             let t = i as f32 / steps as f32;
@@ -104,6 +105,7 @@ struct Binding {
     // should never rebuild the Settings document on each clock tick.
     knob: Option<Live<[f32; 2]>>,
     rect: Option<Live<[f32; 4]>>,
+    scale: Option<Live<f32>>,
     last: Option<Inputs>,
     active: bool,
 }
@@ -120,6 +122,7 @@ impl Binding {
             scene,
             knob: matches!(part, Part::Switch).then(|| Live::new([0.; 2])),
             rect: matches!(part, Part::Indicator(_)).then(|| Live::new([0.; 4])),
+            scale: matches!(part, Part::Tile(_)).then(|| Live::new(1.)),
             last: None,
             active: false,
         }
@@ -154,6 +157,14 @@ impl Binding {
         if let Some(rect) = &self.rect {
             let n = self.scene.nodes().next().expect("indicator");
             rect.set([n.x as f32, n.y as f32, n.w as f32, n.h as f32]);
+        }
+        if let Some(scale) = &self.scale {
+            let target = self.scene.nodes().next().expect("tile").scale as f32;
+            if self.last.is_none() || next.reduce {
+                scale.snap(target);
+            } else {
+                scale.set(target);
+            }
         }
         self.last = Some(next);
     }
@@ -315,14 +326,15 @@ impl Player {
         let (w, h) = (n.w as f32, n.h as f32);
         el = Corner::of(n.radius as f32, Some(w.min(h)), false).on(el);
         el = el.w(w).h(h).opacity(n.opacity as f32);
-        if matches!(binding.part, Part::Tile(_)) {
+        // A changing static scale keeps Rune rasterizing for an extra 100 ms.
+        // A live scale uses the same native curve and rests with its last sample.
+        if let Some(target) = &binding.scale {
             let (scale, turn) = &*SPRINGS;
             return el
                 .animated_changes()
                 .rotate((n.turn as f32).to_radians())
                 .rotate_motion(turn.animation())
-                .scale(n.scale as f32)
-                .scale_motion(scale.animation());
+                .live_scale(target.smooth_with(scale.animation()));
         }
         el = el.instant_changes();
         match (&binding.rect, &binding.knob, slot) {
@@ -478,7 +490,7 @@ mod tests {
 
     #[test]
     fn bounded_spring_preserves_the_authored_overshoot_and_settles() {
-        let spring = Spring::from_stiffness_damping(420., 30., 1.);
+        let spring = Spring::from_stiffness_damping(5145., 105., 1.);
         let mut peak: f32 = 0.;
         let curve = &SPRINGS.1;
         let easing = Easing::Piecewise(&curve.stops);
@@ -489,7 +501,7 @@ mod tests {
             peak = peak.max(actual);
             assert!((expected - actual).abs() < 0.01, "response at {t}s");
         }
-        assert!(peak > 1.03 && curve.seconds < 0.4);
+        assert!(peak > 1.03 && curve.seconds < 0.125);
     }
 
     #[test]
@@ -516,6 +528,37 @@ mod tests {
     }
 
     #[test]
+    fn hover_and_leave_rest_with_the_highlight_at_60_and_120_hz() {
+        for hz in [60, 120] {
+            let mut rt = fixture(false);
+            let (x, y) = rt.find("4").unwrap();
+            for (px, py, raised) in [(x + 24., y, true), (300., 200., false)] {
+                rt.pointer_move(px, py);
+                rt.frame(1. / f64::from(hz));
+                let commits = rt.stats.commits;
+                let mut peak = 0_f32;
+                // Allow one frame after the 120 ms highlight, including rounding.
+                for _ in 0..(hz * 120 + 999) / 1000 {
+                    let rotation = turn(&rt) / -4.;
+                    let scale = (get(&rt, "5").scale - 1.) / 0.06;
+                    assert!(
+                        (scale - rotation).abs() < 0.001,
+                        "scale {scale}, turn {rotation}"
+                    );
+                    peak = peak.max(if raised { rotation } else { 1. - rotation });
+                    rt.frame(1. / f64::from(hz));
+                }
+                assert!(peak > 1.02, "lost overshoot at {hz} Hz");
+                assert_eq!(commits, rt.stats.commits);
+                assert!(!rt.animating, "extra frames at {hz} Hz");
+                assert!(rt.wake_deadline().is_none());
+                assert_eq!(get(&rt, "5").scale, if raised { 1.06 } else { 1. });
+                assert_eq!(turn(&rt), if raised { -4. } else { 0. });
+            }
+        }
+    }
+
+    #[test]
     fn pointer_hover_springs_locally_and_reverses_without_sampling_the_document() {
         for reduced in [true, false] {
             let mut rt = fixture(reduced);
@@ -534,7 +577,7 @@ mod tests {
                 assert!(get(&rt, "5").scale > 1.);
             }
             assert!(!rt.state.settings.borrow().active);
-            advance(&mut rt, 6);
+            advance(&mut rt, 1);
             assert_eq!(commits, rt.stats.commits);
             let current = turn(&rt);
             if !reduced {
@@ -544,7 +587,8 @@ mod tests {
             advance(&mut rt, 1);
             assert!((current - turn(&rt)).abs() < 1.);
             let commits = rt.stats.commits;
-            advance(&mut rt, 100);
+            advance(&mut rt, 16);
+            assert!(!rt.animating);
             assert_eq!(get(&rt, "5").scale, 1.);
             assert_eq!(turn(&rt), 0.);
             assert_eq!(commits, rt.stats.commits);

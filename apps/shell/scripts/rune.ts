@@ -220,10 +220,11 @@ const cefFramework = (stock: string) => {
  * (`--fixture`, `--stream`: the `offscreen` feature). Every other build has them.
  */
 const ship = process.argv.includes("--ship")
-const settingsPlayer = !ship && process.env.BARK_SETTINGS_PLAYER === "1"
+const settingsPlayer = process.env.BARK_SETTINGS_PLAYER !== "0"
 // A shipped build embeds no Info.plist of its own beside the bundle's (`build.rs`).
 process.env.BARK_RUNE_SHIP = ship ? "1" : "0"
 const features = [
+	...(chromium ? ["chromium"] : []),
 	...(process.platform === "win32" ? ["windows-bootstrap"] : []),
 	...(ship ? [] : ["offscreen"]),
 	...(settingsPlayer ? ["settings-player"] : []),
@@ -239,7 +240,7 @@ run([
 	target,
 	...(process.platform === "win32" ? ["--example", "bark_windows"] : []),
 	...(features.length > 0 ? ["--features", features.join(",")] : []),
-	...(chromium ? [] : ["--no-default-features"]),
+	"--no-default-features",
 ])
 if (windows) {
 	const release = "dist/rune/release"

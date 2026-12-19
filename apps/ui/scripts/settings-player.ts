@@ -1,4 +1,4 @@
-// Development-only link step. The pinned Tessera repository includes the experimental
+// Build-time link step. The pinned Tessera repository includes the experimental
 // sheet helpers outside its package exports. Keep them out of Bark's application bundle.
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -51,7 +51,9 @@ sheet("nav", {
 	rules: style({ box: box(0, 0, full, 40), radius: 11, fill: "card", motion: { bounds: glide(230) } }),
 })
 
-const tilt = spring(420, 30)
+// Match the row's 120 ms hover highlight. Scaling stiffness by 3.5² and
+// damping by 3.5 preserves the original 420/30 spring's damping ratio.
+const tilt = spring(5145, 105)
 const raised = { scale: 1.06, turn: -4 }
 sheet(
 	"tile",

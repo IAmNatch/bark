@@ -69,16 +69,33 @@ it("slides the navigation's indicator to the chosen section over 230ms", async (
 	}
 })
 
+it("retains the stock motion attributes with the player disabled", async () => {
+	vi.stubEnv("BARK_SETTINGS_PLAYER", "0")
+	const { doc, patches } = settings("General")
+	try {
+		await waitFor(() => expect(doc.find("Profiles")).toBeDefined())
+		const { named } = projected(patches)
+		const tile = named("ts-tabBar-tile")[0]!
+		expect(tile.attrs.hotPose).toBe("1.06 -4")
+		expect(tile.attrs.settingsPlayer).toBeUndefined()
+		expect(named("ts-tabBar-indicator")[0]!.attrs.shiftMs).toBe("230")
+		expect(named("ts-toggle")[0]!.attrs.glidingSwitch).toBe("1")
+	} finally {
+		doc.dispose()
+		vi.unstubAllEnvs()
+	}
+})
+
 it.each([
 	[1440, 900],
 	[640, 720],
 ] as const)("binds the Settings player at %i × %i", async (width, height) => {
-	vi.stubEnv("BARK_SETTINGS_PLAYER", "1")
+	vi.stubEnv("BARK_SETTINGS_PLAYER", undefined)
 	const { doc, patches, commands, state } = settings("General", { searchSuggestions: "Off" })
 	try {
 		doc.resize({ width, height })
 		// Record exactly what the document sends. The offscreen host can replay
-		// the same timeline with or without the experimental Cargo feature.
+		// the same timeline with or without the Settings player.
 		const replay: string[] = []
 		let from = 0
 		function record(seconds: number) {

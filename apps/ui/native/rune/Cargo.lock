@@ -3857,7 +3857,7 @@ dependencies = [
 [[package]]
 name = "tessera-slice"
 version = "0.1.0"
-source = "git+https://github.com/MapleTechLabs/tessera?rev=c677b30805200b0210e651060cf0a0d036778ea4#c677b30805200b0210e651060cf0a0d036778ea4"
+source = "git+https://github.com/MapleTechLabs/tessera?rev=c8ff2266887dbddb13626f3a0be07d687ee0d406#c8ff2266887dbddb13626f3a0be07d687ee0d406"
 dependencies = [
  "serde",
  "serde_json",

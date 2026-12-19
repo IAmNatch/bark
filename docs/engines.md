@@ -620,10 +620,11 @@ bun apps/ui/src/rune/gestures.ts
 The gesture replay runs native layout and hit testing offscreen. The default tests send events to
 Rune controls by ID. They do not measure display timing or verify macOS event delivery.
 
-#### Trying the Tessera player in Settings
+#### The Tessera player in Settings
 
-`BARK_SETTINGS_PLAYER=1` opts a development build into the pilot. The launcher enables the Rust
-feature and the document bindings together. Shipping builds omit both. The linked
+Settings uses the player by default in development and release builds. The launcher enables the Rust
+feature and document bindings together. Set `BARK_SETTINGS_PLAYER=0` at build time to compare
+stock Rune. Shipping builds omit the offscreen tools in either configuration. The linked
 [Settings sheets](../apps/ui/scripts/settings-player.ts) use the experimental helpers from the installed
 Tessera checkout. The Rust player is pinned separately in [Cargo.toml](../apps/ui/native/rune/Cargo.toml)
 until the player and helpers have a common release.
@@ -632,8 +633,10 @@ Bark still owns the screen, actions, accessibility and palette. The
 [Rune adapter](../apps/ui/native/rune/src/settings_player.rs) follows the selected row's measured bounds,
 springs the gradient tiles on hover and selection, and moves each switch knob inside its track. The
 indicator and knobs use Rune live bindings. Tessera picks the tile's target pose. The sheet linker
-passes the authored scale and rotation springs to Rune. On first use the adapter samples each unit
-response at 120 Hz and bounds its duration for the 28 pt tile. When the remaining displacement
+passes the authored scale and rotation springs to Rune. The 5145/105 spring preserves the
+damping ratio of the original 420/30 spring and settles alongside the 120 ms row highlight.
+A live scale binding avoids the 100 ms redraw period Rune uses to settle changes in static scale.
+On first use the adapter samples each unit response at 360 Hz and bounds its duration for the 28 pt tile. When the remaining displacement
 envelope is below 2% (under 0.03 pt at a corner per property), the curve lands on its exact target.
 Rune plays the cached curves between commits and adds overlapping changes on pointer reversal.
 This cutoff is specific to these small transforms. The measured indicator and knob keep their own
@@ -644,7 +647,7 @@ The native host binds the patch before choosing which changes to animate. This s
 switch and tile attributes before comparing them to the last patch. Otherwise a 200 ms switch glide
 can start a separate color animation that keeps the window drawing after the knob stops.
 The regular paint attributes stay in the document so the stock renderer can replay the same input.
-This is a test of the host boundary. It retains the original recipes, including their fallback geometry.
+The Settings recipes retain their fallback geometry. Other screens still use the regular renderer.
 
 From the repository root on macOS, record both window sizes and replay one headlessly. The fixture
 clicks Show search suggestions, checks the command, publishes the updated preference and visits
@@ -655,7 +658,7 @@ The video option needs ffmpeg on the path.
 ```sh
 out=$(mktemp -d)
 BARK_SETTINGS_REPLAY="$out" bun run test:rune rune/Settings.test.ts -t "binds the Settings player"
-BARK_CHROMIUM=0 BARK_SETTINGS_PLAYER=1 bun run dev:rune --build-only
+BARK_CHROMIUM=0 bun run dev:rune --build-only
 BARK_HEADLESS=1 apps/shell/dist/rune/release/bark-rune --fixture --size 1440x900 --scale 1 \
   --fps 120 --frames 432 --video "$out/player.mp4" < "$out/1440x900.patch"
 ```
@@ -669,7 +672,7 @@ directory from the recording step and run both sizes through the headless runtim
 
 ```sh
 BARK_SETTINGS_REPLAY="$out" cargo test --release --locked --target-dir apps/shell/dist/rune \
-  --manifest-path apps/ui/native/rune/Cargo.toml --no-default-features --features settings-player \
+  --manifest-path apps/ui/native/rune/Cargo.toml --no-default-features --features settings-player,offscreen \
   settings_player -- --include-ignored --nocapture
 ```
 
