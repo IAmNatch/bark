@@ -513,10 +513,17 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			if (browser.state().overlay?._tag !== "Intro") browser.window.activate()
 			// After Restart to Update: the old window's last frame ripples away once this one has drawn.
 			if (native.handedOff)
-				yield* selectedTabDrawn(() => {
-					const id = browser.activeTabId()
-					return id ? browser.contentsOf(id) : undefined
-				}).pipe(
+				yield* selectedTabDrawn(
+					() => {
+						const id = browser.activeTabId()
+						return id ? browser.contentsOf(id) : undefined
+					},
+					() => {
+						const state = browser.state()
+						const active = state.tabs.find((tab) => tab.id === state.activeTabId)
+						return active !== undefined && active.url !== "" && active.url !== "about:blank"
+					},
+				).pipe(
 					Effect.andThen(
 						Effect.sync(() =>
 							sendHost({

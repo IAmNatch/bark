@@ -36,10 +36,12 @@ private func windowImage(_ number: CGWindowID) -> CGImage? {
 }
 
 /// What the old Bark left for the new one: its window's frame on screen (AppKit's, from the main display's
-/// bottom left), where the ripple starts (from the window's top left, as a fraction of its size), and when.
+/// bottom left), where the ripple starts (from the window's top left, as a fraction of its size), whether it
+/// was in native full screen, and when.
 struct Handed {
   let frame: NSRect
   let origin: SIMD2<Float>
+  let fullScreen: Bool
   let image: CGImage
 
   /// Left more than this long ago, the handoff is an old update's, and is not shown.
@@ -60,6 +62,7 @@ struct Handed {
     else { return nil }
     self.frame = NSRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
     self.origin = SIMD2(Float(origin[0]), Float(origin[1]))
+    self.fullScreen = saved["fullScreen"] as? Bool ?? false
     self.image = image
   }
 }
@@ -229,22 +232,69 @@ final class FrameCover: NSView {
   }
 }
 
+/// A lightweight layer-hosting view for the stand-in process: displays the captured frame immediately
+/// without compiling Metal shaders, so the stand-in appears on screen before the old Bark hides.
+private final class StaticCover: NSView {
+  private let imageLayer = CALayer()
+
+  init(_ handed: Handed) {
+    super.init(frame: NSRect(origin: .zero, size: handed.frame.size))
+    imageLayer.contents = handed.image
+    imageLayer.contentsGravity = .resize
+    imageLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+    layer = imageLayer
+    wantsLayer = true
+    autoresizingMask = [.width, .height]
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let scale = window?.backingScaleFactor, scale > 0 {
+      imageLayer.contentsScale = scale
+    }
+  }
+}
+
 /// A clear, borderless window that shows `cover`. The new window's cover lets clicks through to it; the
 /// stand-in, with no window of Bark's under it, takes them, so none lands on what is behind.
-private func coverWindow(_ frame: NSRect, _ cover: FrameCover, standIn: Bool) -> NSWindow {
+private func coverWindow(
+  _ frame: NSRect, _ cover: NSView, standIn: Bool, fullScreen: Bool = false
+) -> NSWindow {
   let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
   window.isOpaque = false
   window.backgroundColor = .clear
-  window.hasShadow = standIn
+  window.hasShadow = standIn && !fullScreen
+  window.animationBehavior = .none
   window.ignoresMouseEvents = !standIn
   window.isReleasedWhenClosed = false
   window.contentView = cover
   return window
 }
 
+private final class CoveringState {
+  let dir: String
+  let window: NSWindow
+  let cover: FrameCover
+  let fullScreen: Bool
+  var shown: NSWindow?
+  var ready = false
+  var pendingReveal = false
+  var pendingAccent: String?
+  var fullScreenObserver: NSObjectProtocol?
+
+  init(dir: String, window: NSWindow, cover: FrameCover, fullScreen: Bool) {
+    self.dir = dir
+    self.window = window
+    self.cover = cover
+    self.fullScreen = fullScreen
+  }
+}
+
 public enum Handoff {
   /// The new window's cover, until the reveal is done.
-  private static var covering: (dir: String, window: NSWindow, cover: FrameCover, shown: NSWindow?)?
+  private static var covering: CoveringState?
   /// The file the stand-in writes once it is on screen, and goes once it is gone: the new Bark, the old one
   /// as it asks a question, or the installer should the install not go ahead, ends it so, by no process of
   /// its own, whose executable the swap has deleted.
@@ -253,13 +303,32 @@ public enum Handoff {
   /// Whether a handoff's cover is on the new window, which then stays where the old one was.
   public static var isCovering: Bool { covering != nil }
 
+  /// Whether `image` has any non-transparent pixels. On macOS 15+, `CGWindowListCreateImage` can return a
+  /// full-sized all-transparent image when Screen Recording permission is absent or the window is alpha 0;
+  /// rejecting it ensures `capture` falls back to in-process compositing rather than showing an invisible cover.
+  static func hasVisiblePixels(_ image: CGImage) -> Bool {
+    let side = 16
+    var pixels = [UInt8](repeating: 0, count: side * side * 4)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+      let ctx = CGContext(
+        data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return false }
+    ctx.interpolationQuality = .low
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+    for i in stride(from: 3, to: pixels.count, by: 4) where pixels[i] > 0 {
+      return true
+    }
+    return false
+  }
+
   /// Keeps `window`'s frame on screen, where it is, and where the pointer is in it, in `dir`. Calls `done`
-  /// with `false` when there is nothing to keep (the window is not on screen, or fills one), and Restart to
+  /// with `false` when there is nothing to keep (the window is not on screen or minimized), and Restart to
   /// Update restarts as it did before.
   ///
-  /// Uses `CGWindowListCreateImage` when available (e.g. when Screen Recording is granted), and otherwise
-  /// composites Rune's own UI frame, each visible page's engine snapshot, and the traffic lights in-process
-  /// without needing Screen Recording permission.
+  /// Uses `CGWindowListCreateImage` when available and non-empty (e.g. when Screen Recording is granted),
+  /// and otherwise composites Rune's own UI frame, each visible page's engine snapshot, and the traffic lights
+  /// in-process without needing Screen Recording permission.
   public static func capture(
     _ window: NSWindow,
     content: NSView,
@@ -268,11 +337,11 @@ public enum Handoff {
     into dir: String,
     done: @escaping (Bool) -> Void
   ) {
-    guard window.isVisible, !window.isMiniaturized, !window.styleMask.contains(.fullScreen),
+    guard window.isVisible, !window.isMiniaturized,
       window.frame.width > 1, window.frame.height > 1
     else { return done(false) }
     if window.windowNumber > 0, let number = CGWindowID(exactly: window.windowNumber),
-      let image = windowImage(number), image.width > 1, image.height > 1
+      let image = windowImage(number), image.width > 1, image.height > 1, hasVisiblePixels(image)
     {
       return done(write(image, for: window, into: dir))
     }
@@ -334,6 +403,7 @@ public enum Handoff {
     let size = window.frame.size
     let scale = window.backingScaleFactor > 0 ? window.backingScaleFactor : (NSScreen.main?.backingScaleFactor ?? 2)
     let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let fullScreen = window.styleMask.contains(.fullScreen)
     var buttons = [(rect: CGRect, image: CGImage)]()
     for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
       guard let button = window.standardWindowButton(type), !button.isHiddenOrHasHiddenAncestor,
@@ -345,7 +415,8 @@ public enum Handoff {
         buttons.append((button.convert(button.bounds, to: nil), img))
       }
     }
-    return composeImage(size: size, scale: scale, dark: dark, ui: ui, pages: pages, buttons: buttons)
+    return composeImage(
+      size: size, scale: scale, dark: dark, ui: ui, pages: pages, buttons: buttons, fullScreen: fullScreen)
   }
 
   /// Pure CoreGraphics compositor for a window frame: safe to run and unit-test on any thread.
@@ -355,7 +426,8 @@ public enum Handoff {
     dark: Bool,
     ui: CGImage?,
     pages: [(rect: CGRect, cornerRadius: CGFloat, maskPath: CGPath?, image: CGImage?)],
-    buttons: [(rect: CGRect, image: CGImage)] = []
+    buttons: [(rect: CGRect, image: CGImage)] = [],
+    fullScreen: Bool = false
   ) -> CGImage? {
     guard let ui else { return nil }
     let pw = Int((size.width * scale).rounded())
@@ -368,10 +440,14 @@ public enum Handoff {
     context.scaleBy(x: scale, y: scale)
     let full = CGRect(origin: .zero, size: size)
     let windowRadius: CGFloat =
-      ProcessInfo.processInfo.isOperatingSystemAtLeast(.init(majorVersion: 26, minorVersion: 0, patchVersion: 0))
-      ? 16 : 10
-    context.addPath(CGPath(roundedRect: full, cornerWidth: windowRadius, cornerHeight: windowRadius, transform: nil))
-    context.clip()
+      fullScreen
+      ? 0
+      : (ProcessInfo.processInfo.isOperatingSystemAtLeast(.init(majorVersion: 26, minorVersion: 0, patchVersion: 0))
+        ? 16 : 10)
+    if windowRadius > 0 {
+      context.addPath(CGPath(roundedRect: full, cornerWidth: windowRadius, cornerHeight: windowRadius, transform: nil))
+      context.clip()
+    }
     // Solid backing beneath translucent sidebars so the borderless stand-in never shows black fringes.
     context.setFillColor(
       dark
@@ -419,6 +495,7 @@ public enum Handoff {
     let saved: [String: Any] = [
       "frame": [frame.minX, frame.minY, frame.width, frame.height],
       "origin": [at.x / frame.width, 1 - at.y / frame.height],
+      "fullScreen": window.styleMask.contains(.fullScreen),
       "at": Date().timeIntervalSince1970,
     ]
     guard let json = try? JSONSerialization.data(withJSONObject: saved) else { return false }
@@ -440,22 +517,51 @@ public enum Handoff {
       try? FileManager.default.removeItem(atPath: dir)
       return
     }
+    window.animationBehavior = .none
     window.setFrame(handed.frame, display: false)
     window.alphaValue = 0
-    let shown = coverWindow(handed.frame, cover, standIn: false)
+    let shown = coverWindow(handed.frame, cover, standIn: false, fullScreen: handed.fullScreen)
+    if handed.fullScreen { shown.collectionBehavior = [.fullScreenAuxiliary] }
     // A child window is ordered in by its parent, not by the calls a headless run conceals (`Headless.swift`).
     if headless { shown.alphaValue = 0 }
-    covering = (dir, window, cover, nil)
-    // A child window is ordered in with its parent, which is still to be shown.
-    let attach = Timer(timeInterval: 1.0 / 120, repeats: true) { timer in
-      guard let held = covering else { return timer.invalidate() }
-      guard window.isVisible else { return }
-      timer.invalidate()
+    let state = CoveringState(dir: dir, window: window, cover: cover, fullScreen: handed.fullScreen)
+    covering = state
+    let attachCover = {
+      guard covering === state, !state.ready else { return }
+      if let observer = state.fullScreenObserver {
+        NotificationCenter.default.removeObserver(observer)
+        state.fullScreenObserver = nil
+      }
       shown.setFrame(window.frame, display: false)
       window.addChildWindow(shown, ordered: .above)
       cover.draw()
-      covering = (held.dir, held.window, held.cover, shown)
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { window.alphaValue = 1 }
+      state.shown = shown
+      state.ready = true
+      if state.pendingReveal {
+        let accent = state.pendingAccent
+        covering = nil
+        performReveal(state, accent: accent)
+      }
+    }
+    // A child window is ordered in with its parent, which is still to be shown.
+    let attach = Timer(timeInterval: 1.0 / 120, repeats: true) { timer in
+      guard covering === state else { return timer.invalidate() }
+      guard window.isVisible else { return }
+      timer.invalidate()
+      if handed.fullScreen && !headless {
+        // Re-enter native full screen behind the stand-in so the Space transition is invisible.
+        // Activate first so macOS honors `toggleFullScreen` even right after `open -n`.
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        state.fullScreenObserver = NotificationCenter.default.addObserver(
+          forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main
+        ) { _ in attachCover() }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.toggleFullScreen(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { attachCover() }
+      } else {
+        attachCover()
+      }
     }
     RunLoop.main.add(attach, forMode: .common)
     // A reveal the shell never asks for is done anyway.
@@ -464,22 +570,63 @@ public enum Handoff {
 
   /// Ripples the cover away, in `accent` (`#rrggbb`), and lets the stand-in go.
   public static func reveal(accent: String?) {
-    guard let held = covering else { return }
+    guard let state = covering else { return }
+    if !state.ready {
+      state.pendingReveal = true
+      state.pendingAccent = accent
+      return
+    }
     covering = nil
-    held.window.alphaValue = 1
-    try? FileManager.default.removeItem(
-      atPath: URL(fileURLWithPath: held.dir).appendingPathComponent(heldFile).path)
+    performReveal(state, accent: accent)
+  }
+
+  private static func performReveal(_ state: CoveringState, accent: String?) {
+    if let observer = state.fullScreenObserver {
+      NotificationCenter.default.removeObserver(observer)
+      state.fullScreenObserver = nil
+    }
+    let heldPath = URL(fileURLWithPath: state.dir).appendingPathComponent(heldFile).path
+    let standInPid: pid_t? = (try? String(contentsOfFile: heldPath, encoding: .utf8))
+      .flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+      .flatMap { $0 > 0 ? $0 : nil }
+    // Bring the fully loaded new window to full opacity and frontmost behind the static cover
+    // before dismissing the floating stand-in, so no flash or double shadow is ever visible.
+    if let shown = state.shown {
+      shown.setFrame(state.window.frame, display: false)
+      state.cover.draw()
+    }
+    if !headless {
+      state.window.alphaValue = 1
+      state.window.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
+    }
+    try? FileManager.default.removeItem(atPath: heldPath)
     let done = {
-      if let shown = held.shown {
-        held.window.removeChildWindow(shown)
+      if let shown = state.shown {
+        state.window.removeChildWindow(shown)
         shown.orderOut(nil)
       }
-      try? FileManager.default.removeItem(atPath: held.dir)
+      state.window.animationBehavior = .default
+      try? FileManager.default.removeItem(atPath: state.dir)
     }
-    guard held.shown != nil else { return done() }
-    if let accent, let color = rgb(accent) { held.cover.accent = color }
-    held.cover.fades = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    held.cover.run(held.cover.fades ? 0.25 : 0.72, done)
+    guard state.shown != nil else { return done() }
+    if let accent, let color = rgb(accent) { state.cover.accent = color }
+    state.cover.fades = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let startRipple = {
+      state.cover.run(state.cover.fades ? 0.25 : 0.72, done)
+    }
+    // Wait until the floating stand-in has exited (typically <10ms via kqueue) and a few frames have
+    // composited `window.alphaValue = 1` behind `shown`, so the ripple's opening frames are unobstructed.
+    let startedAt = CACurrentMediaTime()
+    let waitStandIn = Timer(timeInterval: 0.005, repeats: true) { timer in
+      let elapsed = CACurrentMediaTime() - startedAt
+      let standInGone = standInPid.map { kill($0, 0) != 0 && errno == ESRCH } ?? true
+      if (standInGone && elapsed >= 0.05) || elapsed >= 0.16 {
+        timer.invalidate()
+        startRipple()
+      }
+    }
+    RunLoop.main.add(waitStandIn, forMode: .common)
   }
 
   private static func rgb(_ hex: String) -> SIMD3<Float>? {
@@ -494,17 +641,49 @@ public enum Handoff {
   static func hold(_ dir: String) -> Int32 {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    guard let handed = Handed(dir), let cover = FrameCover(handed) else { return 1 }
-    let window = coverWindow(handed.frame, cover, standIn: true)
+    guard let handed = Handed(dir) else { return 1 }
+    let cover = StaticCover(handed)
+    let window = coverWindow(handed.frame, cover, standIn: true, fullScreen: handed.fullScreen)
+    // Stay above regular app windows when the old Bark quits and macOS activates the app behind it,
+    // so that other app cannot jump over Bark's frame during the update swap.
+    window.level =
+      handed.fullScreen
+      ? NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+      : NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue + 1)
+    window.hidesOnDeactivate = false
+    if handed.fullScreen {
+      window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    }
     window.orderFrontRegardless()
-    cover.draw()
-    window.invalidateShadow()
+    window.displayIfNeeded()
+    if !handed.fullScreen { window.invalidateShadow() }
     let held = URL(fileURLWithPath: dir).appendingPathComponent(heldFile)
+    var watchSource: DispatchSourceFileSystemObject?
+    let leave = {
+      watchSource?.cancel()
+      watchSource = nil
+      window.orderOut(nil)
+      exit(0)
+    }
     // On screen: the old Bark quits once it reads this.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
       try? "\(getpid())".write(to: held, atomically: true, encoding: .utf8)
+      // Watch `held` with kqueue so the stand-in vanishes in <1ms when the new Bark removes it.
+      let fd = open(held.path, O_EVTONLY)
+      if fd >= 0 {
+        let source = DispatchSource.makeFileSystemObjectSource(
+          fileDescriptor: fd, eventMask: [.delete, .rename], queue: .main)
+        source.setEventHandler { leave() }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        watchSource = source
+      }
+      if !FileManager.default.fileExists(atPath: held.path) {
+        leave()
+        return
+      }
       let gone = Timer(timeInterval: 0.05, repeats: true) { _ in
-        if !FileManager.default.fileExists(atPath: held.path) { exit(0) }
+        if !FileManager.default.fileExists(atPath: held.path) { leave() }
       }
       RunLoop.main.add(gone, forMode: .common)
     }
@@ -517,7 +696,7 @@ public enum Handoff {
         completionHandler: {
           // A launch later on is no new Bark come for it.
           try? FileManager.default.removeItem(atPath: dir)
-          exit(0)
+          leave()
         })
     }
     app.run()
@@ -537,20 +716,23 @@ public func holdFrame(_ dir: UnsafePointer<CChar>) -> Int32 {
 @_cdecl("bark_handoff_check")
 public func handoffCheck() -> Int32 {
   guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return 1 }
-  func solid(_ w: Int, _ h: Int, _ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGImage? {
+  func solid(_ w: Int, _ h: Int, _ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGImage? {
     guard
       let ctx = CGContext(
         data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
         bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
     else { return nil }
-    ctx.setFillColor(CGColor(srgbRed: r, green: g, blue: b, alpha: 1))
+    ctx.setFillColor(CGColor(srgbRed: r, green: g, blue: b, alpha: a))
     ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
     return ctx.makeImage()
   }
   let scale = 2
   guard let ui = solid(320 * scale, 200 * scale, 0.15, 0.2, 0.3),
-    let page = solid(200 * scale, 180 * scale, 0.9, 0.85, 0.8)
+    let page = solid(200 * scale, 180 * scale, 0.9, 0.85, 0.8),
+    let blank = solid(320 * scale, 200 * scale, 0, 0, 0, 0)
   else { return 2 }
+  if Handoff.hasVisiblePixels(blank) { return 11 }
+  if !Handoff.hasVisiblePixels(ui) { return 12 }
   let pageRect = CGRect(x: 110, y: 10, width: 200, height: 180)
   guard
     let composed = Handoff.composeImage(
@@ -558,6 +740,7 @@ public func handoffCheck() -> Int32 {
       pages: [(rect: pageRect, cornerRadius: 8, maskPath: nil, image: page)])
   else { return 3 }
   if composed.width != 320 * scale || composed.height != 200 * scale { return 4 }
+  if !Handoff.hasVisiblePixels(composed) { return 13 }
   let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bark-handoff-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: dir) }
   do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) } catch {
@@ -572,12 +755,15 @@ public func handoffCheck() -> Int32 {
   let saved: [String: Any] = [
     "frame": [100.0, 100.0, 320.0, 200.0],
     "origin": [0.15, 0.85],
+    "fullScreen": true,
     "at": Date().timeIntervalSince1970,
   ]
   guard let json = try? JSONSerialization.data(withJSONObject: saved),
     (try? json.write(to: dir.appendingPathComponent("handoff.json"), options: .atomic)) != nil
   else { return 8 }
-  guard let handed = Handed(dir.path) else { return 9 }
+  guard let handed = Handed(dir.path), handed.fullScreen else { return 9 }
   guard FrameCover(handed) != nil else { return 10 }
+  let staticCover = StaticCover(handed)
+  guard (staticCover.layer?.contents as AnyObject?) === (handed.image as AnyObject) else { return 14 }
   return 0
 }

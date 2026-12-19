@@ -50,13 +50,20 @@ export class RuneHandoff extends Context.Service<
 export const revealAccent = (state: BrowserState) => hexOfHsl(themeTokens(shownTheme(state).backdrop).accent)
 
 /**
- * Done once the selected tab has drawn: its page has an address and has stopped loading, or it has taken
- * `DRAWN_WAIT`. A window with no tab to show is drawn as it is.
+ * Done once the selected tab has drawn: its page has an address (skipping Chromium's initial `about:blank`
+ * when restoring a real page) and has stopped loading, or it has taken `DRAWN_WAIT`. A window with no tab
+ * to show is drawn as it is.
  */
-export const selectedTabDrawn = (page: () => { url: () => string; isLoading: () => boolean } | undefined) =>
+export const selectedTabDrawn = (
+	page: () => { url: () => string; isLoading: () => boolean } | undefined,
+	expectsWebPage: () => boolean = () => false,
+) =>
 	Effect.sync(() => {
 		const shown = page()
-		return shown === undefined || (shown.url() !== "" && !shown.isLoading())
+		if (shown === undefined) return true
+		const url = shown.url()
+		if (url === "" || (url === "about:blank" && expectsWebPage())) return false
+		return !shown.isLoading()
 	}).pipe(
 		Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: Boolean }),
 		Effect.timeoutOrElse({ duration: DRAWN_WAIT, orElse: () => Effect.succeed(true) }),
