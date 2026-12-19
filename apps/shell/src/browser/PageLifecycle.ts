@@ -6,7 +6,6 @@
  */
 import { withoutTab } from "@bark/browser-state/tabs"
 import {
-	type ContextMenuRequest,
 	type DeviceRequest,
 	type DisplayRequest,
 	type EngineName,
@@ -15,12 +14,11 @@ import {
 	type Page,
 	PageEvent,
 	type PageMenu,
-	type PageMenuContext,
 	type PressKeys,
 	type StorageTransfer,
 	type View,
 } from "@bark/engine"
-import { Desktop, MenuItem } from "@bark/engine/desktop"
+import { Desktop } from "@bark/engine/desktop"
 import {
 	type BrowserState,
 	DEFAULT_PROFILE_ID,
@@ -29,27 +27,29 @@ import {
 	type TabId,
 	type ThemeColor,
 } from "@bark/protocol"
-import { Context, Deferred, Effect, Exit, type Fiber, Layer, Match, Option, Semaphore, Stream } from "effect"
+import { Context, Effect, Layer, Match, Option, Stream } from "effect"
 import { join } from "node:path"
-import { historyOf, live, type OpenTab, type Profile, thaw, titleOf, urlOf } from "../browser-model.ts"
+import { historyOf, live, type OpenTab, type Profile, urlOf } from "../browser-model.ts"
 import { tintOfIcon } from "../favicon-tint.ts"
 import { isWebLink, opensFromPage, sameSite } from "../link-sites.ts"
 import { edgeColorOf, PAGE_EDGE_HEIGHT } from "../page-color.ts"
 import { pinOnPage, previousTab, samePage } from "../pinned-page.ts"
+import { nextEngine, toggledEngine } from "../site-engines.ts"
 import { keepsSnapshot, SNAPSHOT_DIR, SNAPSHOT_MAX_WIDTH, snapshotName } from "../snapshots.ts"
 import { Storage } from "../storage.ts"
-import { nextEngine, toggledEngine } from "../site-engines.ts"
 import { switchedHistory, webAddress } from "../web-address.ts"
+import { AgentControl } from "./AgentControl.ts"
 import { BrowserPrefs } from "./BrowserPrefs.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
 import { makeEngineAsks } from "./engine-asks.ts"
 import { makeHangQuestions } from "./hang-questions.ts"
+import { makePageClosing } from "./page-closing.ts"
+import { makePageContextMenu } from "./page-context-menu.ts"
 import { ProfileRegistry } from "./ProfileRegistry.ts"
 import { TabStore } from "./TabStore.ts"
 import { WindowChrome } from "./WindowChrome.ts"
 
 const MOD_MENU = "Bark mods"
-const UNLOAD_DEADLINE_MS = 3_000
 const WAKING_DEADLINE_MS = 4_000
 const WAKING_AFTER_DOM_READY_MS = 250
 const SNAPSHOT_AFTER_LOAD_MS = 1_500
@@ -57,15 +57,6 @@ const EDGE_SAMPLE_DELAY_MS = 120
 const PAGE_BACKGROUND = "#ffffff"
 const CLEAR_BACKGROUND = "#00000000"
 const CARRY_STORAGE_TIMEOUT = "2 seconds"
-
-const shownAt = (context: PageMenuContext, params: ContextMenuRequest) =>
-	Match.value(context).pipe(
-		Match.when("page", () => true),
-		Match.when("link", () => params.linkUrl !== ""),
-		Match.when("image", () => params.image),
-		Match.when("selection", () => params.selection !== ""),
-		Match.exhaustive,
-	)
 
 interface PageLifecycleHooks {
 	readonly remember?: (
@@ -99,7 +90,6 @@ interface PageLifecycleHooks {
 	readonly boostFrame?: (owner: Profile, frame: Frame) => Effect.Effect<void>
 	readonly hasPageModsOrBoost?: (owner: Profile, url: string) => boolean
 	readonly pressed?: (page: Page, keys: PressKeys | undefined) => void
-	readonly isDriven?: (tab: TabId) => boolean
 	readonly dismissExtensionPopup?: () => void
 	readonly forgetFloatingVideo?: (tab: TabId) => void
 	readonly modMenuOf?: (owner: Profile) => PageMenu
@@ -132,7 +122,6 @@ interface MutablePageHooks {
 	boostFrame: (owner: Profile, frame: Frame) => Effect.Effect<void>
 	hasPageModsOrBoost: (owner: Profile, url: string) => boolean
 	pressed: (page: Page, keys: PressKeys | undefined) => void
-	isDriven: (tab: TabId) => boolean
 	dismissExtensionPopup: () => void
 	forgetFloatingVideo: (tab: TabId) => void
 	modMenuOf: (owner: Profile) => PageMenu
@@ -141,6 +130,7 @@ interface MutablePageHooks {
 
 export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browser/PageLifecycle", {
 	make: Effect.gen(function* () {
+		const agent = yield* AgentControl
 		const runtime = yield* BrowserRuntime
 		const browserPrefs = yield* BrowserPrefs
 		const chrome = yield* WindowChrome
@@ -170,7 +160,7 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			departing,
 			openers,
 			windowOpeners,
-			backingTo,
+			cancelBack,
 			tabPersistence,
 			views,
 			floatingSidebar,
@@ -217,7 +207,6 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			boostFrame: () => Effect.void,
 			hasPageModsOrBoost: () => false,
 			pressed: () => {},
-			isDriven: () => false,
 			dismissExtensionPopup: () => {},
 			forgetFloatingVideo: () => {},
 			modMenuOf: () => ({ label: MOD_MENU, items: [] }),
@@ -247,7 +236,6 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			"boostFrame",
 			"hasPageModsOrBoost",
 			"pressed",
-			"isDriven",
 			"dismissExtensionPopup",
 			"forgetFloatingVideo",
 			"modMenuOf",
@@ -278,7 +266,6 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			if (next.boostFrame) hooks.boostFrame = next.boostFrame
 			if (next.hasPageModsOrBoost) hooks.hasPageModsOrBoost = next.hasPageModsOrBoost
 			if (next.pressed) hooks.pressed = next.pressed
-			if (next.isDriven) hooks.isDriven = next.isDriven
 			if (next.dismissExtensionPopup) hooks.dismissExtensionPopup = next.dismissExtensionPopup
 			if (next.forgetFloatingVideo) hooks.forgetFloatingVideo = next.forgetFloatingVideo
 			if (next.modMenuOf) hooks.modMenuOf = next.modMenuOf
@@ -473,7 +460,7 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			tabs,
 			profile: current,
 			shownTab,
-			closing: (id) => unloading.has(id),
+			closing: (id) => closing.isUnloading(id),
 			now: () => clock.currentTimeMillisUnsafe(),
 			switchPage: (open, url, swapped) => switchPage(open, url, "WebKit", swapped),
 			syncPrompt: () => hooks.syncPrompt(),
@@ -559,32 +546,6 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			runFork,
 		})
 
-		const unloading = new Map<TabId, Fiber.Fiber<void>>()
-		const resting = new Set<TabId>()
-		const closingWaits = new Map<TabId, Deferred.Deferred<boolean>>()
-		const leavingForQuit = new Map<
-			TabId,
-			{ readonly went: Deferred.Deferred<boolean>; deadline: Fiber.Fiber<void> | undefined }
-		>()
-		let quitCalledOff = false
-		let askingToLeave = false
-		const leaveQuestions = Semaphore.makeUnsafe(1)
-
-		yield* Effect.addFinalizer(() =>
-			Effect.sync(() => {
-				for (const deadline of unloading.values()) deadline.interruptUnsafe()
-				unloading.clear()
-				departing.clear()
-			}),
-		)
-
-		const settleClosing = (id: TabId, went: boolean) => {
-			const wait = closingWaits.get(id)
-			if (wait === undefined) return
-			closingWaits.delete(id)
-			Deferred.doneUnsafe(wait, Exit.succeed(went))
-		}
-
 		const setProblem = (open: OpenTab, problem: PageProblem | null) => {
 			if (open.problem === null && problem === null) return
 			open.problem = problem
@@ -593,15 +554,10 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			publish()
 		}
 
-		const closePage = (open: OpenTab) => {
+		const closePage = (open: OpenTab): void => {
 			const { view, contents, watcher } = open
 			if (view === null || contents === null) return
-			const leaving = leavingForQuit.get(open.id)
-			if (leaving !== undefined) {
-				leavingForQuit.delete(open.id)
-				leaving.deadline?.interruptUnsafe()
-				Deferred.doneUnsafe(leaving.went, Exit.succeed(true))
-			}
+			closing.detached(open.id)
 			hooks.clearLinkHover(open.id, false)
 			open.view = null
 			open.contents = null
@@ -625,9 +581,6 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 
 		const rest = (open: OpenTab) => {
 			const id = open.id
-			unloading.get(id)?.interruptUnsafe()
-			unloading.delete(id)
-			resting.delete(id)
 			const owner = open.profile
 			const wasActive = owner.activeTabId === id
 			owner.dispatch({
@@ -652,30 +605,6 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			publish()
 		}
 
-		const finishClosing = (id: TabId) => {
-			settleClosing(id, true)
-			const open = tabs.get(id)
-			const resume = open?.switching
-			if (open && resume) {
-				open.switching = null
-				unloading.get(id)?.interruptUnsafe()
-				unloading.delete(id)
-				return resume()
-			}
-			if (open !== undefined && resting.has(id)) rest(open)
-			else close(id, true)
-		}
-
-		const unloadDeadline = (id: TabId) =>
-			runFork(
-				Effect.sleep(UNLOAD_DEADLINE_MS).pipe(
-					Effect.map(() => {
-						unloading.delete(id)
-						finishClosing(id)
-					}),
-				),
-			)
-
 		const leaveClosing = (open: OpenTab, keeps: boolean) => {
 			const owner = open.profile
 			if (splitWith(open.id) !== undefined) return
@@ -694,187 +623,34 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			if (owner === current()) publish()
 		}
 
-		const closeAsking = (id: TabId, reopenable: boolean) => {
-			const open = tabs.get(id)
-			if (open === undefined || unloading.has(id) || leavingForQuit.has(id)) return
-			const keeps = open.switching === null && keepsPlace(id)
-			const contents = live(open)
-			if (contents === undefined) return keeps ? rest(open) : close(id, reopenable)
-			thaw(contents)
-			if (keeps) {
-				open.url = urlOf(open)
-				open.title = titleOf(open)
-				open.history = historyOf(open)
-				tabPersistence.changed(open.profile)
-				resting.add(id)
-			}
-			unloading.set(id, unloadDeadline(id))
-			if (open.switching === null) leaveClosing(open, keeps)
-			contents.close("Ask")
-		}
-
-		const askToLeave = (open: OpenTab) =>
-			leaveQuestions.withPermits(1)(
-				Effect.gen(function* () {
-					if (tabs.get(open.id) !== open || live(open) === undefined) return true
-					if (quitCalledOff && (leavingForQuit.has(open.id) || closingWaits.has(open.id)))
-						return false
-					if (!isShown(open.id) && !tearingDown()) select(open.id)
-					window.show()
-					askingToLeave = true
-					desktop.releaseQuit()
-					const button = yield* desktop
-						.ask(window, {
-							kind: "Question",
-							message: "Leave this site?",
-							detail: "Changes you made may not be saved.",
-							buttons: ["Leave", "Stay"],
-							defaultButton: 0,
-							cancelButton: 1,
-						})
-						.pipe(Effect.ensuring(Effect.sync(() => (askingToLeave = false))))
-					return button === 0
-				}),
-			)
-
-		const wentForQuit = (open: OpenTab) => {
-			const leaving = leavingForQuit.get(open.id)
-			if (leaving === undefined) return
-			leavingForQuit.delete(open.id)
-			leaving.deadline?.interruptUnsafe()
-			open.switching = null
-			closePage(open)
-			tabPersistence.changed(open.profile)
-			Deferred.doneUnsafe(leaving.went, Exit.succeed(true))
-			publish()
-		}
-
-		const quitDeadline = (open: OpenTab) =>
-			runFork(Effect.sleep(UNLOAD_DEADLINE_MS).pipe(Effect.map(() => wentForQuit(open))))
-
-		const letPagesGoForQuit: Effect.Effect<boolean> = Effect.suspend(() => {
-			quitCalledOff = false
-			if (askingToLeave) desktop.releaseQuit()
-			const pages = [...tabs.values()].filter(
-				(open) => live(open) !== undefined && !leavingForQuit.has(open.id),
-			)
-			return Effect.forEach(
-				pages,
-				(open) =>
-					Effect.suspend(() => {
-						const contents = live(open)
-						if (contents === undefined) return Effect.succeed(true)
-						if (unloading.has(open.id)) {
-							const wait = closingWaits.get(open.id) ?? Deferred.makeUnsafe<boolean>()
-							closingWaits.set(open.id, wait)
-							return Deferred.await(wait)
-						}
-						const went = Deferred.makeUnsafe<boolean>()
-						open.url = urlOf(open)
-						open.title = titleOf(open)
-						open.history = historyOf(open)
-						leavingForQuit.set(open.id, { went, deadline: quitDeadline(open) })
-						thaw(contents)
-						contents.close("Ask")
-						return Deferred.await(went)
-					}),
-				{ concurrency: "unbounded" },
-			).pipe(
-				Effect.map((went) => went.every(Boolean)),
-				Effect.withSpan("Browser.letPagesGoForQuit"),
-			)
+		const closing = yield* makePageClosing({
+			tabs,
+			departing,
+			window,
+			tearingDown,
+			runFork,
+			publish,
+			isShown,
+			select,
+			keepsPlace,
+			changed: tabPersistence.changed,
+			closePage,
+			rest,
+			leaveClosing,
+			close,
+			stayed: (id) => {
+				cancelBack(id)
+				engineAsks.stayed(id)
+			},
 		})
+		const { closeAsking, letPagesGoForQuit, isClosing, askingToLeave } = closing
 
-		const contextMenu = (contents: Page, params: ContextMenuRequest, pageOwner?: Profile) => {
-			const contentsTab = tabIdOf(contents)
-			const owner =
-				pageOwner ??
-				(contentsTab === undefined ? undefined : tabs.get(contentsTab)?.profile) ??
-				current()
-			const items: Array<MenuItem> = []
-			if (params.linkUrl !== "") {
-				items.push(
-					MenuItem.Action({
-						label: "Open Link in New Tab",
-						run: () => void openLink(owner, params.linkUrl, false),
-					}),
-					MenuItem.Separator(),
-				)
-			}
-			if (params.image) {
-				items.push(
-					MenuItem.Action({
-						label: "Copy Image",
-						run: () => contents.copyImageAt(params.x, params.y),
-					}),
-					MenuItem.Action({
-						label: "Copy Image Address",
-						run: () => desktop.writeText(params.sourceUrl),
-					}),
-					MenuItem.Separator(),
-				)
-			}
-			if (params.editable && params.misspelledWord !== "") {
-				const guesses = params.suggestions.slice(0, 5)
-				items.push(
-					...(guesses.length === 0
-						? [
-								MenuItem.Action({
-									label: "No Guesses Found",
-									enabled: false,
-									run: () => undefined,
-								}),
-							]
-						: guesses.map((guess) =>
-								MenuItem.Action({
-									label: guess,
-									run: () => contents.replaceMisspelling(guess),
-								}),
-							)),
-					MenuItem.Action({
-						label: "Learn Spelling",
-						run: () => contents.learnSpelling(params.misspelledWord),
-					}),
-					MenuItem.Separator(),
-				)
-			}
-			if (params.editable) {
-				items.push(
-					MenuItem.Edit({ role: "Cut" }),
-					MenuItem.Edit({ role: "Copy" }),
-					MenuItem.Edit({ role: "Paste" }),
-					MenuItem.Separator(),
-				)
-			} else if (params.selection !== "") {
-				items.push(MenuItem.Edit({ role: "Copy" }), MenuItem.Separator())
-			}
-			items.push(
-				MenuItem.Action({ label: "Back", enabled: contents.canGoBack(), run: contents.goBack }),
-				MenuItem.Action({
-					label: "Forward",
-					enabled: contents.canGoForward(),
-					run: contents.goForward,
-				}),
-				MenuItem.Action({ label: "Reload", run: contents.reload }),
-			)
-			const modItems = hooks
-				.modMenuOf(owner)
-				.items.flatMap(({ label, context, run }) =>
-					shownAt(context, params) ? [MenuItem.Action({ label, run })] : [],
-				)
-			if (modItems.length)
-				items.push(MenuItem.Separator(), MenuItem.Submenu({ label: MOD_MENU, items: modItems }))
-			const fromExtensions = owner.session.extensions.menuItems(contents, params)
-			if (fromExtensions.length > 0) items.push(MenuItem.Separator(), ...fromExtensions)
-			items.push(
-				MenuItem.Separator(),
-				MenuItem.Action({
-					label: "Inspect Element",
-					run: () => contents.inspectElement(params.x, params.y),
-				}),
-			)
-			desktop.popup(items)
-		}
+		const contextMenu = makePageContextMenu({
+			desktop,
+			ownerOf: tabStore.ownerOf,
+			openLink,
+			modMenuOf: (owner) => hooks.modMenuOf(owner),
+		})
 
 		const chooseDevice = ({ kind, asker, devices }: DeviceRequest) =>
 			desktop.choose(window, [
@@ -1000,33 +776,7 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 						return false
 					return hooks.dismissPermissionPrompt(open.id)
 				},
-				beforeUnload: () =>
-					Effect.gen(function* () {
-						unloading.get(open.id)?.interruptUnsafe()
-						if (departing.delete(open.id)) publish()
-						const quitting = leavingForQuit.get(open.id)
-						quitting?.deadline?.interruptUnsafe()
-						if (yield* askToLeave(open)) {
-							if (unloading.has(open.id)) unloading.set(open.id, unloadDeadline(open.id))
-							if (quitting !== undefined) quitting.deadline = quitDeadline(open)
-							return true
-						}
-						if (closingWaits.has(open.id)) {
-							quitCalledOff = true
-							settleClosing(open.id, false)
-						}
-						unloading.delete(open.id)
-						resting.delete(open.id)
-						open.switching = null
-						backingTo.delete(open.id)
-						engineAsks.stayed(open.id)
-						if (quitting !== undefined) {
-							quitCalledOff = true
-							leavingForQuit.delete(open.id)
-							Deferred.doneUnsafe(quitting.went, Exit.succeed(false))
-						}
-						return false
-					}),
+				beforeUnload: () => closing.beforeUnload(open),
 			})
 
 			const handle = (event: PageEvent): Effect.Effect<void> =>
@@ -1135,12 +885,7 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 							hooks.forgetSitePermissions(open.id)
 							hooks.forgetSignIns(open.id)
 							hooks.syncPrompt()
-							if (leavingForQuit.has(open.id)) return wentForQuit(open)
-							if (unloading.has(open.id)) {
-								unloading.get(open.id)?.interruptUnsafe()
-								unloading.delete(open.id)
-								return finishClosing(open.id)
-							}
+							if (isClosing(open.id)) return closing.pageGone(open)
 							woke(open, view)
 							open.media = null
 							open.frameMedia.clear()
@@ -1177,7 +922,7 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 						Effect.sync(() => {
 							hooks.pressed(contents, keys)
 							hooks.linkRoutingStopWatching(open)
-							if (hooks.isDriven(open.id)) return
+							if (agent.isDriven(open.id)) return
 							hooks.dismissExtensionPopup()
 							focusPane(open.id)
 						}),
@@ -1193,8 +938,7 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 						Effect.sync(() => {
 							hangQuestions.stop(open.id)
 							if (open.contents !== contents) return
-							if (leavingForQuit.has(open.id)) wentForQuit(open)
-							else finishClosing(open.id)
+							closing.pageGone(open)
 						}),
 				})
 			open.watcher = watch(contents, handle)
@@ -1229,7 +973,7 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 		}
 
 		const switchPage = (open: OpenTab, url: string, destination: EngineName, swapped?: () => void) => {
-			if (unloading.has(open.id) || leavingForQuit.has(open.id)) return
+			if (isClosing(open.id)) return
 			const history = switchedHistory(historyOf(open), url)
 			const carriesSignIn = sameSite(urlOf(open), url)
 			let transfer: StorageTransfer | undefined
@@ -1248,7 +992,8 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			}
 			const page = open.contents
 			const leave = () => {
-				if (open.contents !== page || tabs.get(open.id) !== open || unloading.has(open.id)) return
+				if (open.contents !== page || tabs.get(open.id) !== open || closing.isUnloading(open.id))
+					return
 				if (tabEngines.asksToLeave(open.engine) && live(open)) {
 					open.switching = swap
 					closeAsking(open.id, false)
@@ -1265,6 +1010,21 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 					),
 				)
 			else leave()
+		}
+
+		const navigate = (open: OpenTab, url: string) => {
+			const destination = tabEngines.forAddress(open.profile, url)
+			if (routes && open.engine !== destination) return switchPage(open, url, destination)
+			if (open.view === null) {
+				open.url = url
+				tabPersistence.changed(open.profile)
+				open.history = null
+				wake(open).page.focus()
+			} else {
+				open.homing = open.pin !== null && samePage(url, open.pin.url)
+				open.view.page.load(url)
+				open.view.page.focus()
+			}
 		}
 
 		const loosePage = (owner: Profile) => {
@@ -1284,12 +1044,7 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			switchPage,
 			takeSnapshot,
 			sampleEdge,
-			onTabClosing: (id) => {
-				settleClosing(id, true)
-				unloading.get(id)?.interruptUnsafe()
-				unloading.delete(id)
-				resting.delete(id)
-			},
+			onTabClosing: closing.onTabClosing,
 			onTabClosed: (id) => {
 				engineAsks.forget(id)
 				hooks.deleteBlockedCount(id)
@@ -1313,8 +1068,7 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			removeExtensionTab: (page) => {
 				const tabId = tabIdOf(page)
 				if (tabId === undefined) return
-				if (unloading.has(tabId)) finishClosing(tabId)
-				else close(tabId, true)
+				closing.removeTab(tabId)
 			},
 			createExtensionWindow: (owner, urls, source) => {
 				for (const url of urls) openTab(owner, url, true, "Today", source)
@@ -1324,42 +1078,31 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 		return {
 			registerHooks,
 			verifyHooks,
-			unloading,
-			leavingForQuit,
-			isClosing: (id: TabId) => unloading.has(id) || leavingForQuit.has(id),
-			askingToLeave: () => askingToLeave,
+			isClosing,
+			askingToLeave,
 			certificateErrorOf,
 			tintOf,
 			sampleEdge,
-			sampleEdgeSoon,
-			takeSnapshot,
-			enterPageFullScreen,
 			leavePageFullScreen,
 			engineAsks,
 			enginePromptState,
-			canHandoff,
 			trialPage,
 			trialState,
 			openInOtherEngine,
 			routeToChromium,
 			toggleSiteEngine,
-			hangQuestions,
 			setProblem,
 			closePage,
 			closeAsking,
-			finishClosing,
 			letPagesGoForQuit,
 			contextMenu,
-			chooseDevice,
-			chooseDisplay,
-			confirmPairing,
 			watch,
 			hearPresses,
 			loadCarrying,
 			peeks,
 			attach,
 			wake,
-			switchPage,
+			navigate,
 			loosePage,
 			closeLoosePage,
 		}

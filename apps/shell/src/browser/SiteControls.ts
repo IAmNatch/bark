@@ -1,10 +1,10 @@
 /**
- * Per-site controls, privacy, media, find-in-page, downloads, and sleep/archive management: owns
+ * Per-site controls, privacy, media, find-in-page, and downloads: owns
  * `siteDarkMode`, `blockedCounts`, `sitePermissions`, `signIns`, `syncPrompt`, `find`, `mediaControls`,
- * `downloadBucket`, `sleepAndArchive`, zoom/mute/clear/share/capture, and `siteOf`/`nowPlaying`.
+ * `downloadBucket`, zoom/mute/clear/share/capture, and `siteOf`/`nowPlaying`.
  */
 import { shownIdsOf } from "@bark/browser-state"
-import { type Page, WindowHost } from "@bark/engine"
+import type { Page } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
 import {
 	boostFor,
@@ -13,6 +13,7 @@ import {
 	type NowPlaying,
 	Overlay,
 	type Rect,
+	type ScreenshotResult,
 	type SignInPrompt,
 	type Site,
 	type TabId,
@@ -20,33 +21,27 @@ import {
 	zoomed,
 } from "@bark/protocol"
 import { Context, Effect, Layer, Match, Option } from "effect"
-import { join } from "node:path"
-import { ArchiveStore } from "../archive.ts"
 import { blockingHostOf, ContentBlocking } from "../blocking/content-blocking.ts"
 import { darkSitesFile, live, sitePermissionsFile, titleOf, urlOf } from "../browser-model.ts"
 import { framesMedia, nowPlayingOf, playingTabs } from "../now-playing.ts"
 import { encodeDecisions, originOf, permissionsFor } from "../permissions.ts"
 import { savedDarkSites } from "../saved.ts"
 import { makeSignIns } from "../sign-ins.ts"
-import { Storage } from "../storage.ts"
 import { BrowserPrefs } from "./BrowserPrefs.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
+import type { FeatureCommands } from "./commands.ts"
 import { makeDownloadBucket } from "./download-bucket.ts"
 import { makeFind } from "./find.ts"
 import { makeMediaControls } from "./media-controls.ts"
 import { takesNoKeyboard } from "./overlay.ts"
 import { PageLifecycle } from "./PageLifecycle.ts"
 import { ProfileRegistry } from "./ProfileRegistry.ts"
+import { makeScreenshotWriter } from "./screenshot-writer.ts"
 import { SecondaryWindows } from "./SecondaryWindows.ts"
 import { makeSiteDarkMode } from "./site-dark-mode.ts"
 import { makeSitePermissions } from "./site-permissions.ts"
-import { makeSleepAndArchive } from "./sleep-and-archive.ts"
 import { TabStore } from "./TabStore.ts"
 import { WindowChrome } from "./WindowChrome.ts"
-
-interface SiteControlsHooks {
-	readonly isDriven?: (id: TabId) => boolean
-}
 
 export class SiteControls extends Context.Service<SiteControls>()("bark/browser/SiteControls", {
 	make: Effect.gen(function* () {
@@ -58,45 +53,16 @@ export class SiteControls extends Context.Service<SiteControls>()("bark/browser/
 		const pageLifecycle = yield* PageLifecycle
 		const secondaryWindows = yield* SecondaryWindows
 		const desktop = yield* Desktop
-		const storage = yield* Storage
+		const saveScreenshot = yield* makeScreenshotWriter()
 		const blocking = yield* ContentBlocking
-		const windowHost = yield* WindowHost
-		// Ensure ArchiveStore is present in layer context for makeSleepAndArchive.
-		yield* ArchiveStore
 
-		const { engine, tabEngines, clock, runFork, write, tearingDown, publish, publishNow } = runtime
+		const { engine, tabEngines, runFork, write, tearingDown, publish } = runtime
 		const { prefs, changeLayout, appearance } = browserPrefs
 		const { window, overlayView, iconUrl, toasts, overlays, menus } = chrome
 		const { profiles, current, privateTo } = profileRegistry
-		const {
-			tabs,
-			tabPersistence,
-			tabIdOf,
-			pageOf,
-			ownerOf,
-			shownTab,
-			active,
-			isShown,
-			drivenOrOpenedByDriven,
-			addTab,
-			select,
-			closeAll,
-		} = tabStore
-		const { engineAsks, closePage, isClosing } = pageLifecycle
+		const { tabs, tabIdOf, pageOf, ownerOf, shownTab, active, drivenOrOpenedByDriven } = tabStore
+		const { engineAsks } = pageLifecycle
 		const { floatingVideos, peekCard, littleArcs, pagePlaying, openPages } = secondaryWindows
-
-		const REQUIRED_HOOKS: ReadonlyArray<keyof SiteControlsHooks> = ["isDriven"]
-		const registered = new Set<string>()
-		let isDriven: (id: TabId) => boolean = () => false
-		const registerHooks = (next: SiteControlsHooks) => {
-			for (const [key, value] of Object.entries(next)) if (value !== undefined) registered.add(key)
-			if (next.isDriven) isDriven = next.isDriven
-		}
-		const verifyHooks = () => {
-			const missing = REQUIRED_HOOKS.filter((name) => !registered.has(name))
-			if (missing.length > 0)
-				throw new Error(`SiteControls missing required hooks: ${missing.join(", ")}`)
-		}
 
 		const siteDarkMode = makeSiteDarkMode({
 			darkenInDarkAppearance: () => prefs().darkenInDarkAppearance,
@@ -323,45 +289,35 @@ export class SiteControls extends Context.Service<SiteControls>()("bark/browser/
 			desktop.share(window, contents.url(), x, y)
 		}
 
-		const captureSite = Effect.gen(function* () {
-			const contents = active()
-			if (contents === undefined) return false
-			const image = yield* contents.capture.pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()))
-			if (Option.isNone(image)) return false
-			const png = image.value
-			yield* Effect.ignore(desktop.writePng(png))
-			const taken = new Date().toLocaleString("sv-SE").replaceAll(":", ".").replace(" ", " at ")
-			const file = join(desktop.path("downloads"), `Bark Screenshot ${taken}.png`)
-			if (yield* storage.write(file, png)) downloads.addFile(file, privateTo(current()))
-			return true
-		}).pipe(Effect.withSpan("Browser.captureSite"))
-
-		const sleepAndArchive = yield* makeSleepAndArchive({
-			profile: current,
-			profiles,
-			tabs,
-			littleArcs,
-			now: () => clock.currentTimeMillisUnsafe(),
-			tearingDown,
-			memory: () => desktop.memory?.(),
-			processMemory: () => desktop.processMemory?.(),
-			memorySaver: () => prefs().memorySaver,
-			isShown,
-			isDriven: (id) => isDriven(id),
-			closing: isClosing,
-			pictured: floatingVideos.pictured,
-			playing: (contents) => pagePlaying.get(contents) === true,
-			focused: (little) => little.window === windowHost.focusedWindow(),
-			closePage,
-			closeAll,
-			closeArchive: () => overlays.closeIfShowing("Archive"),
-			select,
-			addTab,
-			changed: tabPersistence.changed,
-			runFork,
-			publish,
-			publishState: Effect.sync(publishNow),
-		})
+		let captureId = 0
+		const captureSite = () => {
+			const panel = overlays.current()
+			const page = active()
+			const url = page?.url()
+			const priv = privateTo(current())
+			const id = ++captureId
+			const report = (result: ScreenshotResult) => {
+				if (id !== captureId) return
+				if (!Overlay.guards.SiteControls(panel)) return toasts.show(result)
+				if (overlays.current() === panel && active() === page && page?.url() === url)
+					overlays.replace(
+						Overlay.cases.SiteControls.make({ anchor: panel.anchor, screenshot: { id, result } }),
+					)
+			}
+			void runFork(
+				Effect.gen(function* () {
+					if (!page) return report("ScreenshotFailed")
+					const image = yield* page.capture.pipe(
+						Effect.orElseSucceed(() => Option.none<Uint8Array>()),
+					)
+					if (Option.isNone(image)) return report("ScreenshotFailed")
+					const png = image.value
+					const { savedFile, result } = yield* saveScreenshot(png)
+					if (savedFile !== undefined) downloads.addFile(savedFile, priv)
+					report(result)
+				}).pipe(Effect.withSpan("Browser.captureSite")),
+			)
+		}
 
 		// Register SiteControls hooks into lower tiers.
 		chrome.registerHooks({
@@ -428,30 +384,53 @@ export class SiteControls extends Context.Service<SiteControls>()("bark/browser/
 		})
 
 		return {
-			registerHooks,
-			verifyHooks,
 			siteDarkMode,
 			sitePermissions,
-			signIns,
-			signInShown,
-			syncPrompt,
-			siteOf,
-			activeSite,
-			openSiteControls,
-			find,
+			state: () => ({
+				site: activeSite(),
+				prompt: sitePermissions.shown(),
+				signIn: signInShown(),
+				nowPlaying: nowPlaying(),
+				contentBlocking: blocking.state(),
+				downloads: downloads.list(),
+			}),
 			zoomSite,
-			zoomShown,
 			setSiteMuted,
-			toggleSiteBlocking,
-			toggleSiteMuted,
-			mediaControls,
-			nowPlaying,
+			actions: {
+				PauseAllMedia: mediaControls.pauseAll,
+				FindInPage: find.open,
+				FindNext: () => find.again(true),
+				FindPrevious: () => find.again(false),
+				ZoomIn: () => zoomShown("In"),
+				ZoomOut: () => zoomShown("Out"),
+				ActualSize: () => zoomShown("Reset"),
+				TakeScreenshot: captureSite,
+			},
+			commands: {
+				...downloadBucket.commands,
+				OpenSiteControls: ({ anchor }) => openSiteControls(anchor),
+				FindInPage: ({ text, forward }) => find.search(text, forward),
+				ShareSite: ({ x, y }) => shareSite(x, y),
+				CaptureSite: captureSite,
+				...sitePermissions.commands,
+				AnswerEnginePrompt: ({ id, answer }) => engineAsks.answer(id, answer),
+				AnswerSignIn: ({ id, credentials }) => {
+					signIns.answer(id, credentials)
+					syncPrompt()
+				},
+				ToggleSiteMuted: toggleSiteMuted,
+				...siteDarkMode.commands,
+				...mediaControls.commands,
+				ZoomSite: ({ direction }) => zoomSite(direction),
+
+				SetContentBlocking: ({ enabled }) => void runFork(blocking.setEnabled(enabled)),
+				SetBlockingList: ({ id, enabled }) => void runFork(blocking.setList(id, enabled)),
+				UpdateBlockingLists: () => void runFork(blocking.update),
+				ToggleSiteBlocking: toggleSiteBlocking,
+			} satisfies FeatureCommands,
 			downloadBucket,
 			downloads,
 			clearSiteData,
-			shareSite,
-			captureSite,
-			sleepAndArchive,
 		}
 	}),
 }) {

@@ -21,6 +21,10 @@ through it and its submenus, a typed character jumps to the next row that starts
 Rune shell, whose document hears only the named keys), and Escape, a press outside or the window losing
 focus close it. A menu taller than the window scrolls, and follows the row the keys reach.
 
+Screenshot tries both the clipboard and Downloads. The button and the keyboard shortcut report which
+succeeded once both attempts finish. Only a saved file appears in Downloads. Closing the popover and
+opening it again keeps a late result from changing the new button.
+
 Dark Mode draws the site's pages dark, as Chrome's own dark mode for web contents does: Chromium darkens a
 light page's colours and images itself, and leaves a page that is dark already as it is. A site is in one of
 three states, and a press on the row moves it to the next:

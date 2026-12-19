@@ -54,6 +54,8 @@ export const memoryEngine = () => {
 	const scripts: Array<PageScript> = []
 	/** What a page's script gives back, where a test says; without one, the engine has no JavaScript. */
 	let runScript: ((script: PageScript) => unknown) | undefined
+	/** Base64 reply for full page capture. Thumbnail requests stay independent. */
+	let screenshot: string | null = null
 	const emit = (event: Event) => {
 		for (const listener of listeners) listener(event)
 	}
@@ -166,6 +168,7 @@ export const memoryEngine = () => {
 			for (const hear of hearing) hear(command)
 		},
 		request: (request) => {
+			if (request.op === "capture" && request.maxWidth === undefined) return Effect.succeed(screenshot)
 			if (request.op === "script" && request.code === IN_USE_PROBE) {
 				const answer = inUse.get(request.id) ?? []
 				if (answer === "Fails")
@@ -208,6 +211,9 @@ export const memoryEngine = () => {
 	}
 	return {
 		transport,
+		answerCapture: (png: string | null) => {
+			screenshot = png
+		},
 		subscriberCount: () => messages.size + listeners.size,
 		// BOUNDARY: forward raw IPC payloads to ShellBridge for protocol decoding.
 		onMessage: (id: number, channel: string, receive: (payload: unknown) => void) => {

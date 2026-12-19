@@ -4,13 +4,11 @@
  * tab persistence, and profile-switching orchestration.
  */
 import { shownIdsOf } from "@bark/browser-state"
-import { arrangeFavorites } from "@bark/browser-state/favorites"
 import { findFolder, parentOf, tabsOf as pinnedTabsOf } from "@bark/browser-state/pinned"
 import { placeInZone } from "@bark/browser-state/tabs"
 import type { EngineName, Page, PageId, View } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
 import {
-	backStep,
 	type FolderId,
 	type KeyBindings,
 	type LinkPreview,
@@ -23,8 +21,7 @@ import {
 	TabId,
 	type TabZone,
 } from "@bark/protocol"
-import { Context, Effect, Layer, Match } from "effect"
-import { randomUUID } from "node:crypto"
+import { Context, Effect, Layer } from "effect"
 import {
 	historyOf,
 	live,
@@ -38,12 +35,11 @@ import {
 import { makeFloatingSidebar } from "../floating-sidebar.ts"
 import { peekBounds, squarePage } from "../layout.ts"
 import { exitPageFullScreen } from "../media.ts"
-import { atPin, historyGoingTo, pinIn } from "../pinned-page.ts"
 import { recentTabs, TAB_SWITCHER_SHOW_MS } from "../recent-tabs.ts"
-import { Storage } from "../storage.ts"
 import { makeTabPersistence } from "../tab-persistence.ts"
 import { makeTimer } from "../timers.ts"
 import { makeViewReconciler } from "../view-reconciler.ts"
+import { AgentControl } from "./AgentControl.ts"
 import { BrowserPrefs } from "./BrowserPrefs.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
 import { makeGroups } from "./groups.ts"
@@ -52,6 +48,8 @@ import { ProfileRegistry } from "./ProfileRegistry.ts"
 import { makeSidebar } from "./sidebar.ts"
 import { makeSplitView } from "./split-view.ts"
 import { makeSwitcher } from "./switcher.ts"
+import { makeTabMovement, type PressedChoice } from "./tab-movement.ts"
+import { makeTabNavigation } from "./tab-navigation.ts"
 import { WindowChrome } from "./WindowChrome.ts"
 
 const SNAPSHOT_DEADLINE_MS = 1_000
@@ -62,13 +60,6 @@ interface LeftPlace {
 	readonly index: number
 	readonly folder: FolderId | null
 	readonly inFolder: number
-}
-
-interface PressedChoice {
-	readonly id: TabId
-	readonly shown: TabId
-	readonly replaced: TabId
-	readonly undo?: () => void
 }
 
 interface OpenedBehind {
@@ -86,9 +77,6 @@ interface TabStoreHooks {
 	readonly sampleEdge?: (open: OpenTab) => Effect.Effect<void>
 	readonly onTabClosing?: (id: TabId) => void
 	readonly onTabClosed?: (id: TabId) => void
-	readonly isDriven?: (id: TabId) => boolean
-	readonly forgetDriven?: (id: TabId) => void
-	readonly drivenTabs?: () => ReadonlyArray<TabId>
 	readonly noteTabSwitch?: (owner: Profile, id: TabId) => void
 	readonly findTab?: () => TabId | null
 	readonly dismissExtensionPopup?: () => void
@@ -122,9 +110,6 @@ interface MutableTabHooks {
 	sampleEdge: (open: OpenTab) => Effect.Effect<void>
 	onTabClosing: (id: TabId) => void
 	onTabClosed: (id: TabId) => void
-	isDriven: (id: TabId) => boolean
-	forgetDriven: (id: TabId) => void
-	drivenTabs: () => ReadonlyArray<TabId>
 	noteTabSwitch: (owner: Profile, id: TabId) => void
 	findTab: () => TabId | null
 	dismissExtensionPopup: () => void
@@ -148,13 +133,12 @@ interface MutableTabHooks {
 
 export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore", {
 	make: Effect.gen(function* () {
+		const agent = yield* AgentControl
 		const runtime = yield* BrowserRuntime
 		const browserPrefs = yield* BrowserPrefs
 		const chrome = yield* WindowChrome
 		const profileRegistry = yield* ProfileRegistry
 		const desktop = yield* Desktop
-		// Ensure Storage is available in layer context for makeTabPersistence.
-		yield* Storage
 
 		const { routes, tabEngines, clock, launchedAt, runFork, tearingDown, cell, publish } = runtime
 		const { allowUnified, layoutPrefs, prefs, saveLayout, changeLayout, buttonsVisible, resolve } =
@@ -169,7 +153,6 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 		const leftPlaces = new Map<TabId, LeftPlace>()
 		const openers = new Map<TabId, TabId>()
 		const windowOpeners = new Map<number, TabId>()
-		const backingTo = new Map<TabId, TabId>()
 
 		let lastTabId = 0
 		let openedBehind: OpenedBehind | null = null
@@ -186,9 +169,6 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			sampleEdge: () => Effect.void,
 			onTabClosing: () => {},
 			onTabClosed: () => {},
-			isDriven: () => false,
-			forgetDriven: () => {},
-			drivenTabs: () => [],
 			noteTabSwitch: () => {},
 			findTab: () => null,
 			dismissExtensionPopup: () => {},
@@ -219,9 +199,6 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			"sampleEdge",
 			"onTabClosing",
 			"onTabClosed",
-			"isDriven",
-			"forgetDriven",
-			"drivenTabs",
 			"noteTabSwitch",
 			"findTab",
 			"dismissExtensionPopup",
@@ -253,9 +230,6 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			if (next.sampleEdge) hooks.sampleEdge = next.sampleEdge
 			if (next.onTabClosing) hooks.onTabClosing = next.onTabClosing
 			if (next.onTabClosed) hooks.onTabClosed = next.onTabClosed
-			if (next.isDriven) hooks.isDriven = next.isDriven
-			if (next.forgetDriven) hooks.forgetDriven = next.forgetDriven
-			if (next.drivenTabs) hooks.drivenTabs = next.drivenTabs
 			if (next.noteTabSwitch) hooks.noteTabSwitch = next.noteTabSwitch
 			if (next.findTab) hooks.findTab = next.findTab
 			if (next.dismissExtensionPopup) hooks.dismissExtensionPopup = next.dismissExtensionPopup
@@ -331,30 +305,6 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 		}
 		runtime.onBeforePublish(forgetStaleBehind)
 
-		/** Whether the profile on screen shows the other regular profiles' Favorites with its own. */
-		const sharesFavorites = () => prefs().shareFavorites && !current().private
-
-		const sharedGrid = (first?: Profile) => {
-			const owners = first ? [first, ...profiles.filter((owner) => owner !== first)] : profiles
-			const favorites = owners.flatMap((owner) =>
-				owner.private
-					? []
-					: owner.order.flatMap(({ id, zone }) => {
-							const open = zone === "Favorite" ? tabs.get(id) : undefined
-							return open && !open.shared ? [open] : []
-						}),
-			)
-			return arrangeFavorites(favorites, prefs().favoriteOrder)
-		}
-
-		const favoriteKeyOf = (open: OpenTab) => {
-			if (open.favoriteKey === undefined) {
-				open.favoriteKey = randomUUID()
-				tabPersistence.changed(open.profile)
-			}
-			return open.favoriteKey
-		}
-
 		const tabsShown = (): ReadonlyArray<TabId> =>
 			sharesFavorites()
 				? [
@@ -372,14 +322,6 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			return page
 		}
 
-		const referrerOf = (open: OpenTab): OpenTab | undefined => {
-			const from = openers.get(open.id)
-			const referrer = from === undefined ? undefined : tabs.get(from)
-			return referrer !== undefined && referrer !== open && referrer.profile === open.profile
-				? referrer
-				: undefined
-		}
-
 		const candidatesOf = (owner: Profile) =>
 			owner.order.flatMap(({ id, zone }) => {
 				const open = tabs.get(id)
@@ -393,64 +335,25 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			return zone === "Favorite" || zone === "Pinned"
 		}
 
-		const goHome = (open: OpenTab) => {
-			const { pin } = open
-			if (pin === null || placeOf(open.id)?.zone === "Today") return
-			open.url = pin.url
-			open.title = pin.title
-			open.favicon = pin.favicon
-			open.history = null
-			open.committed = null
-			open.visited = null
-			open.engine = tabEngines.forAddress(open.profile, pin.url)
-			tabPersistence.changed(open.profile)
-		}
-
-		const settlePins = (owner: Profile) => {
-			for (const { id, zone } of owner.order) {
-				const open = tabs.get(id)
-				if (open === undefined) continue
-				const pin = pinIn(zone, open.pin, () => ({
-					url: urlOf(open),
-					title: titleOf(open),
-					favicon: open.favicon,
-				}))
-				if (pin === open.pin) continue
-				open.pin = pin
-				open.homing = false
-			}
-		}
-
-		const pageCanGoBack = (open: OpenTab) =>
-			live(open)?.canGoBack() === true || ((open.committed ?? open.history)?.index ?? 0) > 0
-
-		const backStepOf = (open: OpenTab, canGoBack: boolean) =>
-			backStep({
-				canGoBack,
-				hasReferrer: referrerOf(open) !== undefined,
-				today: placeOf(open.id)?.zone === "Today",
-				inSplit: splitWith(open.id) !== undefined,
+		const { goHome, settlePins, canGoBack, goBackIn, finishBack, cancelBack, goToPinnedPage } =
+			makeTabNavigation({
+				tabs,
+				openers,
+				current,
+				placeOf,
+				inSplit: (id) => splitWith(id) !== undefined,
+				select: (id) => select(id),
+				closeAsking: (id, reopenable) => hooks.closeAsking(id, reopenable),
+				engineFor: tabEngines.forAddress,
+				switchPage: (open, url, engine) => hooks.switchPage(open, url, engine),
+				routes: Boolean(routes),
+				changed: (owner) => tabPersistence.changed(owner),
 			})
-
-		const goBackIn = (open: OpenTab, reopenable: boolean) => {
-			Match.value(backStepOf(open, pageCanGoBack(open))).pipe(
-				Match.when("History", () => live(open)?.goBack()),
-				Match.when("Referrer", () => {
-					const referrer = referrerOf(open)
-					if (referrer === undefined) return
-					select(referrer.id)
-					backingTo.set(open.id, referrer.id)
-					hooks.closeAsking(open.id, reopenable)
-				}),
-				Match.when("None", () => undefined),
-				Match.exhaustive,
-			)
-		}
 
 		const drivenOrOpenedByDriven = (contents: Page) => {
 			let at: TabId | undefined = tabIdOf(contents) ?? windowOpeners.get(contents.id)
 			for (let hops = 0; at !== undefined && hops < 10; hops++) {
-				if (hooks.isDriven(at)) return true
+				if (agent.isDriven(at)) return true
 				at = openers.get(at)
 			}
 			return false
@@ -586,7 +489,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 					active: cur.activeTabId,
 					split: cur.activeTabId === null ? undefined : splitWith(cur.activeTabId),
 					fullScreen: chrome.fullScreenTab(),
-					driving: hooks.drivenTabs().flatMap((id) => tabs.get(id) ?? []),
+					driving: agent.current().driving.flatMap((id) => tabs.get(id) ?? []),
 					sidePanel: hooks.sidePanelView(cur),
 					peek: hooks.peekView(),
 					popup: hooks.extensionPopupView(),
@@ -783,214 +686,6 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			select(open.id)
 		}
 
-		const moveAcross = (
-			ids: ReadonlyArray<TabId>,
-			target: Profile,
-			land: (moved: ReadonlyArray<TabId>) => void = () => {},
-			placed = false,
-		) => {
-			const leaving = ids.flatMap((id) => {
-				const open = tabs.get(id)
-				return open === undefined || open.profile === target ? [] : [open]
-			})
-			const first = leaving[0]
-			const source = first?.profile
-			if (first === undefined || source === undefined || target.private) return
-			if (leaving.some((open) => open.profile.private)) return
-			const what = leaving.length === 1 ? `“${titleOf(first)}”` : `${leaving.length} tabs`
-			const pages = leaving.length === 1 ? "Its page loads" : "Their pages load"
-			const going = new Set(leaving.map((open) => open.id))
-			const splitLeft = leaving.some((open) =>
-				splitWith(open.id)?.tabs.some((each) => !going.has(each)),
-			)
-			const placeLeft = leaving.some(
-				(open) => open.name !== null || (parentOf(open.profile.pinnedTree, open.id) ?? null) !== null,
-			)
-			const unpinned = !placed && leaving.some((open) => placeOf(open.id)?.zone !== "Today")
-			const left = [
-				splitLeft &&
-					(leaving.length === 1
-						? " The tabs beside it in Split View stay here."
-						: " The tabs beside them in Split View stay here."),
-				placeLeft && " Names given in Bark and folders stay behind.",
-				unpinned && " Pinned tabs and Favorites go into Today there.",
-			]
-				.filter((each) => each !== false)
-				.join("")
-			void runFork(
-				desktop
-					.ask(window, {
-						kind: "Question",
-						message: `Move ${what} to ${target.name}?`,
-						detail: `${pages} again with ${target.name}’s sign-ins and site data, and may ask you to sign in. Nothing of ${source.name}’s comes along.${left}`,
-						buttons: ["Move", "Cancel"],
-						defaultButton: 0,
-						cancelButton: 1,
-					})
-					.pipe(
-						Effect.map((answer) => {
-							if (answer !== 0 || tearingDown() || !profiles.includes(target)) return
-							const still = leaving.filter((open) => tabs.get(open.id) === open)
-							const moved = still
-								.toReversed()
-								.map((open) => openTab(target, urlOf(open), false, "Today").id)
-								.toReversed()
-							closeAll(
-								still.map((open) => open.id),
-								false,
-							)
-							if (moved.length > 0) land(moved)
-						}),
-					),
-			)
-		}
-
-		const moveWithin = (owner: Profile, ids: ReadonlyArray<TabId>, zone: TabZone, index: number) => {
-			for (const each of ids) {
-				const tab = tabs.get(each)
-				if (tab === undefined || zone !== "Today" || placeOf(each)?.zone === "Today") continue
-				tab.lastShown = clock.currentTimeMillisUnsafe()
-				tab.unseen = false
-				tab.name = null
-				if (renamingTab === each) renamingTab = null
-			}
-			owner.dispatch({ _tag: "Move", ids, zone, index })
-			if (owner === current()) views.showTabs()
-			publish()
-		}
-
-		const move = (id: TabId, zone: TabZone, index: number, picks: ReadonlyArray<TabId> = [id]) => {
-			const open = tabs.get(id)
-			const owner = open?.profile
-			if (open === undefined || owner === undefined) return
-			const moving = picks.includes(id)
-				? picks.filter((each) => tabs.get(each)?.profile === owner)
-				: [id]
-			const cur = current()
-			if (owner !== cur)
-				return moveAcross(
-					moving,
-					cur,
-					(moved) => {
-						const target = tabs.get(moved[0] ?? id)?.profile
-						if (target === undefined) return
-						target.dispatch({ _tag: "Move", ids: moved, zone, index })
-						if (target === current()) views.showTabs()
-						publish()
-					},
-					true,
-				)
-			moveWithin(owner, moving, zone, index)
-		}
-
-		const endShared = (open: OpenTab, closeIt: (id: TabId) => void) => {
-			if (!open.shared) return
-			const { returnToToday } = open.shared
-			moveWithin(open.profile, [open.id], "Today", 0)
-			if (!returnToToday) closeIt(open.id)
-		}
-
-		const stopSharing = () => {
-			for (const open of tabs.values()) endShared(open, (id) => hooks.closeAsking(id, true))
-		}
-
-		const releaseShared = (from: string) => {
-			for (const open of tabs.values())
-				if (open.shared?.from === from) moveWithin(open.profile, [open.id], "Today", 0)
-		}
-
-		const placeInSharedGrid = (ids: ReadonlyArray<TabId>, index: number) => {
-			const moving = ids.flatMap((id) => tabs.get(id) ?? [])
-			const owner = moving[0]?.profile
-			if (owner === undefined) return
-			const grid = sharedGrid()
-			const rest = grid.filter((open) => !moving.includes(open))
-			const at = grid.slice(0, Math.max(0, index)).filter((open) => !moving.includes(open)).length
-			const next = rest.slice(at).find((open) => open.profile === owner)
-			const place = owner.order
-				.filter((row) => row.zone === "Favorite" && !ids.includes(row.id))
-				.findIndex((row) => row.id === next?.id)
-			moveWithin(owner, ids, "Favorite", place < 0 ? Infinity : place)
-			changeLayout({ favoriteOrder: rest.toSpliced(at, 0, ...moving).map(favoriteKeyOf) })
-		}
-
-		const moveSharedFavorite = (id: TabId, index: number, picks: ReadonlyArray<TabId> = [id]) => {
-			const open = tabs.get(id)
-			if (!sharesFavorites() || !open || open.profile.private || open.shared) return
-			const cur = current()
-			if (open.profile === cur || placeOf(id)?.zone === "Favorite") {
-				const own = picks.filter((each) => tabs.get(each)?.profile === open.profile)
-				return placeInSharedGrid(own.includes(id) ? own : [id], index)
-			}
-			moveAcross(
-				picks.includes(id) ? picks : [id],
-				cur,
-				(moved) => placeInSharedGrid(moved, index),
-				true,
-			)
-		}
-
-		const openSharedFavorite = (id: TabId) => {
-			const source = tabs.get(id)
-			const cur = current()
-			if (
-				!sharesFavorites() ||
-				!source ||
-				source.profile.private ||
-				source.profile === cur ||
-				source.shared ||
-				placeOf(id)?.zone !== "Favorite"
-			)
-				return
-			const from = favoriteKeyOf(source)
-			const replaced = cur.activeTabId
-			const existing = cur.order.find((row) => tabs.get(row.id)?.shared?.from === from)
-			if (existing) {
-				select(existing.id)
-				pressedChoice =
-					replaced === null || replaced === existing.id
-						? null
-						: { id, shown: existing.id, replaced }
-				return
-			}
-			const page = source.pin ?? {
-				url: urlOf(source),
-				title: titleOf(source),
-				favicon: source.favicon,
-			}
-			const match = cur.order.find((row) => {
-				const open = tabs.get(row.id)
-				return (
-					row.zone === "Today" &&
-					open &&
-					urlOf(open) === page.url &&
-					!groups.groupOf(row.id) &&
-					!splitWith(row.id)
-				)
-			})
-			const local =
-				(match && tabs.get(match.id)) ??
-				addTab(
-					cur,
-					"Favorite",
-					{ url: page.url, title: page.title, favicon: page.favicon },
-					Infinity,
-					{ from, returnToToday: false },
-				)
-			if (match) {
-				local.shared = { from, returnToToday: true }
-				moveWithin(cur, [local.id], "Favorite", Infinity)
-			}
-			select(local.id)
-			if (replaced !== null)
-				pressedChoice = {
-					id,
-					shown: local.id,
-					replaced,
-					undo: () => endShared(local, (each) => close(each, false)),
-				}
-		}
-
 		const selectShown = (id: TabId) =>
 			tabs.get(id)?.profile === current() ? select(id) : openSharedFavorite(id)
 
@@ -1089,7 +784,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 				if (shown.id === chrome.fullScreenTab()) void runFork(exitPageFullScreen(contents))
 				hooks.onHidePage(shown.id, contents)
 			}
-			if (shown.view === null || hooks.isDriven(shown.id)) return
+			if (shown.view === null || agent.isDriven(shown.id)) return
 			const view = shown.view
 			const release = views.capture(view)
 			void runFork(
@@ -1107,16 +802,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			if (tearingDown()) return
 			const open = tabs.get(id)
 			if (open === undefined) return
-			const back = backingTo.get(id)
-			backingTo.delete(id)
-			const cur = current()
-			if (
-				back !== undefined &&
-				open.profile === cur &&
-				cur.activeTabId === id &&
-				referrerOf(open)?.id === back
-			)
-				select(back)
+			finishBack(open)
 			hooks.onTabClosing(id)
 			departing.delete(id)
 			const owner = open.profile
@@ -1144,7 +830,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			leftPlaces.delete(id)
 			hooks.onTabClosed(id)
 			const nextActive = owner.activeTabId
-			if (hooks.isDriven(id)) hooks.forgetDriven(id)
+			agent.forgetDriven(id)
 			openers.delete(id)
 			const shown = overlays.current()
 			if (Overlay.guards.SplitDrop(shown) && shown.tab === id) splitView.endDrag()
@@ -1167,6 +853,64 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			const shown = ids.filter((id) => tabs.get(id)?.profile.activeTabId === id)
 			for (const id of [...ids.filter((id) => !shown.includes(id)), ...shown]) close(id, reopenable)
 		}
+
+		const {
+			sharesFavorites,
+			sharedGrid,
+			setShareFavorites,
+			moveAcross,
+			moveWithin,
+			move,
+			stopSharing,
+			releaseShared,
+			moveSharedFavorite,
+			openSharedFavorite,
+			onDispatchOrderChanged,
+		} = makeTabMovement({
+			tabs,
+			profiles,
+			current,
+			prefs,
+			changeLayout,
+			isRestored: profileRegistry.isRestored,
+			placeOf,
+			splitWith,
+			grouped: (id) => groups.groupOf(id) !== undefined,
+			changed: tabPersistence.changed,
+			showTabs: views.showTabs,
+			publish,
+			now: () => clock.currentTimeMillisUnsafe(),
+			confirm: (message, detail, move) => {
+				void runFork(
+					desktop
+						.ask(window, {
+							kind: "Question",
+							message,
+							detail,
+							buttons: ["Move", "Cancel"],
+							defaultButton: 0,
+							cancelButton: 1,
+						})
+						.pipe(
+							Effect.map((answer) => {
+								if (answer === 0 && !tearingDown()) move()
+							}),
+						),
+				)
+			},
+			clearRename: (id) => {
+				if (renamingTab === id) renamingTab = null
+			},
+			rememberPress: (choice) => {
+				pressedChoice = choice
+			},
+			addTab,
+			openTab,
+			select,
+			close,
+			closeAll,
+			closeAsking: (id) => hooks.closeAsking(id, true),
+		})
 
 		const selectTabAt = (index: number) => {
 			const id = tabsShown().at(index)
@@ -1204,34 +948,6 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			const index = profileStep(profiles.indexOf(current()), profiles.length, step)
 			const next = index === null ? undefined : profiles[index]
 			if (next !== undefined) selectProfile(next)
-		}
-
-		const goToPinnedPage = (id: TabId) => {
-			const open = tabs.get(id)
-			if (open === undefined || open.pin === null || placeOf(id)?.zone === "Today") return
-			const { pin } = open
-			if (!atPin(pin, urlOf(open))) {
-				const destination = tabEngines.forAddress(open.profile, pin.url)
-				if (routes && open.engine !== destination) hooks.switchPage(open, pin.url, destination)
-				else if (open.view === null) {
-					open.history = historyGoingTo(
-						historyOf(open) ?? {
-							entries: [{ url: urlOf(open), title: titleOf(open) }],
-							index: 0,
-						},
-						pin.url,
-						pin.title,
-					)
-					open.url = pin.url
-					open.title = pin.title
-					open.favicon = pin.favicon
-					tabPersistence.changed(open.profile)
-				} else {
-					open.homing = true
-					open.view.page.load(pin.url)
-				}
-			}
-			select(id)
 		}
 
 		const cycle = (step: number) => {
@@ -1290,31 +1006,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			registerTabPersistence: (owner) => tabPersistence.register(owner),
 			changedTabPersistence: (owner, changes) => tabPersistence.changed(owner, changes),
 			settlePins,
-			onDispatchOrderChanged: (owner, action, before, after) => {
-				if (action._tag !== "Insert") {
-					for (const row of before) {
-						const open = row.zone === "Favorite" ? tabs.get(row.id) : undefined
-						if (!open || placeOf(row.id)?.zone === "Favorite") continue
-						if (open.shared) delete open.shared
-						else if (open.favoriteKey) releaseShared(open.favoriteKey)
-					}
-				}
-				if (profileRegistry.isRestored() && !owner.private && prefs().shareFavorites) {
-					const wasFavorite = new Set(
-						before.flatMap((row) => (row.zone === "Favorite" ? [row.id] : [])),
-					)
-					const saved = prefs().favoriteOrder ?? []
-					const added: Array<string> = []
-					for (const row of after) {
-						if (row.zone !== "Favorite" || wasFavorite.has(row.id)) continue
-						const open = tabs.get(row.id)
-						if (!open || open.shared) continue
-						if (open.favoriteKey !== undefined && saved.includes(open.favoriteKey)) continue
-						added.push(favoriteKeyOf(open))
-					}
-					if (added.length > 0) changeLayout({ favoriteOrder: [...saved, ...added] })
-				}
-			},
+			onDispatchOrderChanged,
 			selectProfile,
 			selectExtensionTab: (owner, page) => {
 				const tabId = tabIdOf(page)
@@ -1325,12 +1017,10 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 		return {
 			tabs,
 			tabOfContents,
-			sessionTabs,
 			departing,
-			leftPlaces,
 			openers,
 			windowOpeners,
-			backingTo,
+			cancelBack,
 			groups,
 			pinnedFolders,
 			tabPersistence,
@@ -1344,7 +1034,6 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			openedBehind: () => openedBehind,
 			renamingTab: () => (renamingTab !== null && tabs.has(renamingTab) ? renamingTab : null),
 			draggedFrom: () => draggedFrom,
-			draggedTab: () => draggedTab,
 			placeOf,
 			tabIdOf,
 			pageOf,
@@ -1356,26 +1045,19 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			isShown,
 			shownOrder,
 			forgetDrag,
-			forgetStaleBehind,
 			sharesFavorites,
 			sharedGrid,
-			favoriteKeyOf,
-			tabsShown,
+			setShareFavorites,
 			contentsOf,
-			referrerOf,
 			candidatesOf,
 			keepsPlace,
 			goHome,
-			settlePins,
-			pageCanGoBack,
-			backStepOf,
+			canGoBack,
 			goBackIn,
 			drivenOrOpenedByDriven,
 			keepRendering,
-			folderPreviewOrder,
 			openFolderPreview,
 			settleFolderPreview,
-			peekPlace,
 			layout,
 			addTab,
 			openTab,
@@ -1385,26 +1067,21 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			moveAcross,
 			move,
 			moveWithin,
-			endShared,
 			stopSharing,
 			releaseShared,
-			placeInSharedGrid,
 			moveSharedFavorite,
 			openSharedFavorite,
-			selectShown,
 			renameTabLater,
 			renameTab,
 			selectTab,
 			beginTabDrag,
 			select,
 			focusPane,
-			hide,
 			close,
 			closeAll,
 			selectTabAt,
 			selectProfileAt,
 			selectProfile,
-			showOtherProfile,
 			stepProfile,
 			goToPinnedPage,
 			cycle,

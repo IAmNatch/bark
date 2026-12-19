@@ -5,15 +5,17 @@
 import type { ExtensionAction, ExtensionInstallRequest, PageMenu } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
 import { installWarnings } from "@bark/engine/extension-manifest"
-import { boostFor, ExtensionInstall, modCommand } from "@bark/protocol"
+import { boostFor, ExtensionInstall, modCommand, Overlay } from "@bark/protocol"
 import { Context, Effect, Layer, Option, Predicate } from "effect"
 import { makeBoostPages } from "../boost-pages.ts"
 import { pageMods } from "../boosts.ts"
-import { pinnedExtensionsFile, type Profile } from "../browser-model.ts"
-import { GitHub } from "../github.ts"
+import { pinnedExtensionsFile, type Profile, urlOf } from "../browser-model.ts"
+import { clickExtensionButton } from "../extension-button.ts"
 import { makeLiveFolderSync } from "../live-folder-sync.ts"
+import { providerTarget } from "../mod-provider.ts"
 import { savedPinnedExtensions } from "../saved.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
+import type { FeatureCommands } from "./commands.ts"
 import { PageLifecycle } from "./PageLifecycle.ts"
 import { ProfileRegistry } from "./ProfileRegistry.ts"
 import { SecondaryWindows } from "./SecondaryWindows.ts"
@@ -33,12 +35,10 @@ export class ExtensionsAndMods extends Context.Service<ExtensionsAndMods>()(
 			const pageLifecycle = yield* PageLifecycle
 			const secondaryWindows = yield* SecondaryWindows
 			const desktop = yield* Desktop
-			// Ensure GitHub is present in layer context for makeLiveFolderSync.
-			yield* GitHub
 
 			const { runFork, write, tearingDown, publish } = runtime
-			const { window, ui, overlays, menus } = chrome
-			const { profiles, current } = profileRegistry
+			const { window, ui, overlays, menus, notify } = chrome
+			const { profiles, current, profileOf } = profileRegistry
 			const { tabs, active, ownerOf, select, openTab } = tabStore
 			const { popOutMod } = secondaryWindows
 
@@ -159,6 +159,128 @@ export class ExtensionsAndMods extends Context.Service<ExtensionsAndMods>()(
 				)
 			}
 
+			const commands = {
+				CreateBoost: boostPages.createBoost,
+				ChangeBoost: ({ id, change }) => boostPages.changeBoost(id, change, current()),
+				DeleteBoost: ({ id }) => boostPages.deleteBoost(id, current()),
+				ZapElements: () => void runFork(boostPages.zapElements),
+				ActivateExtension: (action) => {
+					const cur = current()
+					if (action.profile !== cur.id || !cur.session.extensions.has(action.id)) return
+					overlays.closeIfShowing("SiteControls")
+					void runFork(
+						activateExtension(action).pipe(
+							Effect.catch((error) =>
+								Effect.logWarning("Extension activation failed", error).pipe(
+									Effect.andThen(
+										notify(
+											"The extension did not open",
+											typeof error.cause === "string"
+												? error.cause
+												: "Its button did nothing.",
+										),
+									),
+								),
+							),
+						),
+					)
+				},
+				ToggleExtensionPinned: ({ id }) => toggleExtensionPinned(id),
+				InstallExtension: ({ id }) => installExtensionFromSettings(id),
+				UninstallExtension: ({ id }) => current().session.extensions.uninstall(id),
+				SaveMod: ({ profile: id, manifest }) => {
+					const cur = current()
+					if (cur.id === id && !cur.private) cur.mods.save(manifest)
+				},
+				OpenModCommand: ({ profile: owner, id, command, detach }) => {
+					const target = profileOf(owner)
+					const entry = modCommand(target?.mods.find(id), command)
+					if (!target || target.private || !entry) return
+					const cur = current()
+					if (detach) {
+						const shown = overlays.current()
+						if (
+							target === cur &&
+							Overlay.guards.Palette(shown) &&
+							shown.mod?.id === id &&
+							shown.mod.command === command
+						)
+							overlays.close()
+						popOutMod(target, id, command, entry.height)
+					} else if (target === cur) {
+						const shown = overlays.current()
+						const mode = Overlay.guards.Palette(shown) ? shown.mode : "NewTab"
+						if (mode !== "Split")
+							overlays.open(Overlay.cases.Palette.make({ mode, mod: { id, command } }))
+					}
+				},
+				BackModCommand: () => {
+					const shown = overlays.current()
+					if (Overlay.guards.Palette(shown) && shown.mod)
+						overlays.open(Overlay.cases.Palette.make({ mode: shown.mode }))
+				},
+				SetModState: ({ profile: owner, id, instance, value }) =>
+					profileOf(owner)?.mods.share(id, instance, value),
+				SetModSurface: ({ profile: owner, id, surface, visible }) => {
+					const cur = current()
+					if (cur.id === owner && !cur.private) cur.mods.show(id, surface, visible)
+				},
+				SetModEnabled: ({ profile: owner, id, enabled }) => {
+					const cur = current()
+					if (cur.id === owner && !cur.private) cur.mods.enable(id, enabled)
+				},
+				RemoveMod: ({ profile: owner, id }) => {
+					const cur = current()
+					if (cur.id === owner && !cur.private) cur.mods.remove(id)
+				},
+				UseModProvider: (request) => {
+					const cur = current()
+					const target = providerTarget(
+						request,
+						cur.id,
+						cur.private,
+						cur.mods.find(request.id),
+						cur.session.extensions,
+					)
+					if (!target) return
+					if (request.action === "Install") return installExtensionFromSettings(target.id)
+					if (overlays.current() !== null) overlays.close()
+					for (const tab of tabs.values()) {
+						if (tab.profile === cur && urlOf(tab).split("?")[0] === target.setupPage)
+							return select(tab.id)
+					}
+					if (!active()) openTab(cur, target.helpUrl, true, "Today")
+					void runFork(
+						clickExtensionButton({ window, activateExtension }, target.id).pipe(
+							Effect.catch(() =>
+								notify(
+									"Could not open the extension",
+									"Try opening it from the Extensions menu.",
+								),
+							),
+						),
+					)
+				},
+				RefreshMod: ({ profile: owner, id }) => {
+					const cur = current()
+					if (cur.id === owner && !cur.private) cur.mods.refresh(id)
+				},
+				OpenModLink: ({ profile: owner, id, url }) => {
+					const cur = current()
+					const mod = cur.mods.find(id)
+					if (cur.id === owner && mod?.enabled && mod.rows.some((row) => row.url === url))
+						openTab(cur, url, true, "Today")
+				},
+				ToggleLiveFolderCollapsed: ({ id }) =>
+					liveFolderSync.changeLiveFolder(id, (folder) => ({
+						...folder,
+						collapsed: !folder.collapsed,
+					})),
+				OpenLiveFolderItem: ({ id, url }) => liveFolderSync.openLiveFolderItem(id, url),
+				ConnectLiveFolder: () => void runFork(liveFolderSync.connectLiveFolders),
+				ShowLiveFolderMenu: ({ id, x, y }) => liveFolderSync.liveFolderMenu(id, x, y),
+			} satisfies FeatureCommands
+
 			// Register hooks into PageLifecycle and ProfileRegistry.
 			pageLifecycle.registerHooks({
 				boostFrame: boostPages.boostFrame,
@@ -175,13 +297,11 @@ export class ExtensionsAndMods extends Context.Service<ExtensionsAndMods>()(
 			return {
 				boostPages,
 				liveFolderSync,
-				modMenuOf,
 				sendPageMenus,
 				activateExtension,
-				approveExtensionInstall,
 				setExtensionPinned,
-				toggleExtensionPinned,
-				installExtensionFromSettings,
+				commands,
+				newPullRequestsFolder: () => liveFolderSync.addLiveFolder(current(), "GitHubPullRequests"),
 			}
 		}),
 	},

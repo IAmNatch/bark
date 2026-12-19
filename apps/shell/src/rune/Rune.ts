@@ -11,7 +11,7 @@ import {
 	linkPreviewWords,
 	ShellCommand,
 } from "@bark/protocol"
-import { wordsOf } from "@bark/ui/Toast"
+import { toastHasCheck, wordsOf } from "@bark/ui/Toast"
 import type { Input } from "@bark/ui/rune/Host"
 import { splitDrag } from "@bark/ui/rune/SplitDrag"
 import { join } from "node:path"
@@ -292,7 +292,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				glyph,
 				dark: paint.scheme === "dark",
 				// No tick on a toast that says something failed, or that asks for a key (Use Both's).
-				failed: toast.kind === "WindowFailed" || toast.kind === "PressAgain",
+				failed: !toastHasCheck(toast.kind),
 				ink: paint["ink-text"],
 				muted: paint["ink-muted"],
 				accent: paint["ink-accent"],

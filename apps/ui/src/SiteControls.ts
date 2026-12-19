@@ -28,6 +28,7 @@ import {
 	type PermissionSetting,
 	Rect,
 	ShellCommand,
+	ScreenshotResult,
 	type Site,
 	type SiteDarkMode,
 	type SiteBlocking,
@@ -47,13 +48,14 @@ import { CHECK_MS } from "./motion.ts"
 import { closeOverlay, finishExit, SITE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
+import { screenshotText } from "./Toast.ts"
 import { activeTab } from "./tabs.ts"
 import { SiteControlsOverlay } from "./tessera/panels.ts"
 
 const WEB_STORE_URL = "https://chromewebstore.google.com"
 
 /** What a button of the top row just did, shown as a check in its place for a moment. */
-const Feedback = Schema.Literals(["CopiedLink", "TookScreenshot"])
+const Feedback = Schema.Literals(["CopiedLink", ...ScreenshotResult.literals])
 
 const SiteControlsMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -285,7 +287,8 @@ const viewProps = (model: SiteControlsModel) => {
 		}
 	}
 	const copied = model.feedback === "CopiedLink"
-	const captured = model.feedback === "TookScreenshot"
+	const result = model.feedback !== "CopiedLink" ? model.feedback : null
+	const captured = result === "CopiedScreenshot"
 	const actions = [
 		{ id: "share", glyph: "share", label: "Share…", done: false },
 		{
@@ -296,8 +299,8 @@ const viewProps = (model: SiteControlsModel) => {
 		},
 		{
 			id: "screenshot",
-			glyph: captured ? "check" : "camera",
-			label: captured ? "Copied, and Saved to Downloads" : "Screenshot",
+			glyph: captured ? "check" : result ? "close" : "camera",
+			label: result ? screenshotText[result] : "Screenshot",
 			done: captured,
 		},
 		...(supports(browser, "DevTools")
@@ -474,6 +477,12 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 					anchorOf($.model.browser) !== null &&
 					previous?.id === current?.id &&
 					previous?.url === current?.url
+				const before = $.model.browser?.overlay
+				const shot = state.overlay?._tag === "SiteControls" ? state.overlay.screenshot : undefined
+				if (sameVisit && shot && before?._tag === "SiteControls" && before.screenshot?.id !== shot.id)
+					return $.evolve({ browser: state, leaving: null, feedback: shot.result }).run(
+						WaitAfterFeedback.make({}),
+					)
 				return $.evolve({
 					browser: state,
 					leaving: null,
@@ -502,9 +511,7 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 		ClickedCopyLink: ($) =>
 			$.evolve({ feedback: "CopiedLink" }).run(runAction("CopyUrl")).run(WaitAfterFeedback.make({})),
 		ClickedScreenshot: ($) =>
-			$.evolve({ feedback: "TookScreenshot" })
-				.run(send(ShellCommand.cases.CaptureSite.make({})))
-				.run(WaitAfterFeedback.make({})),
+			$.evolve({ feedback: null }).run(send(ShellCommand.cases.CaptureSite.make({}))),
 		CompletedWaitAfterFeedback: ($) => $.evolve({ feedback: null }),
 		ClickedDeveloperTools: ($) => $.run(runAction("OpenDevTools")).run(closeOverlay),
 		ClickedExtension: ($, { id }) => {
