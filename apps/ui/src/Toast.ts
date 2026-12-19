@@ -11,7 +11,7 @@
  * dropping down rather than rising. Zoomed again while it shows, it keeps its id and only its number changes:
  * its digits turn like an odometer's wheels.
  */
-import { BrowserState, type Toast as ToastState } from "@bark/protocol"
+import { BrowserState, type ScreenshotResult, type Toast as ToastState } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { UI } from "@mapletechlabs/tessera"
 import { Match, Schema, Stream } from "effect"
@@ -35,6 +35,20 @@ type ToastModel = typeof ToastModel.Type
 
 const ToastDef = UI.core({ name: "Toast", model: ToastModel, message: ToastMessage })
 
+export const toastHasCheck = (kind: ToastState["kind"]) =>
+	kind !== "PressAgain" &&
+	kind !== "WindowFailed" &&
+	kind !== "ScreenshotFailed" &&
+	kind !== "ScreenshotClipboardOnly" &&
+	kind !== "ScreenshotFileOnly"
+
+export const screenshotText = {
+	CopiedScreenshot: "Copied and Saved Screenshot",
+	ScreenshotClipboardOnly: "Copied, but couldn’t save",
+	ScreenshotFileOnly: "Saved, but couldn’t copy",
+	ScreenshotFailed: "Screenshot failed",
+} satisfies Record<ScreenshotResult, string>
+
 /** What Pause All Media says it did. */
 const pausedText = (count: number) =>
 	count === 0 ? "Nothing Is Playing" : count === 1 ? "Paused 1 Tab" : `Paused ${count} Tabs`
@@ -53,10 +67,16 @@ export const wordsOf = (
 		Match.when("CopiedUrl", () => ({ glyph: "link" as const, text: "Copied URL" })),
 		Match.when("CopiedMarkdownUrl", () => ({ glyph: "link" as const, text: "Copied URL as Markdown" })),
 		Match.when("CopiedLinks", () => ({ glyph: "link" as const, text: "Copied Links" })),
-		Match.when("CopiedScreenshot", () => ({
-			glyph: "camera" as const,
-			text: "Copied and Saved Screenshot",
-		})),
+		Match.whenOr(
+			"CopiedScreenshot",
+			"ScreenshotClipboardOnly",
+			"ScreenshotFileOnly",
+			"ScreenshotFailed",
+			(result) => ({
+				glyph: "camera" as const,
+				text: screenshotText[result],
+			}),
+		),
 		Match.when("ClearedCache", () => ({ glyph: "clear" as const, text: "Cleared Cache" })),
 		Match.when("SentFeedback", () => ({ glyph: "chat" as const, text: "Thanks, Feedback Sent" })),
 		Match.when("PausedMedia", () => ({ glyph: "pause-solid" as const, text: pausedText(count ?? 0) })),
@@ -120,7 +140,7 @@ const ToastNoDeps = ToastDef.make({
 		const { glyph, text } = wordsOf(toast, isMac(browser))
 		const zoom = toast.kind === "Zoomed"
 		// Zoom says a state and Press Again asks for a key, rather than saying a deed: neither has the check.
-		const deed = !zoom && toast.kind !== "PressAgain"
+		const deed = !zoom && toastHasCheck(toast.kind)
 		return h.stack.children(
 			h.extension(ToastPill, {
 				id: toast.id,

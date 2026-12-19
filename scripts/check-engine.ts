@@ -90,6 +90,7 @@ const BROWSER_FACADE = "apps/shell/src/browser.ts"
 const browserServiceRank = new Map<string, number>([
 	["apps/shell/src/browser/BrowserRuntime.ts", 0],
 	["apps/shell/src/browser/BrowserPrefs.ts", 1],
+	["apps/shell/src/browser/AgentControl.ts", 2],
 	["apps/shell/src/browser/WindowChrome.ts", 2],
 	["apps/shell/src/browser/ProfileRegistry.ts", 3],
 	["apps/shell/src/browser/TabStore.ts", 4],
@@ -97,10 +98,12 @@ const browserServiceRank = new Map<string, number>([
 	["apps/shell/src/browser/SecondaryWindows.ts", 6],
 	["apps/shell/src/browser/SiteControls.ts", 7],
 	["apps/shell/src/browser/ExtensionsAndMods.ts", 7],
-	["apps/shell/src/browser/HistoryAndAgent.ts", 8],
-	["apps/shell/src/browser/StateProjection.ts", 9],
-	["apps/shell/src/browser/CommandDispatcher.ts", 10],
-	[BROWSER_FACADE, 11],
+	["apps/shell/src/browser/TabMaintenance.ts", 7],
+	["apps/shell/src/browser/BrowserHistory.ts", 8],
+	["apps/shell/src/browser/BrowserImports.ts", 9],
+	["apps/shell/src/browser/StateProjection.ts", 10],
+	["apps/shell/src/browser/CommandDispatcher.ts", 11],
+	[BROWSER_FACADE, 12],
 ])
 
 const collectImports = (

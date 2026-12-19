@@ -71,8 +71,8 @@ export interface SleepAndArchiveOptions {
 	readonly pictured: (id: TabId) => boolean
 	/** Whether the page plays media, as it said; the Little Arcs' only way to say so. */
 	readonly playing: (contents: Page) => boolean
-	/** Whether the Little Arc's window is the one with the keyboard. */
-	readonly focused: (little: LittleArcWindow) => boolean
+	/** The Little Arc with the keyboard, if one has focus. */
+	readonly focusedLittleArc: () => LittleArcWindow | undefined
 	/** Closes the tab's page; the tab stays. */
 	readonly closePage: (open: OpenTab) => void
 	readonly closeAll: (ids: ReadonlyArray<TabId>, reopenable: boolean) => void
@@ -253,9 +253,10 @@ export const makeSleepAndArchive = Effect.fn("Browser.makeSleepAndArchive")(func
 	 * when asked, as a Today tab's is (`askToLetGo`): typed text, its own `onbeforeunload`, a device.
 	 */
 	const archiveIdleLittleArcs = (at: number) => {
+		const focused = options.focusedLittleArc()
 		for (const little of Array.from(options.littleArcs.values())) {
 			const { littleAfter } = archiveStore.of(little.owner.id)
-			const alone = { lastUsed: little.lastUsed, focused: options.focused(little) }
+			const alone = { lastUsed: little.lastUsed, focused: little === focused }
 			if (little.growth !== undefined || little.asking === true) continue
 			if (!littleArcExpired(alone, littleAfter, at)) continue
 			if (little.refusedAt !== undefined && at - little.refusedAt < REFUSAL_BACKOFF) continue
@@ -269,7 +270,14 @@ export const makeSleepAndArchive = Effect.fn("Browser.makeSleepAndArchive")(func
 					littleArcBusy(contents)
 				)
 					return
-				if (!littleArcExpired(alone, littleAfter, now())) return
+				if (
+					!littleArcExpired(
+						{ lastUsed: little.lastUsed, focused: little === options.focusedLittleArc() },
+						littleAfter,
+						now(),
+					)
+				)
+					return
 				const page = { url: contents.url(), title: contents.title(), favicon: little.favicon }
 				runFork(
 					archiveStore.add(little.owner.id, [page], "Archived").pipe(Effect.andThen(publishState)),
@@ -373,5 +381,5 @@ export const makeSleepAndArchive = Effect.fn("Browser.makeSleepAndArchive")(func
 			),
 	}
 
-	return { sleep, manage, archive, archiveIdle, commands }
+	return { manage, archive, archiveIdle, commands }
 })

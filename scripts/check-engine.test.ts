@@ -8,6 +8,14 @@ const resolveRelative = (specifier: string, file: string) =>
 const check = (file: string, source: string) => checkBrowserServiceSource(file, source, resolveRelative)
 
 describe("browser service DAG enforcement", () => {
+	it("keeps agent state independent of tabs, history and page lifetime", () => {
+		const agent = "apps/shell/src/browser/AgentControl.ts"
+		for (const service of ["TabStore", "BrowserHistory", "PageLifecycle", "TabMaintenance"]) {
+			const consumer = "apps/shell/src/browser/" + service + ".ts"
+			expect(checkBrowserServiceImport(consumer, agent)).toBeUndefined()
+			expect(checkBrowserServiceImport(agent, consumer)).toContain("violates browser service DAG")
+		}
+	})
 	it("allows strictly-lower-rank imports and external imports of the Browser facade", () => {
 		expect(
 			check(

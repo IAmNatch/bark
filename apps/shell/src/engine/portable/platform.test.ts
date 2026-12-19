@@ -163,39 +163,51 @@ describe("Browser on the portable host", () => {
 			}),
 		))
 
-	it("reserves only close in a detached mod and leaves the active tab alone", () =>
-		withBrowser((browser, memory) =>
-			Effect.gen(function* () {
-				const { id } = yield* loadedTab(browser, "https://a.example/")
-				const manifest = yield* Schema.decodeEffect(Schema.fromJsonString(ModManifest))(
-					readFileSync(
-						join(
-							import.meta.dirname,
-							"../../../../../packages/mod-ui/examples/focus/bark.focus.bark.json",
+	it.each(["shortcut", "removal"])(
+		"closes a detached mod on %s and leaves the active tab alone",
+		(reason) =>
+			withBrowser((browser, memory) =>
+				Effect.gen(function* () {
+					const { id } = yield* loadedTab(browser, "https://a.example/")
+					const manifest = yield* Schema.decodeEffect(Schema.fromJsonString(ModManifest))(
+						readFileSync(
+							join(
+								import.meta.dirname,
+								"../../../../../packages/mod-ui/examples/focus/bark.focus.bark.json",
+							),
+							"utf8",
 						),
-						"utf8",
-					),
-				)
-				const profile = browser.state().activeProfileId
-				browser.run({ _tag: "SaveMod", profile, manifest })
-				yield* until(() => browser.state().mods.some((mod) => mod.manifest.id === manifest.id))
-				browser.run({
-					_tag: "OpenModCommand",
-					profile,
-					id: manifest.id,
-					command: "sessions",
-					detach: true,
-				})
-				const panel = memory.commands
-					.filter((cmd) => cmd.op === "window")
-					.find((cmd) => cmd.role === "mod")!
-				expect(panel.shortcuts).toEqual(["⌘W"])
-				memory.emit({ _tag: "Key", id: panel.id, active: true })
-				memory.emit({ _tag: "Shortcut", id: panel.id, key: "⌘W" })
-				expect(memory.commands).toContainEqual({ op: "close", id: panel.id })
-				expect(browser.activeTabId()).toBe(id)
-			}),
-		))
+					)
+					const profile = browser.state().activeProfileId
+					browser.run({ _tag: "SaveMod", profile, manifest })
+					yield* until(() => browser.state().mods.some((mod) => mod.manifest.id === manifest.id))
+					browser.run({
+						_tag: "OpenModCommand",
+						profile,
+						id: manifest.id,
+						command: "sessions",
+						detach: true,
+					})
+					const panel = memory.commands
+						.filter((cmd) => cmd.op === "window")
+						.find((cmd) => cmd.role === "mod")!
+					expect(panel.shortcuts).toEqual(["⌘W"])
+					if (reason === "shortcut") {
+						memory.emit({ _tag: "Key", id: panel.id, active: true })
+						memory.emit({ _tag: "Shortcut", id: panel.id, key: "⌘W" })
+					} else {
+						browser.run({ _tag: "RemoveMod", profile, id: manifest.id })
+						yield* until(() =>
+							memory.commands.some((cmd) => cmd.op === "close" && cmd.id === panel.id),
+						)
+					}
+					expect(
+						memory.commands.filter((cmd) => cmd.op === "close" && cmd.id === panel.id),
+					).toHaveLength(1)
+					expect(browser.activeTabId()).toBe(id)
+				}),
+			),
+	)
 
 	it("toggles the same sheet and replaces the palette when its mode changes", () =>
 		withBrowser((browser) =>
@@ -501,6 +513,76 @@ describe("Browser on the portable host", () => {
 				expect(updates().reduce(applyBrowserUpdate, current)?.state).toEqual(browser.state())
 			}),
 		))
+	it("filters agent updates, drops closed tabs and unsubscribes stop listeners", () =>
+		withBrowser((browser) =>
+			Effect.sync(() => {
+				const id = browser.openTab("https://agent.example/", true, "Today")
+				browser.setAgent({ clients: 1, driving: [id, id, TabId.make("missing")] })
+				expect(browser.state().agent).toMatchObject({ clients: 1, driving: [id] })
+				let stops = 0
+				const off = browser.onStopAgents(() => {
+					stops++
+				})
+				browser.run({ _tag: "StopAgents" })
+				off()
+				browser.run({ _tag: "StopAgents" })
+				expect(stops).toBe(1)
+				browser.close(id)
+				expect(browser.state().agent.driving).toEqual([])
+				browser.setAgent({ clients: 0, driving: [] })
+				expect(browser.state().agent).toMatchObject({ clients: 0, driving: [] })
+			}),
+		))
+
+	it("asks about downloads opened by a driven page until the agent disconnects", () =>
+		withBrowser((browser, memory) =>
+			Effect.gen(function* () {
+				const { id, page } = yield* loadedTab(browser, "https://agent.example/")
+				browser.setAgent({ clients: 1, driving: [id] })
+				memory.emit({
+					_tag: "Open",
+					id: page.id,
+					url: "https://agent.example/child",
+					disposition: "ForegroundTab",
+				})
+				const child = browser.contentsOf(browser.activeTabId()!)!
+				expect(child.id).not.toBe(page.id)
+				const asked: number[] = []
+				browser.onDownload((source) => {
+					asked.push(Number(source.id))
+					return Effect.succeed(false)
+				})
+				const download = (name: string) =>
+					memory.downloads.start({
+						profile: browser.session().profile,
+						page: Number(child.id),
+						url: "https://agent.example/" + name,
+					})
+				download("first.txt")
+				expect(asked).toEqual([Number(child.id)])
+				browser.setAgent({ clients: 0, driving: [] })
+				download("second.txt")
+				expect(asked).toEqual([Number(child.id)])
+			}),
+		))
+
+	it("resends the snapshot and palette data when the overlay reloads", () =>
+		withBrowser((browser, memory) =>
+			Effect.gen(function* () {
+				const view = memory.commands.find((cmd) => cmd.op === "ui" && cmd.query.view === "overlay")!
+				const received = () =>
+					memory.commands.flatMap((cmd) =>
+						cmd.op === "message" && cmd.id === view.id ? [cmd.channel] : [],
+					)
+				browser.run({ _tag: "OpenPalette", mode: "NewTab" })
+				yield* until(() => received().includes(Channel.paletteMemory))
+				memory.commands.length = 0
+				memory.emit({ _tag: "Message", id: view.id, channel: Channel.ready, payload: null })
+				yield* until(() => received().includes(Channel.state))
+				expect(received()).toEqual(expect.arrayContaining([Channel.history, Channel.paletteMemory]))
+			}),
+		))
+
 	it("keeps driven pages behind split panes and ignores late snapshot completion after reselection", () =>
 		withBrowser((browser) =>
 			Effect.gen(function* () {
@@ -2116,6 +2198,30 @@ describe("A portable host's quit", () => {
 					expect(host.asked).toEqual(["Leave this site?"])
 				}),
 			{ desktop: host.desktop },
+		)
+	})
+
+	it("settles quit once when the renderer goes while the leave question is open", () => {
+		const answer = Deferred.makeUnsafe<void>()
+		const host = loggingOut(1, answer)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* TestClock.adjust(100)
+					const id = shownPage(browser)
+					memory.asking.add(id)
+					host.quit(desktop)
+					yield* TestClock.adjust(100)
+					expect(host.asked).toEqual(["Leave this site?"])
+					expect(host.told).toEqual(["false"])
+					memory.emit({ _tag: "Crash", id })
+					yield* TestClock.adjust(100)
+					expect(host.told).toEqual(["false", "true"])
+					Deferred.doneUnsafe(answer, Exit.void)
+					yield* TestClock.adjust("4 seconds")
+					expect(host.told).toEqual(["false", "true"])
+				}),
+			{ runtime: memoryBrowser().pipe(Layer.provideMerge(TestClock.layer())), desktop: host.desktop },
 		)
 	})
 

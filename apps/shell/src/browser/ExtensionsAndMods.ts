@@ -10,7 +10,6 @@ import { Context, Effect, Layer, Option, Predicate } from "effect"
 import { makeBoostPages } from "../boost-pages.ts"
 import { pageMods } from "../boosts.ts"
 import { pinnedExtensionsFile, type Profile } from "../browser-model.ts"
-import { GitHub } from "../github.ts"
 import { makeLiveFolderSync } from "../live-folder-sync.ts"
 import { savedPinnedExtensions } from "../saved.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
@@ -33,8 +32,6 @@ export class ExtensionsAndMods extends Context.Service<ExtensionsAndMods>()(
 			const pageLifecycle = yield* PageLifecycle
 			const secondaryWindows = yield* SecondaryWindows
 			const desktop = yield* Desktop
-			// Ensure GitHub is present in layer context for makeLiveFolderSync.
-			yield* GitHub
 
 			const { runFork, write, tearingDown, publish } = runtime
 			const { window, ui, overlays, menus } = chrome
@@ -175,10 +172,8 @@ export class ExtensionsAndMods extends Context.Service<ExtensionsAndMods>()(
 			return {
 				boostPages,
 				liveFolderSync,
-				modMenuOf,
 				sendPageMenus,
 				activateExtension,
-				approveExtensionInstall,
 				setExtensionPinned,
 				toggleExtensionPinned,
 				installExtensionFromSettings,

@@ -6,6 +6,14 @@
  */
 import { Schema } from "effect"
 
+export const ScreenshotResult = Schema.Literals([
+	"CopiedScreenshot",
+	"ScreenshotClipboardOnly",
+	"ScreenshotFileOnly",
+	"ScreenshotFailed",
+])
+export type ScreenshotResult = typeof ScreenshotResult.Type
+
 export const ToastKind = Schema.Literals([
 	"OpeningChromium",
 	"OpeningWebKit",
@@ -13,7 +21,7 @@ export const ToastKind = Schema.Literals([
 	"CopiedMarkdownUrl",
 	/** The links of the tabs picked in the sidebar, one per line (their menu's Copy Links). */
 	"CopiedLinks",
-	"CopiedScreenshot",
+	...ScreenshotResult.literals,
 	"ClearedCache",
 	"SentFeedback",
 	/** Pause All Media: how many tabs it paused (`count`), none when nothing played. */

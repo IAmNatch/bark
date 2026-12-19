@@ -5,23 +5,17 @@
  */
 import { describe as describePinned } from "@bark/browser-state/pinned"
 import type { Placed } from "@bark/browser-state/tabs"
-import type { Page } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
 import {
 	type ActionId,
 	type BrowserState,
-	Channel,
 	type FolderId,
-	History as HistorySchema,
-	type HistoryEntry,
 	type KeyBindings,
-	modCommand,
 	NO_KEY_BINDINGS,
 	Overlay,
-	PaletteMemory,
 	type Tab,
 } from "@bark/protocol"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { ArchiveStore } from "../archive.ts"
 import { ContentBlocking } from "../blocking/content-blocking.ts"
 import { live, nameOf, type OpenTab, type Profile, titleOf, urlOf } from "../browser-model.ts"
@@ -31,22 +25,21 @@ import { atPin } from "../pinned-page.ts"
 import { agentView } from "../private.ts"
 import { Telemetry } from "../telemetry.ts"
 import { activeTheme, allThemes } from "../themes.ts"
-import { makeUiUpdates } from "../ui-updates.ts"
 import { Updater } from "../updater.ts"
 import { updatedCardOf } from "../updates.ts"
+import { AgentControl } from "./AgentControl.ts"
+import { BrowserImports } from "./BrowserImports.ts"
 import { BrowserPrefs } from "./BrowserPrefs.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
 import { ExtensionsAndMods } from "./ExtensionsAndMods.ts"
-import { HistoryAndAgent } from "./HistoryAndAgent.ts"
 import { PageLifecycle } from "./PageLifecycle.ts"
 import { ProfileRegistry } from "./ProfileRegistry.ts"
 import { SecondaryWindows } from "./SecondaryWindows.ts"
 import { SiteControls } from "./SiteControls.ts"
+import { makeStatePublisher } from "./state-publisher.ts"
 import { TabStore } from "./TabStore.ts"
 import { WindowChrome } from "./WindowChrome.ts"
 
-const encodeHistory = Schema.encodeSync(HistorySchema)
-const encodePaletteMemory = Schema.encodeSync(PaletteMemory)
 const showsArchive = Overlay.isAnyOf(["Archive", "Palette"])
 
 interface StateProjectionHooks {
@@ -72,7 +65,6 @@ export class StateProjection extends Context.Service<StateProjection>()("bark/br
 		const secondaryWindows = yield* SecondaryWindows
 		const siteControls = yield* SiteControls
 		const extensionsAndMods = yield* ExtensionsAndMods
-		const historyAndAgent = yield* HistoryAndAgent
 		const desktop = yield* Desktop
 		const archiveStore = yield* ArchiveStore
 		const updater = yield* Updater
@@ -108,8 +100,10 @@ export class StateProjection extends Context.Service<StateProjection>()("bark/br
 		} = secondaryWindows
 		const { sitePermissions, signInShown, activeSite, nowPlaying, downloads } = siteControls
 		const { sendPageMenus } = extensionsAndMods
-		const { agent, arcImport, chromiumImport, shownArcImport, browserSync, isDefaultBrowser } =
-			historyAndAgent
+		const agent = yield* AgentControl
+		const { arcImport, chromiumImport, shownArcImport } = yield* BrowserImports
+		const { browserSync } = profileRegistry
+		const { isDefaultBrowser } = chrome.integration
 
 		const hooks: MutableProjectionHooks = {
 			keyBindings: () => NO_KEY_BINDINGS,
@@ -274,7 +268,7 @@ export class StateProjection extends Context.Service<StateProjection>()("bark/br
 				renamingFolder: pinnedFolders.renaming(),
 				renamingTab: tabStore.renamingTab(),
 				splits: profiles.flatMap((each) => each.splits),
-				agent: agent(),
+				agent: agent.current(),
 				nowPlaying: nowPlaying(),
 				peek: peekShown(),
 				linkPreview: linkPreviewShown(),
@@ -320,94 +314,33 @@ export class StateProjection extends Context.Service<StateProjection>()("bark/br
 				downloads: downloads.privateIds(),
 			})
 
-		let sentHistory: ReadonlyArray<HistoryEntry> | null = null
-		let sentPalette: PaletteMemory | null = null
-		const updates = makeUiUpdates()
-
-		let sending = false
-		let pendingSend = false
-		const sendState = () => {
-			if (tearingDown()) return
-			if (sending) {
-				pendingSend = true
-				return
-			}
-			sending = true
-			try {
-				do {
-					pendingSend = false
-					const cur = current()
-					runtime.runBeforePublish()
-					sendPageMenus()
-					settleFolderPreview()
-					splitView.tellLinks()
-					hooks.bindSplitKeys()
-					runtime.markPublished()
-					const snapshot = state()
-					icons.settle()
-
-					if (Overlay.guards.Palette(overlays.current()) && sentHistory !== cur.history) {
-						sentHistory = cur.history
-						overlayView.page.send(Channel.history, encodeHistory(cur.history))
-					}
-					if (Overlay.guards.Palette(overlays.current()) && sentPalette !== cur.palette) {
-						sentPalette = cur.palette
-						overlayView.page.send(Channel.paletteMemory, encodePaletteMemory(cur.palette))
-					}
-					const recipients = new Map<Profile, Page[]>([[cur, [ui.page, overlayView.page]]])
-					const add = (owner: Profile, page: Page) => {
-						const pages = recipients.get(owner)
-						if (pages) pages.push(page)
-						else recipients.set(owner, [page])
-					}
-					for (const { toolbar, owner } of littleArcs.values()) add(owner, toolbar.page)
-					const staleModWindows: Array<() => void> = []
-					for (const [page, panel] of modWindows) {
-						if (!modCommand(panel.owner.mods.find(panel.id), panel.command)) {
-							if (!panel.window.isDestroyed()) staleModWindows.push(() => panel.window.close())
-						} else if (!page.isDestroyed()) add(panel.owner, page)
-					}
-					for (const [owner, pages] of recipients)
-						updates.send(
-							pages,
-							owner === cur
-								? snapshot
-								: {
-										...snapshot,
-										activeProfileId: owner.id,
-										themeId: owner.themeId,
-										extensionInstall: owner.extensionInstall,
-										mods: withProviderState(
-											owner.mods.views(),
-											owner.session.extensions,
-											owner.extensionInstall,
-										),
-									},
-						)
-					for (const closeStale of staleModWindows) closeStale()
-					runtime.notifyChange()
-				} while (pendingSend && !tearingDown())
-			} finally {
-				sending = false
-			}
-		}
-
+		const { sendState, resetPage } = makeStatePublisher({
+			current,
+			tearingDown,
+			state,
+			ui: ui.page,
+			overlay: overlayView.page,
+			littleArcs,
+			modWindows,
+			paletteOpen: () => Overlay.guards.Palette(overlays.current()),
+			prepare: () => {
+				runtime.runBeforePublish()
+				sendPageMenus()
+				settleFolderPreview()
+				splitView.tellLinks()
+				hooks.bindSplitKeys()
+				runtime.markPublished()
+			},
+			settleIcons: icons.settle,
+			notifyChange: runtime.notifyChange,
+		})
 		runtime.setPublisher(sendState)
-
-		const resetPage = (page: Page) => {
-			updates.reset(page)
-			if (page === overlayView.page) {
-				sentHistory = null
-				sentPalette = null
-			}
-		}
 
 		return {
 			registerHooks,
 			verifyHooks,
 			state,
 			agentState,
-			sendState,
 			resetPage,
 		}
 	}),

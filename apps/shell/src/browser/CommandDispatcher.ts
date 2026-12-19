@@ -2,31 +2,23 @@
  * Command, action, shortcut, menu, and quit dispatcher: owns `shortcuts`, `tabMenus`, `makeQuit`,
  * `run(ShellCommand)`, `runUserAction`, `runAction`, `runPageAction`, and `runFootAction`.
  */
-import { keptSearchEngine } from "@bark/browser-state/layout-prefs"
 import { type Page, WindowHost } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
 import {
 	actionAvailable,
 	type ActionId,
 	actionSupported,
-	addedSiteSearch,
 	clampWindowOpacity,
 	clearedToday,
 	DEFAULT_THEME_ID,
-	learnPick,
 	modCommand,
-	noteActionUse,
 	Overlay,
-	PalettePick,
 	PRIVACY_URL,
-	removedSiteSearch,
 	ShellCommand,
 	SIDEBAR_WIDTH,
-	updateBusy,
 } from "@bark/protocol"
 import { Context, Effect, Layer, Match, Option, Schema } from "effect"
 import { constVoid } from "effect/Function"
-import { ContentBlocking } from "../blocking/content-blocking.ts"
 import { live, type Profile, titleOf, urlOf } from "../browser-model.ts"
 import { clickExtensionButton } from "../extension-button.ts"
 import { Haptics } from "../haptics.ts"
@@ -42,10 +34,13 @@ import { deleteTheme, editActiveTheme, selectTheme, setActiveThemeMode } from ".
 import { Updater } from "../updater.ts"
 import { updatedCardUrl } from "../updates.ts"
 import { type ActionSource, actionUsage } from "../usage.ts"
+import { AgentControl } from "./AgentControl.ts"
+import { BrowserHistory } from "./BrowserHistory.ts"
+import { BrowserImports } from "./BrowserImports.ts"
 import { BrowserPrefs } from "./BrowserPrefs.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
 import { ExtensionsAndMods } from "./ExtensionsAndMods.ts"
-import { HistoryAndAgent } from "./HistoryAndAgent.ts"
+import { makeFeedbackSheet } from "./feedback-sheet.ts"
 import { PageLifecycle } from "./PageLifecycle.ts"
 import { ProfileRegistry } from "./ProfileRegistry.ts"
 import { SecondaryWindows } from "./SecondaryWindows.ts"
@@ -53,6 +48,7 @@ import { makeShortcuts } from "./shortcuts.ts"
 import { SiteControls } from "./SiteControls.ts"
 import { StateProjection } from "./StateProjection.ts"
 import { makeTabMenus } from "./tab-menus.ts"
+import { TabMaintenance } from "./TabMaintenance.ts"
 import { TabStore } from "./TabStore.ts"
 import { TOAST_MS } from "./toast.ts"
 import { WindowChrome } from "./WindowChrome.ts"
@@ -81,6 +77,7 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 	"bark/browser/CommandDispatcher",
 	{
 		make: Effect.gen(function* () {
+			const agentControl = yield* AgentControl
 			const runtime = yield* BrowserRuntime
 			const browserPrefs = yield* BrowserPrefs
 			const chrome = yield* WindowChrome
@@ -88,15 +85,16 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 			const tabStore = yield* TabStore
 			const pageLifecycle = yield* PageLifecycle
 			const secondaryWindows = yield* SecondaryWindows
+			const sleepAndArchive = yield* TabMaintenance
 			const siteControls = yield* SiteControls
 			const extensionsAndMods = yield* ExtensionsAndMods
-			const historyAndAgent = yield* HistoryAndAgent
+			const history = yield* BrowserHistory
+			const imports = yield* BrowserImports
 			const stateProjection = yield* StateProjection
 			const desktop = yield* Desktop
 			const windowHost = yield* WindowHost
 			const haptics = yield* Haptics
 			const telemetry = yield* Telemetry
-			const blocking = yield* ContentBlocking
 			const updater = yield* Updater
 
 			const { engine, routes, tabEngines, clock, runFork, unsupported, cell, publish, tearingDown } =
@@ -108,7 +106,6 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 				changeLayout,
 				resolve,
 				appearance,
-				showAppIcon,
 				saveKeyBindings,
 				newThemeId,
 			} = browserPrefs
@@ -143,8 +140,7 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 				isShown,
 				forgetDrag,
 				sharesFavorites,
-				sharedGrid,
-				favoriteKeyOf,
+				setShareFavorites,
 				goBackIn,
 				openFolderPreview,
 				openTab,
@@ -152,7 +148,6 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 				moveAcross,
 				move,
 				moveWithin,
-				stopSharing,
 				moveSharedFavorite,
 				openSharedFavorite,
 				renameTabLater,
@@ -199,7 +194,6 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 				find,
 				zoomSite,
 				zoomShown,
-				toggleSiteBlocking,
 				toggleSiteMuted,
 				mediaControls,
 				downloadBucket,
@@ -207,7 +201,6 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 				clearSiteData,
 				shareSite,
 				captureSite,
-				sleepAndArchive,
 			} = siteControls
 			const {
 				boostPages,
@@ -216,19 +209,23 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 				toggleExtensionPinned,
 				installExtensionFromSettings,
 			} = extensionsAndMods
-			const {
-				toggleAgentControl,
-				stopAgents,
-				changePalette,
-				showVisits,
-				deleteHistoryEntry,
-				clearBrowsingData,
-				searchSuggestions,
-				importRuns,
-				feedbackSheet,
-				makeDefaultBrowser,
-				installCommandLineTool,
-			} = historyAndAgent
+			const feedbackSheet = yield* makeFeedbackSheet({
+				about: {
+					version: desktop.version,
+					platform: desktop.platform,
+					engine: engine.version,
+					runtimeVersions: engine.runtimeVersions,
+				},
+				extensions: () => current().session.extensions.list().length,
+				profiles: () => profiles.filter((each) => !each.private).length,
+				active,
+				overlays,
+				closeOverlay: overlays.close,
+				sent: () => toasts.show("SentFeedback"),
+				runFork,
+			})
+
+			const { makeDefaultBrowser, installCommandLineTool } = chrome.integration
 			const { state } = stateProjection
 
 			const { afterAskingAboutDownloads, guardDownloads, guardPages, requestQuit } = yield* makeQuit({
@@ -472,14 +469,14 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 				},
 				OpenDevTools: (tab) => tab?.openDevTools(),
 				OpenUiDevTools: () => ui.page.openDevTools(true),
-				ImportFromArc: importRuns.openArcImport,
-				ImportBookmarks: importRuns.openChromiumImport,
-				ToggleAgentControl: toggleAgentControl,
+				ImportFromArc: imports.openArcImport,
+				ImportBookmarks: imports.openChromiumImport,
+				ToggleAgentControl: agentControl.toggle,
 				InstallCommandLineTool: installCommandLineTool,
 				NewPullRequestsFolder: () => liveFolderSync.addLiveFolder(current(), "GitHubPullRequests"),
 				NewFolder: pinnedFolders.createNew,
-				PlayIntro: () => importRuns.playIntro(false),
-				ShowOnboarding: () => importRuns.playIntro(true),
+				PlayIntro: () => imports.playIntro(false),
+				ShowOnboarding: () => imports.playIntro(true),
 				FindInPage: find.open,
 				FindNext: () => find.again(true),
 				FindPrevious: () => find.again(false),
@@ -512,14 +509,7 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 				ManageExtensions: () => overlays.open(Overlay.cases.Settings.make({ section: "Extensions" })),
 				ChangeAppIcon: () => overlays.open(Overlay.cases.Settings.make({ section: "Appearance" })),
 				AddExtension: () => void openTab(current(), WEB_STORE_URL, true, "Today"),
-				TakeScreenshot: () =>
-					void runFork(
-						captureSite.pipe(
-							Effect.andThen((taken) =>
-								taken ? Effect.sync(() => toasts.show("CopiedScreenshot")) : Effect.void,
-							),
-						),
-					),
+				TakeScreenshot: captureSite,
 			} satisfies Record<ActionId, (tab: Page | undefined, reopenable: boolean) => void>
 
 			const runAction = (id: ActionId, reopenable: boolean): void => {
@@ -575,8 +565,9 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 
 			const run = (command: ShellCommand) =>
 				ShellCommand.match(command, {
-					QueryVisits: showVisits,
-					ForgetVisit: showVisits,
+					...browserPrefs.commands,
+					...history.commands,
+					...siteControls.blockingCommands,
 					...downloadBucket.commands,
 					...linkRouting.commands,
 					// A page opened from the History sheet takes its place.
@@ -634,7 +625,7 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 					FinishedOverlayExit: overlays.finishExit,
 					StartedIntro: startedIntro,
 					ShareSite: ({ x, y }) => shareSite(x, y),
-					CaptureSite: () => void runFork(captureSite),
+					CaptureSite: captureSite,
 					SubmitFeedback: feedbackSheet.submit,
 					...sitePermissions.commands,
 					AnswerEnginePrompt: ({ id, answer }) => engineAsks.answer(id, answer),
@@ -723,13 +714,10 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 						saveProfiles()
 						themeStore.change(deleteTheme(themeStore.current(), id))
 					},
-					OpenArcImport: importRuns.openArcImport,
-					ImportFromArc: ({ selection }) => importRuns.importFromArc(selection),
-					OpenChromiumImport: importRuns.openChromiumImport,
-					ImportFromChromium: ({ selection }) => importRuns.importFromChromium(selection),
+					...imports.commands,
 					OpenFolderPreview: ({ id, anchor }) => openFolderPreview(id, anchor),
 					TakeOverlayKeyboard: takeOverlayKeyboard,
-					StopAgents: stopAgents,
+					StopAgents: agentControl.notifyStopAgents,
 					DismissUpdatedCard: () => {
 						changeLayout({ updatedCard: null })
 					},
@@ -871,70 +859,16 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 						telemetry.setEnabled(enabled)
 						publish()
 					},
-					SetContentBlocking: ({ enabled }) => void runFork(blocking.setEnabled(enabled)),
-					SetBlockingList: ({ id, enabled }) => void runFork(blocking.setList(id, enabled)),
-					UpdateBlockingLists: () => void runFork(blocking.update),
-					ToggleSiteBlocking: toggleSiteBlocking,
 					ShowPrivacyPolicy: () => littleArcWindows.openLittleArc(PRIVACY_URL),
 					SetAddressBar: ({ place }) => sidebar.setAddressBar(place),
 					SetWindowOpacity: ({ opacity }) => {
 						if (changeLayout({ windowOpacity: clampWindowOpacity(opacity) }))
 							window.setTranslucent(prefs().windowOpacity < 1)
 					},
-					SetConfirmQuit: ({ confirm }) => void changeLayout({ confirmQuit: confirm }),
-					SetShareFavorites: ({ enabled }) => {
-						if (enabled === prefs().shareFavorites) return
-						if (enabled)
-							changeLayout({
-								shareFavorites: true,
-								favoriteOrder: sharedGrid(current()).map(favoriteKeyOf),
-							})
-						else {
-							changeLayout({ shareFavorites: false })
-							stopSharing()
-						}
-					},
-					SetMemorySaver: ({ mode }) => {
-						if (changeLayout({ memorySaver: mode })) sleepAndArchive.manage()
-					},
-					SetBetaUpdates: ({ enabled }) => {
-						if (updateBusy(updater.state().status) || !changeLayout({ betaUpdates: enabled }))
-							return
-						updater.setBetaUpdates(enabled)
-						if (desktop.isPackaged) updater.check()
-					},
-					SetWindowButtonsShown: ({ shown }) => void changeLayout({ windowButtonsShown: shown }),
-					SetSearchEngine: ({ engine: nextEngine }) => {
-						const kept = keptSearchEngine(nextEngine)
-						if (kept !== undefined) void changeLayout({ searchEngine: kept })
-					},
-					AddSiteSearch: ({ search }) => {
-						const siteSearches = addedSiteSearch(prefs().siteSearches, search)
-						if (siteSearches !== null) void changeLayout({ siteSearches })
-					},
-					SetSearchSuggestions: ({ mode }) => void changeLayout({ searchSuggestions: mode }),
-					SuggestSearches: ({ text }) => searchSuggestions.suggest(text),
-					RemoveSiteSearch: ({ keyword }) =>
-						void changeLayout({ siteSearches: removedSiteSearch(prefs().siteSearches, keyword) }),
-					SetAppIcon: ({ icon }) => {
-						if (unsupported.includes("AppIcon")) return
-						if (changeLayout({ appIcon: icon })) showAppIcon()
-					},
-					ClearBrowsingData: ({ data }) => clearBrowsingData(current(), data),
+					SetShareFavorites: ({ enabled }) => setShareFavorites(enabled),
 					RefreshWebsiteStorage: () => {
 						if (overlays.current()?._tag === "Settings")
 							runFork(current().session.websiteStorage.refresh)
-					},
-					DeleteHistoryEntry: ({ url }) => deleteHistoryEntry(url),
-					RememberPalettePick: ({ typed, pick }) => {
-						const cur = current()
-						changePalette(
-							cur,
-							PalettePick.match(pick, {
-								Page: ({ url }) => learnPick(cur.palette, typed, url),
-								Action: ({ id }) => noteActionUse(cur.palette, id),
-							}),
-						)
 					},
 				})
 
@@ -972,7 +906,6 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 				requestQuit,
 				run,
 				runUserAction,
-				runAction,
 			}
 		}),
 	},

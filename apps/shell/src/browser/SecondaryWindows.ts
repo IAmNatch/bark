@@ -6,7 +6,6 @@
 import { shownIdsOf } from "@bark/browser-state"
 import {
 	forEachEvent,
-	type HostWindow,
 	type Page,
 	type PressKeys,
 	UiHost,
@@ -34,7 +33,7 @@ import {
 	type TabId,
 } from "@bark/protocol"
 import { Context, Effect, Layer, Match, Option, Schema } from "effect"
-import { type LittleArcWindow, live, type Profile } from "../browser-model.ts"
+import { type ModWindowPanel, type LittleArcWindow, live, type Profile } from "../browser-model.ts"
 import { peekBounds, splitBounds } from "../layout.ts"
 import { isWebLink, opensFromPage } from "../link-sites.ts"
 import { webAddress } from "../web-address.ts"
@@ -54,13 +53,6 @@ import { WindowChrome } from "./WindowChrome.ts"
 const MODIFIED_CLICK_GAP_MS = 1_000
 const MAX_HOVERED_ADDRESS = 2_048
 const decodeLinkReport = Schema.decodeUnknownOption(LinkReport)
-
-interface ModWindowPanel {
-	readonly window: HostWindow
-	readonly owner: Profile
-	readonly id: string
-	readonly command: string
-}
 
 interface SecondaryWindowsHooks {
 	readonly shortcutsFor?: (role: WindowOptions["role"]) => ReadonlyMap<string, WindowShortcut>
@@ -670,7 +662,6 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 			floatingVideos,
 			extensionPopups,
 			peekCard,
-			sidePanels,
 			littleArcWindows,
 			littleArcs,
 			modWindows,

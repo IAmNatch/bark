@@ -1,7 +1,7 @@
 /**
  * Shared browser runtime primitives: the browser's layer scope, forked fiber runtime, serialized disk
  * writes held across quit, host capabilities, throttled UI state publishing (`Cell` + `publish`), and
- * change / stop-agent listeners.
+ * change listeners.
  */
 import { Engine, EngineHandoff, type HostWindow } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
@@ -82,7 +82,6 @@ export class BrowserRuntime extends Context.Service<BrowserRuntime>()("bark/brow
 
 		/** Who wants to hear about every state publish: the control server, for `watch` and agent control. */
 		const listeners = new Set<() => void>()
-		const stopListeners = new Set<() => void>()
 		const beforePublish = new Set<() => void>()
 		let publisher: () => void = () => {}
 
@@ -117,7 +116,6 @@ export class BrowserRuntime extends Context.Service<BrowserRuntime>()("bark/brow
 			write,
 			userData,
 			unsupported,
-			windowMode,
 			showIn,
 			bindMainWindow,
 			markClosing,
@@ -146,13 +144,6 @@ export class BrowserRuntime extends Context.Service<BrowserRuntime>()("bark/brow
 			},
 			notifyChange: () => {
 				for (const listener of listeners) listener()
-			},
-			onStopAgents: (listener: () => void) => {
-				stopListeners.add(listener)
-				return () => stopListeners.delete(listener)
-			},
-			notifyStopAgents: () => {
-				for (const listener of stopListeners) listener()
 			},
 		}
 	}),

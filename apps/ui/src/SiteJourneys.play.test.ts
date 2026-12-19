@@ -1,9 +1,11 @@
 import { HtmlLocator } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
 import type { Browser } from "../../shell/src/browser.ts"
+import { memoryBrowser, volatileProfiles } from "../../shell/src/engine/portable/test-browser.ts"
+import { Storage } from "../../shell/src/storage.ts"
 import { CHECK_MS } from "./motion.ts"
 import { MENU_EXIT_MS } from "./overlay-exit.ts"
 import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
@@ -109,23 +111,86 @@ it("dismisses only the menu above Site Controls and shares the current URL at th
 	)
 })
 
-it("keeps screenshot feedback for a full interval after replacing Copy Link feedback", () =>
-	withBrowserPlay(({ play, commands }, browser) =>
-		Effect.gen(function* () {
-			yield* openControls(browser, "https://capture.example/")
-			yield* play.click(button("Copy Link"))
-			yield* play.expect(button("Copied")).toExist()
-			yield* TestClock.adjust(CHECK_MS - 1)
-			yield* play.click(button("Screenshot"))
-			expect(commands).toContain("CaptureSite")
-			yield* play.expect(button("Copy Link")).toExist()
-			yield* TestClock.adjust(CHECK_MS - 1)
-			yield* play.expect(button("Copied, and Saved to Downloads")).toExist()
-			yield* TestClock.adjust(1)
-			yield* play.expect(button("Screenshot")).toExist()
-			yield* play.expect(controls).toExist()
-		}),
+const screenshotStorage = (write: Effect.Effect<boolean>) =>
+	Layer.effect(
+		Storage,
+		Storage.useSync((disk) => ({
+			...disk,
+			write: (file, data) => (file.endsWith(".png") ? write : disk.write(file, data)),
+		})),
+	).pipe(Layer.provide(volatileProfiles))
+
+it("keeps a late screenshot result out of a reopened panel for the same page", () =>
+	withBrowserPlay(
+		({ memory, play }, browser) =>
+			Effect.gen(function* () {
+				memory.answerCapture("iVBORw==")
+				yield* openControls(browser, "https://capture.example/")
+				yield* play.click(button("Screenshot"))
+				yield* publish
+				yield* play.expect(button("Screenshot")).toExist()
+				yield* play.press("Escape")
+				yield* publish
+				yield* TestClock.adjust(MENU_EXIT_MS)
+				browser.run({ _tag: "OpenSiteControls", anchor: { x: 120, y: 20, width: 28, height: 28 } })
+				yield* publish
+				yield* TestClock.adjust("1 second")
+				yield* publish
+				expect(browser.state().downloads).toHaveLength(1)
+				yield* play.expect(controls).toExist()
+				yield* play.expect(button("Screenshot")).toExist()
+			}),
+		"Memory",
+		{
+			runtime: memoryBrowser({
+				storage: screenshotStorage(Effect.sleep("900 millis").pipe(Effect.as(true))),
+			}),
+			desktop: { writePng: () => Effect.void },
+		},
 	))
+
+for (const [image, copy, save, result, label] of [
+	[false, true, true, "ScreenshotFailed", "Screenshot failed"],
+	[true, false, false, "ScreenshotFailed", "Screenshot failed"],
+	[true, false, true, "ScreenshotFileOnly", "Saved, but couldn’t copy"],
+	[true, true, false, "ScreenshotClipboardOnly", "Copied, but couldn’t save"],
+	[true, true, true, "CopiedScreenshot", "Copied and Saved Screenshot"],
+] as const) {
+	it(`reports ${result} for the shortcut and panel (image ${image}, clipboard ${copy}, disk ${save})`, () => {
+		const storage = screenshotStorage(Effect.succeed(save))
+		return withBrowserPlay(
+			({ play, commands, memory }, browser) =>
+				Effect.gen(function* () {
+					memory.answerCapture(image ? "iVBORw==" : null)
+					browser.openTab("https://capture.example/", true, "Today")
+					yield* publish
+					browser.run({ _tag: "RunAction", id: "TakeScreenshot" })
+					yield* publish
+					expect(browser.state().toast?.kind).toBe(result)
+					expect(browser.state().downloads).toHaveLength(image && save ? 1 : 0)
+					browser.run({
+						_tag: "OpenSiteControls",
+						anchor: { x: 120, y: 20, width: 28, height: 28 },
+					})
+					yield* publish
+					yield* play.click(button("Copy Link"))
+					yield* play.expect(button("Copied")).toExist()
+					yield* TestClock.adjust(CHECK_MS - 1)
+					yield* play.click(button("Screenshot"))
+					expect(commands).toContain("CaptureSite")
+					yield* publish
+					expect(browser.state().downloads).toHaveLength(image && save ? 2 : 0)
+					yield* play.expect(button("Copy Link")).toExist()
+					yield* play.expect(button(label)).toExist()
+					yield* TestClock.adjust(CHECK_MS)
+					yield* play.expect(button("Screenshot")).toExist()
+					yield* play.expect(controls).toExist()
+				}),
+			"Memory",
+			{ runtime: memoryBrowser({ storage }), desktop: copy ? { writePng: () => Effect.void } : {} },
+		)
+	})
+}
 
 it("reveals a partial download without closing and dismisses Downloads on explicit reveal", () => {
 	const opened: string[] = []
