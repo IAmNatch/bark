@@ -99,7 +99,7 @@ pub(crate) fn watch(id: i64, on: bool) {
         let attached = with(|state| state.pages.get(&id).is_some_and(|page| page.attaching))
             .unwrap_or(false);
         if attached {
-            devtools(id, "Target.setAutoAttach", no_auto_attach(), ignored());
+            fire_devtools(id, "Target.setAutoAttach", no_auto_attach());
         }
         return;
     }
@@ -109,7 +109,7 @@ pub(crate) fn watch(id: i64, on: bool) {
     // A force-darkened page keeps its frames attached, which it draws dark too (`frame_event`).
     let dark = with(|state| {
         let page = state.pages.get_mut(&id)?;
-        let effective = page.dark && !page.native_dark;
+        let effective = should_dark_override(page.dark, page.native_dark);
         page.attaching = effective;
         Some(effective)
     })
@@ -120,12 +120,11 @@ pub(crate) fn watch(id: i64, on: bool) {
     } else {
         no_auto_attach()
     };
-    devtools(id, "Target.setAutoAttach", attach, ignored());
-    devtools(
+    fire_devtools(id, "Target.setAutoAttach", attach);
+    fire_devtools(
         id,
         "Emulation.setFocusEmulationEnabled",
         json!({ "enabled": false }),
-        ignored(),
     );
     for each in waiting {
         // Chromium shows its own dialogs there, and none waits for an agent: one that did is dismissed.

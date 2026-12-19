@@ -25,6 +25,32 @@ const executable = "apps/shell/dist/rune/release/bark-rune"
 const manifest = Schema.decodeSync(Schema.fromJsonString(ModManifest))(
 	readFileSync("packages/mod-ui/examples/focus/bark.focus.bark.json", "utf8"),
 )
+// A new tab at the front shifts every Today row. Move the last tab there repeatedly so the
+// workload measures the UI work for those shifts without adding mount or page-loading time.
+const reorder = Effect.gen(function* () {
+	const shell = yield* TestShell
+	const patches = yield* Queue.unbounded<Patch>()
+	yield* mountShell((patch) => Queue.offerUnsafe(patches, patch))
+	yield* Queue.take(patches)
+	const state = sidebar(1000)
+	let tabs = state.tabs
+	yield* shell.state(state)
+	yield* Queue.take(patches)
+	const durations: number[] = []
+	for (let i = 0; i < 110; i++) {
+		tabs = [...tabs.slice(-1), ...tabs.slice(0, -1)]
+		const next = selected({ ...state, tabs }, "0")
+		const start = performance.now()
+		yield* shell.state(next)
+		const patch = yield* Queue.take(patches)
+		if (i >= 10) durations.push(performance.now() - start)
+		if (!patch.put.some((item) => item.attrs.virtual && item.children.length === tabs.length))
+			throw new Error("Missing reordered tab list")
+	}
+	summarize("1,000 tabs • last tab to front, state to UI patch", durations)
+}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("30 seconds"))
+await Effect.runPromise(reorder)
+
 const scene = Effect.gen(function* () {
 	const shell = yield* TestShell
 	const patches = yield* Queue.unbounded<Patch>()

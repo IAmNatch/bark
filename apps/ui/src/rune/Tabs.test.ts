@@ -19,6 +19,16 @@ const nested = (
 	return at
 }
 
+it("reuses ordinary tab styles across schemes while updating a Favorite's icon contrast", () => {
+	const compute = compileStyles(environment)
+	const row = part("tab", "li")
+	expect(compute(row, undefined, false)).toBe(compute(row, undefined, true))
+	const tile = compute(part("favorite icon-light", "li"))
+	const icon = part("favicon", "img")
+	expect(compute(icon, tile, true).attrs.invert).toBe("0.88")
+	expect(compute(icon, tile, false).attrs.invert).toBeUndefined()
+})
+
 it("sizes a tab row from its rule and takes the close button out of it until it is pointed at", () => {
 	const compute = compileStyles(environment)
 	const row = compute(part("tab", "li"))

@@ -378,7 +378,8 @@ export const styleTab = ({ tag, has, inside, closest }: Part, recipe: Recipe) =>
 }
 
 /** What a recipe cannot say: the attributes the native host reads for the part. */
-export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Part, attrs: Attributes) => {
+export const dressTab = (part: Part, attrs: Attributes) => {
+	const { tag, classes, has, inside, closest, tint } = part
 	const ink = (role: string) => "ink-" + role
 	if (tag === "text" && inside("tab-title")) attrs.fade = "16"
 	// A folder's header says where it is when the pointer comes onto it, for its preview to open beside.
@@ -415,6 +416,7 @@ export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Pa
 		if (has("driven")) Object.assign(attrs, { ring: ink("accent"), ringWidth: "1.5" })
 	}
 	if (has("favorite-select") && favorite) {
+		const { light } = part
 		const paint = Option.match(decodeTint(tint), {
 			onNone: () => themed,
 			onSome: (color) => tilePaint(rgba(hexOfHsl(ringOf(color, light ? "Light" : "Dark"))), light),
@@ -437,8 +439,8 @@ export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Pa
 		// `.favorite.active .favicon`: the open tile's icon lifts a little off its card.
 		attrs.scale = favorite.includes("active") ? "1.08" : "1"
 		// A white icon would vanish on a light card and a black one dims on a dark one.
-		if (tag === "img" && light && favorite.includes("icon-light")) attrs.invert = "0.88"
-		if (tag === "img" && !light && favorite.includes("icon-dark")) attrs.invert = "1"
+		if (tag === "img" && part.light && favorite.includes("icon-light")) attrs.invert = "0.88"
+		if (tag === "img" && !part.light && favorite.includes("icon-dark")) attrs.invert = "1"
 	}
 	if (has("empty") && (has("favorites-zone") || has("pinned-zone"))) attrs.dash = `1.5 ${ink("line")} 3 3`
 	if (has("favorites-zone") && !has("empty")) attrs.scroll = "1"
@@ -523,12 +525,8 @@ export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Pa
 }
 
 /** `.icon` in a part of the tab list: the glyph it draws, its size, and its ink where the rule names one. */
-export const tabGlyph = ({
-	has,
-	inside,
-	closest,
-	light,
-}: Part): { glyph?: string; size?: number; ink?: string } | undefined => {
+export const tabGlyph = (part: Part): { glyph?: string; size?: number; ink?: string } | undefined => {
+	const { has, inside, closest } = part
 	// `.close-bar`: two bars crossed, and level on a row whose button keeps it pinned (`.keeps`).
 	if (has("close-morph")) return { glyph: inside("keeps") ? "close-level" : "close-bars", size: 14 }
 	// Arc's `TabCellSlash`: the text's ink at 30% (the part's opacity), black on light and white on dark.
@@ -542,7 +540,7 @@ export const tabGlyph = ({
 		const item = closest("live-folder-item", 3)
 		if (item?.includes("draft")) return { ink: "ink-muted" }
 		if (item?.includes("review")) return { ink: "ink-accent" }
-		return { ink: light ? "#095322" : "#72ef90" }
+		return { ink: part.light ? "#095322" : "#72ef90" }
 	}
 	if (closest("pinned-folder-header", 2)) return { ink: "ink-muted" }
 	if (inside("profile-chevron")) return { size: 12, ink: "ink-muted" }

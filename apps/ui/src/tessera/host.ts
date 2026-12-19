@@ -20,7 +20,7 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 	/** Every primitive this host built, kept across `keepAlive` detach/reattach. */
 	const created = new WeakMap<N, Primitive<N>>()
 	/** Mounted children by logical parent node, so `release()` walks only the removed subtree in O(subtree). */
-	const childrenByParent = new Map<N, Set<N>>()
+	const childrenByParent = new WeakMap<N, Set<N>>()
 	const parentMap = new WeakMap<N, N>()
 	/** Children of a detached subtree, to restore into `live` when `keepAlive` puts it back. */
 	const parked = new WeakMap<N, ReadonlyArray<Primitive<N>>>()

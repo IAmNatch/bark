@@ -305,7 +305,9 @@ pub(crate) fn made(id: i64, browser: Browser) {
                     blocking_again: false,
                     blocking_reload: None,
                     dark: false,
-                    native_dark: false,
+                    native_dark: None,
+                    emulated_dark: false,
+                    dark_override: false,
                     attaching: false,
                     frames: HashSet::new(),
                     _observer: observer,
@@ -517,6 +519,7 @@ pub(crate) fn unpark(key: i32, now: bool) {
 /// The profile is gone: its session, and every download of its that is not done.
 pub(crate) fn retire(profile: &str) {
     extensions::retire(profile);
+    forget_dark_origins(profile);
     let keys: Vec<u32> = with(|state| {
         state.contexts.remove(profile);
         state.cookie_feeds.remove(profile);
@@ -575,27 +578,39 @@ pub(crate) fn page_command(envelope: &Envelope, browser: &Browser) {
         }
         Command::Navigate { url, offset } => {
             let offset = offset.unwrap_or(0);
-            let (abandoned, restore_dark) = with(|state| {
+            let (abandoned, update_dark) = with(|state| {
+                let (profile, new_document) = {
+                    let page = state.pages.get(&id)?;
+                    fn base(address: &str) -> &str {
+                        address.split('#').next().unwrap_or(address)
+                    }
+                    (
+                        page.profile.clone(),
+                        page.url.is_empty() || base(&page.url) != base(url),
+                    )
+                };
+                // Seed the next document's native-dark state from the profile's origin cache before
+                // navigation starts: known light origins darken from frame 0, while known dark and
+                // uncached origins avoid force-dark flashes until `dark-page.ts` reports.
+                let cached = new_document.then(|| cached_native_dark(state, &profile, url));
                 let page = state.pages.get_mut(&id)?;
                 page.navigated = true;
-                // A navigation to another document clears the last document's native-dark state
-                // before the load starts, so a light site after a natively dark one draws dark on
-                // its first frame. A fragment change stays on the same document.
-                fn base(address: &str) -> &str {
-                    address.split('#').next().unwrap_or(address)
-                }
-                let new_document = page.url.is_empty() || base(&page.url) != base(url);
-                let restore = new_document && std::mem::replace(&mut page.native_dark, false) && page.dark;
+                let update_dark = if let Some(next_native) = cached {
+                    page.native_dark = next_native;
+                    should_dark_override(page.dark, page.native_dark) != page.dark_override
+                } else {
+                    false
+                };
                 let abandoned = page.preparing_session.take();
                 if abandoned.is_some() {
                     page.session_script_gen = page.session_script_gen.wrapping_add(1);
                 }
-                Some((abandoned, restore))
+                Some((abandoned, update_dark))
             })
             .flatten()
             .unwrap_or((None, false));
             drop(abandoned);
-            if restore_dark {
+            if update_dark {
                 apply_dark_override(id);
             }
             // A step along its own Back and Forward, when the entry there is the one the shell means;

@@ -223,7 +223,9 @@ wrap_load_handler! {
             let kind = sys::cef_transition_type_t::from(transition_type) as u32;
             let moved = kind & sys::cef_transition_type_t::TT_FORWARD_BACK_FLAG as u32 != 0;
             let mut event = stepped(id, &browser, moved);
-            let restore_dark = with(|state| {
+            let update_dark = with(|state| {
+                let profile = state.pages.get(&id)?.profile.clone();
+                let cached = cached_native_dark(state, &profile, &url);
                 state.pages.get_mut(&id).map(|page| {
                     page.commits += 1;
                     page.url = url.clone();
@@ -238,14 +240,16 @@ wrap_load_handler! {
                     {
                         page.failed = None;
                     }
-                    // A new document has none of the last one's worlds or native-dark detection.
+                    // A new document has none of the last one's worlds; seed its native-dark state
+                    // from the origin cache until `dark-page.ts` reports for this document.
                     page.worlds.clear();
-                    std::mem::replace(&mut page.native_dark, false) && page.dark
+                    page.native_dark = cached;
+                    should_dark_override(page.dark, page.native_dark) != page.dark_override
                 })
             })
             .flatten()
             .unwrap_or(false);
-            if restore_dark {
+            if update_dark {
                 apply_dark_override(id);
             }
             discard_session_script(id);
@@ -1338,16 +1342,23 @@ wrap_dev_tools_message_observer! {
             let Some(key) = browser.as_ref().map(|browser| browser.identifier()) else { return 0 };
             let Some(id) = page_of(browser) else { return 0 };
             let driven = driven(id);
-            if !driven && !hears_frames(id) {
+            if !driven {
+                if !hears_frames(id) {
+                    return 0;
+                }
+                let Some(bytes) = message.filter(|bytes| is_frame_target_message(bytes)) else {
+                    return 0;
+                };
+                if let Some(Said::Event(event)) = protocol_message(bytes) {
+                    later(0, Box::new(move || frame_event(id, &event)));
+                }
                 return 0;
             }
             match message.and_then(protocol_message) {
                 // In order with the answers, which are given outside CEF's call too.
                 Some(Said::Event(event)) => later(0, Box::new(move || {
                     frame_event(id, &event);
-                    if driven {
-                        emit("Protocol", id, event)
-                    }
+                    emit("Protocol", id, event)
                 })),
                 // CEF hears no answer from a session but the page's own.
                 Some(Said::Answer(message, answer)) => settle(key, message, answer),

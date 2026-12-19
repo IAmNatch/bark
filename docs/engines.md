@@ -738,7 +738,8 @@ machine. The virtual frame rate controls sampling and does not measure display t
   A hidden or replaced surface may have submissions with no presentation timestamp. Core Animation
   handles the replay fade, eye reveal, palette dismissal and toasts independently of Rune.
 - `bun run bench:rune --offscreen` runs the [benchmark](../apps/ui/src/rune/bench.ts) at 144 Hz
-  with a 2880 × 1800 render target. It times 100 shared state changes through both Focus helpers
+  with a 2880 × 1800 render target. It first times 100 moves of the last of 1,000 tabs to the front, from
+  state delivery to the UI patch. It then times 100 shared state changes through both Focus helpers
   up to the two UI patches. It then scrolls through 1,000 synthetic tabs with Focus mounted in the
   sidebar and toolbar and replays pointer motion
   over the theme editor and Little Arc. These runs use fixed trees and exclude the state round trip.

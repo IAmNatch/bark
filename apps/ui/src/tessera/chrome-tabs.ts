@@ -448,6 +448,58 @@ const buildFavicon = <N>(kit: Kit<N>, title: string, favicon: string | null) => 
 	})
 }
 
+/** A page can change its title many times while loading or playing. Update the text in place and
+ * keep its picture, including the fallback letter, independent of the title and agent indicator. */
+const tabLabel = <N>(kit: Kit<N>, button: N) => {
+	const title = kit.el("span", { class: NativeClass.tabTitle })
+	const text = kit.text("")
+	kit.append(title, text)
+	kit.append(button, title)
+	let body = title
+	let icon: N | undefined
+	let agent: N | undefined
+	let lastTitle: string | undefined
+	let lastIcon: string | null | undefined
+	return (v: typeof TabRowItem.props.Type, homing: boolean) => {
+		if (v.title !== lastTitle) kit.setText(text, v.title)
+		if (homing && body === title) {
+			body = kit.el("span", { class: "tab-text" })
+			const sub = kit.el("span", { class: "tab-subtitle" })
+			kit.append(sub, kit.text("Back to Pinned URL"))
+			kit.append(body, title)
+			kit.append(body, sub)
+			kit.append(button, body, agent)
+		} else if (!homing && body !== title) {
+			kit.append(button, title, body)
+			kit.remove(body)
+			body = title
+		}
+		const src = v.pinAway === null ? v.favicon : undefined
+		if (src !== lastIcon || (src === null && v.title !== lastTitle)) {
+			if (icon !== undefined) kit.remove(icon)
+			icon = src === undefined ? undefined : buildFavicon(kit, v.title, src)
+			if (icon !== undefined) kit.append(button, icon, body)
+		} else if (icon !== undefined && v.title !== lastTitle) {
+			kit.attr(icon, `${DECLARED}monogram`, firstGlyph(v.title).toUpperCase() || "•")
+		}
+		lastTitle = v.title
+		lastIcon = src
+		if (v.driven && agent === undefined) {
+			agent = kit.el("span", {
+				class: "tab-agent",
+				role: "img",
+				title: "An agent is acting on this tab",
+				"aria-label": "An agent is acting on this tab",
+			})
+			kit.append(agent, kit.el("span", { class: "agent-orb", "aria-hidden": "true" }))
+			kit.append(button, agent)
+		} else if (!v.driven && agent !== undefined) {
+			kit.remove(agent)
+			agent = undefined
+		}
+	}
+}
+
 const dropClassName = (state: "none" | "before" | "after" | "onto") =>
 	state === "none" ? undefined : `drop-${state}`
 
@@ -847,8 +899,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 				let homeSlash: typeof node | undefined
 				let lastHomeFavKey = ""
 				let selectBtn: typeof node | undefined
-				let selectInner: Array<typeof node> = []
-				let lastSelectInnerKey = ""
+				let label: ReturnType<typeof tabLabel> | undefined
 				let currentZone: "Pinned" | "Today" = "Today"
 				let soundBtn: typeof node | undefined
 				let soundIcon: typeof node | undefined
@@ -918,8 +969,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							if (selectBtn !== undefined) {
 								kit.remove(selectBtn)
 								selectBtn = undefined
-								selectInner = []
-								lastSelectInnerKey = ""
+								label = undefined
 							}
 							if (soundBtn !== undefined) {
 								kit.remove(soundBtn)
@@ -995,53 +1045,8 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 						kit.attr(selectBtn, "title", v.url)
 						kit.attr(selectBtn, "aria-current", v.current ? "page" : undefined)
 						kit.attr(selectBtn, "data-select-tab", v.tabId)
-						const innerKey = JSON.stringify({
-							away: pin !== null,
-							homing,
-							title: v.title,
-							favicon: v.favicon,
-							driven: v.driven,
-						})
-						if (innerKey !== lastSelectInnerKey) {
-							lastSelectInnerKey = innerKey
-							for (const old of selectInner) kit.remove(old)
-							selectInner = []
-							if (pin === null) {
-								const fav = buildFavicon(kit, v.title, v.favicon)
-								selectInner.push(fav)
-								kit.append(selectBtn, fav)
-							}
-							if (homing) {
-								const textWrap = kit.el("span", { class: "tab-text" })
-								const t = kit.el("span", { class: NativeClass.tabTitle })
-								kit.append(t, kit.text(v.title))
-								const sub = kit.el("span", { class: "tab-subtitle" })
-								kit.append(sub, kit.text("Back to Pinned URL"))
-								kit.append(textWrap, t)
-								kit.append(textWrap, sub)
-								selectInner.push(textWrap)
-								kit.append(selectBtn, textWrap)
-							} else {
-								const t = kit.el("span", { class: NativeClass.tabTitle })
-								kit.append(t, kit.text(v.title))
-								selectInner.push(t)
-								kit.append(selectBtn, t)
-							}
-							if (v.driven) {
-								const agent = kit.el("span", {
-									class: "tab-agent",
-									role: "img",
-									title: "An agent is acting on this tab",
-									"aria-label": "An agent is acting on this tab",
-								})
-								kit.append(
-									agent,
-									kit.el("span", { class: "agent-orb", "aria-hidden": "true" }),
-								)
-								selectInner.push(agent)
-								kit.append(selectBtn, agent)
-							}
-						}
+						label ??= tabLabel(kit, selectBtn)
+						label(v, homing)
 
 						if (v.sound !== "none") {
 							const muted = v.sound === "muted"
