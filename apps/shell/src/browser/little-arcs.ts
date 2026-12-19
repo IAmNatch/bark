@@ -35,7 +35,7 @@ import {
 	type TabZone,
 	type ToastKind,
 } from "@bark/protocol"
-import { type Clock, Effect, type Fiber, Match } from "effect"
+import { type Clock, Effect, type Fiber, Match, Option } from "effect"
 import { forEachEvent } from "@bark/engine"
 import type { LittleArcWindow, OpenTab, Profile, SleepingTab } from "../browser-model.ts"
 import { littleArcGrowth, littleArcPageBounds, sidebarEasing } from "../layout.ts"
@@ -331,38 +331,49 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 		})
 		// Moved into the main window, the page is the tab's to hear (`attach`).
 		const watcher = watch(contents, (event) =>
-			Effect.sync(() => {
-				if (!current()) return
-				Match.value(event).pipe(
-					Match.tags({
-						StartedLoading: publish,
-						StoppedLoading: publish,
-						TitleChanged: publish,
-						Navigated: () => {
-							little.lastUsed = clock.currentTimeMillisUnsafe()
-							// What the last page asked is not this one's to answer.
-							promptsLeft(id)
-							publish()
-						},
-						NavigatedInPage: publish,
-						// What a frame that left the page asked is not answered.
-						FrameNavigated: ({ mainFrame }) => {
-							if (!mainFrame) framesLeft(id)
-						},
-						// The page that asked is gone: its requests are refused, its grants end.
-						RendererGone: () => promptsLeft(id),
-						FaviconsChanged: ({ favicons }) => {
-							little.favicon = favicons[0] ?? null
-							publish()
-						},
-						ContextMenu: ({ request }) => contextMenu(contents, request, owner),
-						Destroyed: () => {
-							if (!littleWindow.isDestroyed()) littleWindow.close()
-						},
-					}),
-					Match.orElse(() => undefined),
-				)
-			}),
+			Effect.suspend(() =>
+				current()
+					? Match.value(event).pipe(
+							Match.tags({
+								StartedLoading: () => Effect.sync(publish),
+								StoppedLoading: () => Effect.sync(publish),
+								TitleChanged: () => Effect.sync(publish),
+								Navigated: () =>
+									Effect.sync(() => {
+										little.lastUsed = clock.currentTimeMillisUnsafe()
+										// What the last page asked is not this one's to answer.
+										promptsLeft(id)
+										publish()
+									}),
+								NavigatedInPage: () => Effect.sync(publish),
+								// What a frame that left the page asked is not answered.
+								FrameNavigated: ({ mainFrame }) =>
+									Effect.sync(() => {
+										if (!mainFrame) framesLeft(id)
+									}),
+								// The page that asked is gone: its requests are refused, its grants end.
+								RendererGone: () => Effect.sync(() => promptsLeft(id)),
+								// "None" while the page loads keeps the icon last seen on the page or its site.
+								FaviconsChanged: ({ favicons }) =>
+									owner.icons
+										.resolve(contents.url(), Option.fromUndefinedOr(favicons[0]))
+										.pipe(
+											Effect.map((icon) => {
+												little.favicon = Option.getOrNull(icon)
+												publish()
+											}),
+										),
+								ContextMenu: ({ request }) =>
+									Effect.sync(() => contextMenu(contents, request, owner)),
+								Destroyed: () =>
+									Effect.sync(() => {
+										if (!littleWindow.isDestroyed()) littleWindow.close()
+									}),
+							}),
+							Match.orElse(() => Effect.void),
+						)
+					: Effect.void,
+			),
 		)
 		little.watcher = watcher
 

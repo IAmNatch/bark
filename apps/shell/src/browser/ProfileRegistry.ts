@@ -43,6 +43,7 @@ import {
 } from "../browser-model.ts"
 import { makeModHost, savedMods, type SavedMod } from "../mods.ts"
 import { decodeDecisions, decisionsReadable } from "../permissions.ts"
+import { makeFaviconMemory } from "../favicon-memory.ts"
 import { savedProfilesOf } from "../private.ts"
 import { encodeSavedProfiles, profileDir, type ProfileMeta } from "../profiles.ts"
 import {
@@ -513,6 +514,7 @@ export class ProfileRegistry extends Context.Service<ProfileRegistry>()("bark/br
 				journal,
 				history: recentHistory,
 				palette: saved.palette,
+				icons: yield* makeFaviconMemory(),
 				pinned: Option.getOrElse(saved.pinned, (): ReadonlySet<string> => new Set()),
 				decisions: saved.decisions,
 				mods: yield* makeModHost({
