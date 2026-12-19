@@ -7,6 +7,7 @@ import { hazelSystem } from "@mapletechlabs/tessera/hazel"
 import {
 	alpha,
 	compileTheme,
+	linkSheets,
 	extendSystem,
 	hostColor,
 	lit,
@@ -97,9 +98,9 @@ export const barkWidgetsSystem = extendSystem(hazelSystem, {
 })
 
 /** Compiled symbolic theme for mod widgets, reusing all Hazel recipes without hand-porting. */
-export const barkWidgetsTheme = compileTheme(barkWidgetsSystem, { colorMode: "symbolic" })
+export const barkWidgetsTheme = compileTheme(linkSheets(barkWidgetsSystem), { colorMode: "symbolic" })
 
-const widgetCache = new Map<string, Readonly<Record<string, string>>>()
+const widgetAttributes = barkWidgetsTheme.bind((value) => toBarkRuneAttrs(value))
 
 /** Resolves a Hazel primitive or part in Bark's `widget` / `widgetBar` surface at the compact size class. */
 export const resolveWidgetStyle = (
@@ -120,17 +121,6 @@ export const resolveWidgetStyle = (
 				),
 			)
 		: undefined
-	const opts = cleanOpts
-		? Object.entries(cleanOpts)
-				.sort(([a], [b]) => (a < b ? -1 : 1))
-				.map(([k, v]) => `${k}=${v}`)
-				.join(",")
-		: ""
-	const flags = query?.flags ? [...query.flags].sort().join(",") : ""
-	const states = query?.states ? [...query.states].sort().join(",") : ""
-	const key = `${surface}|${target}|${query?.part ?? ""}|${opts}|${flags}|${states}`
-	const hit = widgetCache.get(key)
-	if (hit !== undefined) return hit
 	const fullQuery: ResolveQuery = {
 		target,
 		surface,
@@ -140,11 +130,7 @@ export const resolveWidgetStyle = (
 		flags: query?.flags,
 		states: query?.states,
 	}
-	const resolved = barkWidgetsTheme.resolveInteractive(fullQuery)
-	const attrs = toBarkRuneAttrs(resolved, derivedRunePalette)
-	if (widgetCache.size >= 1024) widgetCache.clear()
-	widgetCache.set(key, attrs)
-	return attrs
+	return widgetAttributes(fullQuery)
 }
 
 /** Resolves a named semantic colour token in Bark's `widget` / `widgetBar` surface to a Rune tint string. */

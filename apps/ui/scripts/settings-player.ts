@@ -1,17 +1,8 @@
-// Build-time link step. The pinned Tessera repository includes the experimental
-// sheet helpers outside its package exports. Keep them out of Bark's application bundle.
+// Build-time link step. Only the serialized measurements and tracks ship to the player.
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
-import {
-	box,
-	full,
-	link,
-	spring,
-	style,
-	time,
-	when,
-	type Slot,
-} from "../node_modules/@mapletechlabs/tessera/prototype/app/skin.ts"
+import { box, full, link, spring, style, when, type Slot } from "@mapletechlabs/tessera/sheets"
+import { easeOut as glide, navRow, raisedTile } from "../src/rune/sheets/Travel.ts"
 
 const output = process.argv[2]
 if (!output) throw new Error("Provide the Settings sheet output directory")
@@ -45,24 +36,27 @@ function sheet(name: string, ...parts: Slot[]) {
 	emit(name, program)
 }
 
-const glide = (ms: number) => time(ms, [0.32, 0.72, 0, 1])
 sheet("nav", {
 	id: "indicator",
-	rules: style({ box: box(0, 0, full, 40), radius: 11, fill: "card", motion: { bounds: glide(230) } }),
+	rules: style({
+		box: box(0, 0, full, navRow.height),
+		radius: 11,
+		fill: "card",
+		motion: { bounds: glide(230) },
+	}),
 })
 
 // Match the row's 120 ms hover highlight. Scaling stiffness by 3.5² and
 // damping by 3.5 preserves the original 420/30 spring's damping ratio.
 const tilt = spring(5145, 105)
-const raised = { scale: 1.06, turn: -4 }
 sheet(
 	"tile",
 	nativeTile({
 		id: "tile",
 		rules: style(
 			{ box: box(0, 0, 28, 28), radius: 8, motion: { scale: tilt, turn: tilt } },
-			when(["hover", "!reduce"], raised),
-			when("selected", raised),
+			when(["hover", "!reduce"], raisedTile),
+			when("selected", raisedTile),
 		),
 	}),
 )

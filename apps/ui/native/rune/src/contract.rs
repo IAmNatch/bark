@@ -122,6 +122,197 @@ pub mod exit_ms {
 /// How long before the shell takes an overlay's view away its exit is done (`EXIT_EARLY_MS`).
 pub const EXIT_EARLY_MS: f32 = 10.;
 
+/// Linked from sheets/Motion.ts. Times use seconds.
+pub mod motion {
+    use rune::{Beat, Curve, Easing, LoopSpec, Spring, SpringPair};
+    #[derive(Clone, Copy)]
+    pub struct Pose { pub opacity: f32, pub scale: f32, pub y: f32 }
+    #[derive(Clone, Copy)]
+    pub struct Surface {
+        pub at: (f32, f32), pub offset: (f32, f32), pub pivot: bool, pub rise: bool,
+        pub from: Pose, pub to: Pose, pub enter: Spring, pub exit: Spring,
+    }
+    pub const SHEET: Surface = Surface {
+        at: (0.5, 0.5), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 0.96, y: 0. }, to: Pose { opacity: 0., scale: 1., y: 0. },
+        enter: Spring::new(0.14445, 0.), exit: Spring::new(0.1034, 0.),
+    };
+    pub const PALETTE: Surface = Surface {
+        at: (0.5, 0.), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 0.96, y: 0. }, to: Pose { opacity: 0., scale: 1., y: 0. },
+        enter: Spring::new(0.14445, 0.), exit: Spring::new(0.1034, 0.),
+    };
+    pub const SCRIM: Surface = Surface {
+        at: (0.5, 0.5), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 1., y: 0. }, to: Pose { opacity: 0., scale: 1., y: 0. },
+        enter: Spring::new(0.2223, 0.), exit: Spring::new(0.1034, 0.),
+    };
+    pub const SITE: Surface = Surface {
+        at: (0.5, 0.), offset: (0., 0.), pivot: true, rise: true,
+        from: Pose { opacity: 0., scale: 0.92, y: 0. }, to: Pose { opacity: 0., scale: 0.95, y: 0. },
+        enter: Spring::new(0.1626, 0.), exit: Spring::new(0.1316, 0.),
+    };
+    pub const PICKER: Surface = Surface {
+        at: (0., 0.5), offset: (12., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 0.9, y: 0. }, to: Pose { opacity: 0., scale: 0.95, y: 0. },
+        enter: Spring::new(0.1626, 0.), exit: Spring::new(0.1316, 0.),
+    };
+    pub const NEW_MENU: Surface = Surface {
+        at: (0.9, 1.), offset: (0., 0.), pivot: true, rise: false,
+        from: Pose { opacity: 0., scale: 0.85, y: 0. }, to: Pose { opacity: 0., scale: 0.9, y: 0. },
+        enter: Spring::new(0.1742, 0.), exit: Spring::new(0.1316, 0.),
+    };
+    pub const FOLDER: Surface = Surface {
+        at: (0., 0.5), offset: (0., 0.), pivot: true, rise: false,
+        from: Pose { opacity: 0., scale: 0.85, y: 0. }, to: Pose { opacity: 0., scale: 1., y: 0. },
+        enter: Spring::new(0.081675, 0.), exit: Spring::new(0.0752, 0.),
+    };
+    pub const MENU: Surface = Surface {
+        at: (0., 0.), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 0.96, y: 0. }, to: Pose { opacity: 0., scale: 1., y: 0. },
+        enter: Spring::new(0.1263, 0.), exit: Spring::new(0.1128, 0.),
+    };
+    pub const DOWNLOADS: Surface = Surface {
+        at: (0., 1.), offset: (14., 22.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 0.94, y: 6. }, to: Pose { opacity: 0., scale: 0.96, y: 6. },
+        enter: Spring::new(0.1626, 0.), exit: Spring::new(0.141, 0.),
+    };
+    pub const THEME: Surface = Surface {
+        at: (0.2, 1.), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 0.96, y: 6. }, to: Pose { opacity: 0., scale: 0.96, y: 6. },
+        enter: Spring::new(0.1276, 0.2), exit: Spring::new(0.1316, 0.),
+    };
+    pub const THEME_BLANK: Surface = Surface {
+        at: (0.5, 0.5), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 1., y: 0. }, to: Pose { opacity: 0., scale: 1., y: 0. },
+        enter: Spring::new(0.2223, 0.), exit: Spring::new(0.1316, 0.),
+    };
+    pub const FIND: Surface = Surface {
+        at: (0.5, 0.), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 0.97, y: -6. }, to: Pose { opacity: 0., scale: 0.98, y: -4. },
+        enter: Spring::new(0.14445, 0.), exit: Spring::new(0.1128, 0.),
+    };
+    pub const PEEK: Surface = Surface {
+        at: (0.5, 0.5), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 0.98, y: 12. }, to: Pose { opacity: 0., scale: 1., y: 0. },
+        enter: Spring::new(0.156425, 0.), exit: Spring::new(0.1316, 0.),
+    };
+    pub const PEEK_SCRIM: Surface = Surface {
+        at: (0.5, 0.5), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 1., y: 0. }, to: Pose { opacity: 0., scale: 1., y: 0. },
+        enter: Spring::new(0.18525, 0.), exit: Spring::new(0.1316, 0.),
+    };
+    pub const IMPORT_SHEET: Surface = Surface {
+        at: (0.5, 0.5), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 0.965, y: 16. }, to: Pose { opacity: 0., scale: 0.985, y: 6. },
+        enter: Spring::new(0.24605, 0.), exit: Spring::new(0.1504, 0.),
+    };
+    pub const IMPORT_SCRIM: Surface = Surface {
+        at: (0.5, 0.5), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 1., y: 0. }, to: Pose { opacity: 0., scale: 1., y: 0. },
+        enter: Spring::new(0.3211, 0.), exit: Spring::new(0.1504, 0.),
+    };
+    pub const LITTLE_TOAST: Surface = Surface {
+        at: (0.5, 0.5), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 0.92, y: 6. }, to: Pose { opacity: 0., scale: 0.98, y: 2. },
+        enter: Spring::new(0.25, 0.5), exit: Spring::new(0.1316, 0.),
+    };
+    pub const LITTLE_PAGE: Surface = Surface {
+        at: (0.5, 0.5), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 0., scale: 1., y: 0. }, to: Pose { opacity: 0., scale: 1., y: 0. },
+        enter: Spring::new(0.1729, 0.), exit: Spring::new(0.1316, 0.),
+    };
+    pub const LITTLE_SAID: Surface = Surface {
+        at: (0.5, 0.5), offset: (0., 0.), pivot: false, rise: false,
+        from: Pose { opacity: 1., scale: 1., y: 0. }, to: Pose { opacity: 0., scale: 0.98, y: 2. },
+        enter: Spring::new(0.1729, 0.), exit: Spring::new(0.1316, 0.),
+    };
+    pub const TINT: Spring = Spring::new(0.1482, 0.);
+    pub const MORPH: Spring = Spring::new(0.42, 0.3);
+    pub const LIFT: Spring = Spring::new(0.34, 0.35);
+    pub const PROGRESS: Spring = Spring::new(0.116, 0.);
+    pub const SWIPE: Spring = Spring::new(0.244, 0.);
+    pub const GLIDE: Spring = Spring::new(0.1856, 0.);
+    pub const UNFOLD: Spring = Spring::new(0.174, 0.);
+    pub const FOLD: Spring = Spring::new(0.1508, 0.);
+    pub const TURN: Spring = Spring::new(0.192, 0.24);
+    pub const PRESS: Spring = Spring::new(0.12, 0.24);
+    pub const TILT: Spring = Spring::new(0.42361227, 0.4606401);
+    pub const TOGGLE: Spring = Spring::new(0.116, 0.);
+    pub const WIDGET: Spring = Spring::new(0.16, 0.);
+    pub const SECTION_IN: Spring = Spring::new(0.2047, 0.);
+    pub const SECTION_OUT: Spring = Spring::new(0.1316, 0.);
+    pub const TIP_IN: Spring = Spring::new(0.1482, 0.);
+    pub const TIP_OUT: Spring = Spring::new(0.1128, 0.);
+    pub const AFTER_FLIGHT: Spring = Spring::new(0.1976, 0.);
+    pub const CARRY_IN: Spring = Spring::new(0.26, 0.2);
+    pub const CARRY_OUT: Spring = Spring::new(0.1692, 0.);
+    pub const HOVER: Curve = Curve::tween(0.12, Easing::cubic(0.25, 0.1, 0.25, 1.));
+    pub const LEAN: Curve = Curve::tween(0.24, Easing::cubic(0.32, 0.72, 0., 1.));
+    pub const RELOAD: Curve = Curve::tween(0.62, Easing::cubic(0.32, 0.72, 0., 1.));
+    pub const EASE_OUT: Easing = Easing::cubic(0.32, 0.72, 0., 1.);
+    pub const FOLDS: SpringPair = SpringPair::new(UNFOLD, FOLD);
+    pub const RESIZE: f32 = 0.00058;
+    pub const LIFT_ROW: f32 = 1.025;
+    pub const LIFT_TILE: f32 = 1.06;
+    pub const FLIGHT_DELAY: f32 = 0.2456;
+    pub const PULSE: LoopSpec = LoopSpec::opacity(2., 0., 1., 0.35);
+    pub const SPINNER: LoopSpec = LoopSpec::rotation(0.8);
+    pub const SWEEP: LoopSpec = LoopSpec::slide(1.25, [-1., 0.], [2.5, 0.]);
+    pub const BOB_DURATION: f64 = 2.;
+    pub const BOB_DELAY: f64 = 0.25;
+    pub const BOB: &[[f32; 2]] = &[
+        [0., 0.],
+        [0.0156, -0.0329],
+        [0.0312, -0.1493],
+        [0.0469, -0.3058],
+        [0.0625, -0.4246],
+        [0.0781, -0.4993],
+        [0.0938, -0.5429],
+        [0.1094, -0.565],
+        [0.125, -0.5714],
+        [0.1562, -0.5348],
+        [0.1875, -0.3828],
+        [0.2188, -0.0104],
+        [0.25, 0.4741],
+        [0.2812, 0.7668],
+        [0.3125, 0.9142],
+        [0.3438, 0.9816],
+        [0.375, 1.],
+        [0.4115, 0.9257],
+        [0.4479, 0.5721],
+        [0.4844, 0.2943],
+        [0.5208, 0.1534],
+        [0.5573, 0.074],
+        [0.5938, 0.029],
+        [0.6302, 0.0065],
+        [0.6667, 0.],
+        [1., 0.],
+    ];
+    pub const CONFIRM: &[Beat] = &[
+        Beat::new(0.).scale(0.3).opacity(0.),
+        Beat::new(0.12).scale(1.22),
+        Beat::new(0.24).scale(0.93),
+        Beat::new(0.36).scale(1.02),
+        Beat::new(0.48),
+    ];
+    pub const SPARK: &[Beat] = &[
+        Beat::new(0.).scale(0.55).opacity(0.),
+        Beat::new(0.08).scale(0.72),
+        Beat::new(0.42).scale(1.12).opacity(0.),
+    ];
+    pub const RIPPLE: &[Beat] = &[
+        Beat::new(0.).scale(1.).opacity(0.8),
+        Beat::new(1.35).scale(1.29).opacity(0.),
+    ];
+    pub const POP: &[Beat] = &[
+        Beat::new(0.).scale(0.7).opacity(0.),
+        Beat::new(0.18).scale(1.07),
+        Beat::new(0.34).scale(0.99),
+        Beat::new(0.52),
+    ];
+}
+
 /// The attributes that are rows of numbers, and each one's format (`NumberRow`), for `rows.rs`.
 pub mod rows {
     /// A row of `N` numbers: whether one may be left out, and how many words may follow them.

@@ -15,6 +15,7 @@ import {
 	TOAST_EXIT_MS,
 } from "../overlay-exit.ts"
 
+import { rustMotion } from "./motion-rust.ts"
 import { NativeClass, NumberRow, type RowFormat } from "../native-contract.ts"
 
 /** Each overlay's exit, in milliseconds, by the name Rust's `exit_ms` gives it. */
@@ -62,6 +63,7 @@ export const renderRustContract = () =>
 		"/// How long before the shell takes an overlay's view away its exit is done (`EXIT_EARLY_MS`).",
 		`pub const EXIT_EARLY_MS: f32 = ${float(EXIT_EARLY_MS)};`,
 		"",
+		...rustMotion(),
 		"/// The attributes that are rows of numbers, and each one's format (`NumberRow`), for `rows.rs`.",
 		"pub mod rows {",
 		"    /// A row of `N` numbers: whether one may be left out, and how many words may follow them.",

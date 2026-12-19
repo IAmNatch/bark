@@ -9,10 +9,65 @@ import {
 	resolveForRune,
 	resolveRole,
 } from "./BarkDesign.ts"
+import { panelFrame, rowTitleWidth } from "./sheets/Palette.ts"
+import { surfaces } from "./sheets/Motion.ts"
+import { PALETTE_EXIT_MS, EXIT_EARLY_MS, PEEK_EXIT_MS, SHEET_EXIT_MS } from "../overlay-exit.ts"
 import { themePaint } from "./Styles.ts"
 import { barkWidgetsSystem, resolveWidgetColor, resolveWidgetStyle } from "./WidgetDesign.ts"
 
 describe("BarkDesign declarative Tessera style system", () => {
+	it("binds by role and surface and reuses equivalent widget queries", () => {
+		const base = { target: "frame", surface: "settings" } as const
+		const nav = resolveForRune({ ...base, role: "settings.navTitle" })
+		const panel = resolveForRune({ ...base, role: "settings.panelTitle" })
+		expect(nav).toMatchObject({ ...resolveRole("settings.navTitle"), size: "16" })
+		expect(panel).toMatchObject({ ...resolveRole("settings.panelTitle"), size: "22" })
+		expect(resolveForRune({ ...base, role: "settings.navTitle" })).toBe(nav)
+		const button = resolveWidgetStyle("button", false, { options: { variant: "primary", size: "md" } })
+		expect(resolveWidgetStyle("button", false, { options: { size: "md", variant: "primary" } })).toBe(
+			button,
+		)
+		expect(resolveWidgetStyle("button", true, { options: { size: "md", variant: "primary" } })).not.toBe(
+			button,
+		)
+	})
+
+	it("fits palette and form detents and clamps mod geometry on tiny windows", () => {
+		expect(panelFrame(1000, 1000, false, "medium")).toEqual({
+			width: 640,
+			left: 180,
+			top: 180,
+			maxHeight: 600,
+		})
+		expect(panelFrame(1000, 1000, true, "large", "320")).toEqual({
+			width: 520,
+			left: 240,
+			top: 180,
+			maxHeight: 520,
+		})
+		expect(panelFrame(440, 300, false, undefined, "350")).toEqual({
+			width: 424,
+			height: 284,
+			left: 8,
+			top: 8,
+		})
+		expect(panelFrame(15, 15, false, undefined, "-100")).toMatchObject({ width: 1, height: 1 })
+		expect(rowTitleWidth(64)).toBe(1)
+	})
+
+	it("keeps the native sheet and scrim on the same clock inside the host removal budget", () => {
+		for (const [panel, scrim, budget] of [
+			[surfaces.palette, surfaces.scrim, PALETTE_EXIT_MS],
+			[surfaces.peek, surfaces.peekScrim, PEEK_EXIT_MS],
+			[surfaces.importSheet, surfaces.importScrim, SHEET_EXIT_MS],
+		] as const) {
+			expect(panel.exit.curve).toEqual(scrim.exit.curve)
+			const period = (2 * Math.PI * 1000) / Math.sqrt(panel.exit.curve.k)
+			expect(period).toBeCloseTo((budget - EXIT_EARLY_MS) * 0.94)
+			expect(panel.exit.pose?.opacity).toBe(0)
+		}
+	})
+
 	it("remaps TopBar adaptive contrast channels and shadowScheme transitively via topBar surface", () => {
 		expect(barkTheme.surfaceNames).toContain("topBar")
 		const palette = createDerivedRunePalette()

@@ -32,40 +32,12 @@
 //! - `givesWay`: beside parts that shrink, this one gives up its room first (`flex-shrink: 1000`):
 //!   it takes what the others leave, up to the width of its own words.
 //! - `pressScale`, `focusRing` (`width offset colour`), `flexWrap`, `selectable`, `pop`.
-use super::contract::rows as forms;
+use super::contract::{motion as m, rows as forms};
 use super::{Item, Tree, paint, rows};
 use rune::{
-    Beat, Color, Curve, Easing, El, Link, LinkPaint, LoopSpec, ScrollFade, Sequence, Shadow, Span,
+    Color, Curve, Easing, El, Link, LinkPaint, LoopSpec, ScrollFade, Sequence, Shadow, Span,
     TextStyle, col, rich, text::measure,
 };
-
-// Arc's update heart's ripple: a heart of its own colour grows to 129 % as it fades from 80 % to
-// nothing, from the 26th to the 107th of its 120 frames at 60 a second.
-const RIPPLE: &[Beat] = &[
-    Beat::new(0.).opacity(0.8),
-    Beat::new(1.35).scale(1.29).opacity(0.),
-];
-
-// Arc's update heart's arrow, as a share of its dip, over its 2 second round of 120 frames: it lifts
-// 10 of the heart's units by frame 15, dips 17.5 by frame 45 and is home by frame 80, each leg on
-// its own curve (`cubic-bezier(0.333, 0, 0.288, 1)`, `(0.522, 0, 0.29, 1)`, `(0.333, 0, 0.066, 1)`),
-// sampled eight times.
-const BOB: &[[f32; 2]] = &[
-    [0.0000, 0.0000], [0.0156, -0.0329], [0.0312, -0.1493], [0.0469, -0.3058], [0.0625, -0.4246],
-    [0.0781, -0.4993], [0.0938, -0.5429], [0.1094, -0.5650], [0.1250, -0.5714], [0.1562, -0.5348],
-    [0.1875, -0.3828], [0.2188, -0.0104], [0.2500, 0.4741], [0.2812, 0.7668], [0.3125, 0.9142],
-    [0.3438, 0.9816], [0.3750, 1.0000], [0.4115, 0.9257], [0.4479, 0.5721], [0.4844, 0.2943],
-    [0.5208, 0.1534], [0.5573, 0.0740], [0.5938, 0.0290], [0.6302, 0.0065], [0.6667, 0.0000],
-    [1.0000, 0.0000],
-];
-
-// `arc-pop`: in from seven tenths on `cubic-bezier(0.3, 1.5, 0.5, 1)`, a little past and back.
-const POP: &[Beat] = &[
-    Beat::new(0.).scale(0.7).opacity(0.),
-    Beat::new(0.18).scale(1.07),
-    Beat::new(0.34).scale(0.99),
-    Beat::new(0.52),
-];
 
 fn numbers<const N: usize>(value: &str) -> Option<[f32; N]> {
     let mut parts = value.split(' ').map(|v| v.parse::<f32>().ok());
@@ -323,7 +295,7 @@ impl Item {
             if !reduced && let Some(ms) = number("shiftMs") {
                 // It glides inside a sheet too, whose other changes land at once.
                 el = el
-                    .offset_motion(Curve::tween(ms / 1000., Easing::cubic(0.32, 0.72, 0., 1.)))
+                    .offset_motion(Curve::tween(ms / 1000., m::EASE_OUT))
                     .animated_changes();
             }
         }
@@ -339,15 +311,15 @@ impl Item {
             && let Some(travel) = number("bob")
             && tree.bobbing(self.id)
         {
-            let round = LoopSpec::slide(2., [0., 0.], [0., travel]).easing(Easing::Piecewise(BOB));
-            el = el.looping(LoopSpec { delay: 0.25, ..round });
+            let round = LoopSpec::slide(m::BOB_DURATION, [0., 0.], [0., travel]).easing(Easing::Piecewise(m::BOB));
+            el = el.looping(LoopSpec { delay: m::BOB_DELAY, ..round });
         }
         // `ripple`: seconds after it is drawn, the part grows and fades out once (`RIPPLE`).
         if !reduced && let Some(delay) = number("ripple") {
-            el = el.sequence(Sequence::new(RIPPLE).delay(f64::from(delay)));
+            el = el.sequence(Sequence::new(m::RIPPLE).delay(f64::from(delay)));
         }
         if !reduced && attr("pop").is_some() {
-            el = el.sequence(Sequence::new(POP));
+            el = el.sequence(Sequence::new(m::POP));
         }
         if !reduced && let Some(scale) = number("pressScale") {
             el = el.press_scale(scale);

@@ -407,7 +407,7 @@ impl Tree {
                 .border(1.5, ink.alpha(number("spinnerTrack").unwrap_or(0.25)))
                 .child(ring().absolute(0., 0.).border_sides([1.5, 0., 0., 0.], ink));
             if !env.reduced_motion {
-                spinner = spinner.looping(rune::LoopSpec::rotation(0.8));
+                spinner = spinner.looping(super::contract::motion::SPINNER);
             }
             el = el.child(spinner);
         }
@@ -438,9 +438,9 @@ impl Tree {
                 .radius(3.)
                 .fill(token("ink-accent"));
             if waiting && !env.reduced_motion {
-                fill = fill.looping(rune::LoopSpec::slide(1.25, [-1., 0.], [2.5, 0.]));
+                fill = fill.looping(super::contract::motion::SWEEP);
             } else if !env.reduced_motion {
-                fill = fill.animate_layout().motion(motion::PROGRESS);
+                fill = fill.animate_layout().motion(super::contract::motion::PROGRESS);
             }
             el = el
                 .role("progressbar")

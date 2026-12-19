@@ -32,8 +32,6 @@ use super::{Id, Item, Tree, paint, rows};
 use rune::{Color, El, Spring, col};
 use std::sync::LazyLock;
 
-// `scale 200ms cubic-bezier(0.34, 1.56, 0.64, 1)`: a spring 0.6 as long with a quarter bounce.
-const POP: Spring = Spring::new(0.12, 0.24);
 // The mask is whole until 1.4 times the room it leaves, as the rule's two stops.
 const RAMP: f32 = 1.4;
 // What a shut `collapse` part keeps of its width. Tab skips a part with none, and on the web
@@ -170,7 +168,7 @@ impl Tree {
         if let Some(scale) = number("scale") {
             el = el.scale(scale);
             if !reduced {
-                el = el.scale_motion(POP);
+                el = el.scale_motion(super::contract::motion::PRESS);
             }
         }
         if item.text.is_some()
