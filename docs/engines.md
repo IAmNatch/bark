@@ -639,6 +639,10 @@ Rune plays the cached curves between commits and adds overlapping changes on poi
 This cutoff is specific to these small transforms. The measured indicator and knob keep their own
 timings. The linker rejects conditional motion or unsupported curves on the tile, so no property
 has two interpolators.
+
+The native host binds the patch before choosing which changes to animate. This strips the fallback
+switch and tile attributes before comparing them to the last patch. Otherwise a 200 ms switch glide
+can start a separate color animation that keeps the window drawing after the knob stops.
 The regular paint attributes stay in the document so the stock renderer can replay the same input.
 This is a test of the host boundary. It retains the original recipes, including their fallback geometry.
 

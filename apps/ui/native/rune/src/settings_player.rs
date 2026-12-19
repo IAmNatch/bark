@@ -408,12 +408,18 @@ mod tests {
         let mut rt = fixture(false);
         let x = get(&rt, "7").rect[0];
         let track = state(true)[2].clone();
-        rt.update(move |tree, _| tree.receive(patch(serde_json::json!([track]))));
+        rt.update(move |tree, _| {
+            tree.receive(patch(serde_json::json!([track])));
+            // A fallback switch would start a second, longer color animation.
+            assert_eq!(tree.moving, Some(crate::motion::Pace::Still));
+        });
         advance(&mut rt, 4);
         let mid = get(&rt, "7").rect[0];
         assert!(x < mid && mid < x + 15.);
         let commits = rt.stats.commits;
-        advance(&mut rt, 60);
+        // Allow 250 ms in total for the 200 ms glide and its last wake.
+        advance(&mut rt, 26);
+        assert!(!rt.animating);
         assert_eq!(commits, rt.stats.commits);
         assert_eq!(get(&rt, "7").rect[0], x + 15.);
         assert!(!rt.state.settings.borrow().active);

@@ -399,7 +399,7 @@ impl Tree {
 
     // Animate changes to surface visibility and live controls. Typing, scroll
     // and high-frequency data patches must not restart presence or ease layout.
-    pub(super) fn receive(&mut self, patch: Patch) {
+    pub(super) fn prepare_motion(&mut self, patch: &Patch) {
         // Core Animation fades the cover and a closing palette's last frame as one picture.
         let composited = patch.put.iter().any(|item| {
             item.class(cls::INTRO_LAYER)
@@ -409,7 +409,7 @@ impl Tree {
         let pace = if composited {
             Pace::Still
         } else {
-            self.pace(&patch).max(self.moving.unwrap_or(Pace::Still))
+            self.pace(patch).max(self.moving.unwrap_or(Pace::Still))
         };
         self.moving = Some(pace);
         // A reload arrow drawn anew turns once round; a part that tilts in is drawn turned for a
@@ -428,7 +428,6 @@ impl Tree {
                 self.arrivals.borrow_mut().push(item.id);
             }
         }
-        self.apply(patch);
     }
 
     fn pace(&self, patch: &Patch) -> Pace {

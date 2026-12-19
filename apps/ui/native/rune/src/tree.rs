@@ -135,9 +135,23 @@ impl Tree {
         self.receive(patch)
     }
 
+    pub(crate) fn receive(&mut self, patch: Patch) {
+        self.apply_patch(patch, true);
+    }
+
+    #[cfg(any(feature = "offscreen", test))]
     pub(crate) fn apply(&mut self, patch: Patch) {
+        self.apply_patch(patch, false);
+    }
+
+    fn apply_patch(&mut self, patch: Patch, animate: bool) {
+        // Compare the same attributes we store. A fallback motion removed by
+        // a player must not start a second animation in Rune's transaction.
         #[cfg(feature = "settings-player")]
         let patch = self.settings.get_mut().bind(patch);
+        if animate {
+            self.prepare_motion(&patch);
+        }
         self.revision += 1;
         for id in patch.drop {
             if self.intro.as_ref().is_some_and(|s| s.id == id) {
