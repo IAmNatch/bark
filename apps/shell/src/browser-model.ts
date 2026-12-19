@@ -379,3 +379,10 @@ export const historyOf = (open: OpenTab): History | null => {
 	const history = contents.history()
 	return history.entries.length === 0 ? null : history
 }
+
+export interface ModWindowPanel {
+	readonly window: HostWindow
+	readonly owner: Profile
+	readonly id: string
+	readonly command: string
+}

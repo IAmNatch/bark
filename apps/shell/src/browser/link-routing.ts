@@ -57,6 +57,8 @@ export interface LinkRoutingOptions {
 	readonly openedSettingsPage: (input: string) => boolean
 	/** What was typed, as the address it loads. */
 	readonly resolve: (input: string) => string
+	/** Load a resolved address, waking the tab or switching its engine as needed. */
+	readonly navigate: (open: OpenTab, url: string) => void
 	/** Opens `url` in Chromium if its site is one Chromium has; whether it did. */
 	readonly routeToChromium: (url: string) => boolean
 	readonly searchEngine: () => Parameters<typeof resolvesToAddress>[1]
@@ -192,8 +194,21 @@ export const makeLinkRouting = (options: LinkRoutingOptions) => {
 	}
 
 	const commands: CommandHandlers<
-		"OpenTab" | "AddLinkRoute" | "RemoveLinkRoute" | "MoveLinkRoute" | "SetLinkRouteFallback"
+		| "OpenTab"
+		| "NavigateTab"
+		| "AddLinkRoute"
+		| "RemoveLinkRoute"
+		| "MoveLinkRoute"
+		| "SetLinkRouteFallback"
 	> = {
+		NavigateTab: ({ id, input }) => {
+			const open = tabs.get(id)
+			if (open === undefined || options.openedSettingsPage(input)) return
+			stopWatching(open)
+			const url = options.resolve(input)
+			if (open.profile === options.profile() && options.routeToChromium(url)) return
+			options.navigate(open, url)
+		},
 		OpenTab: ({ input, search }) => openInput(input, search === true),
 		AddLinkRoute: (route) => {
 			const current = routing.get()

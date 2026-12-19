@@ -56,6 +56,7 @@ import { engineOf, noSiteEngines, savedSiteEngines } from "../site-engines.ts"
 import { Storage } from "../storage.ts"
 import { makeTimer } from "../timers.ts"
 import { openVisitStore, type VisitStore } from "../visit-store.ts"
+import { makeBrowserSync } from "./sync.ts"
 import { BrowserPrefs } from "./BrowserPrefs.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
 import { makeProfileLifecycle } from "./profile-lifecycle.ts"
@@ -667,11 +668,8 @@ export class ProfileRegistry extends Context.Service<ProfileRegistry>()("bark/br
 		return {
 			profiles,
 			current,
-			setCurrent: setActive,
+			browserSync: makeBrowserSync(() => current().private),
 			lastPublic: () => lastPublic,
-			setLastPublic: (id: ProfileId) => {
-				lastPublic = id
-			},
 			profileOf,
 			privateTo,
 			publicProfile,
@@ -681,7 +679,6 @@ export class ProfileRegistry extends Context.Service<ProfileRegistry>()("bark/br
 			siteEngine,
 			saveSiteEngines,
 			clearCache,
-			makeProfile,
 			startProfile,
 			lifecycle,
 			boot,

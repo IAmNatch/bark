@@ -20,6 +20,7 @@ import { ICON_SCHEME, makeIcons } from "../favicons.ts"
 import { makeSnapshots, SNAPSHOT_DIR, SNAPSHOT_SCHEME } from "../snapshots.ts"
 import { Storage } from "../storage.ts"
 import { makeTimer } from "../timers.ts"
+import { makeDesktopIntegration } from "./desktop-integration.ts"
 import { BrowserPrefs } from "./BrowserPrefs.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
 import { makeMenus } from "./menus.ts"
@@ -350,8 +351,7 @@ export class WindowChrome extends Context.Service<WindowChrome>()("bark/browser/
 			openedSettingsPage,
 			takeOverlayKeyboard,
 			notify,
-			layout,
-			giveBackKeyboard: () => hooks.giveBackKeyboard(),
+			integration: yield* makeDesktopIntegration(window, notify, runtime.runFork, publish),
 			registerHooks,
 			verifyHooks,
 			windowKey: () => windowKey,

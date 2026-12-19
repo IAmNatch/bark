@@ -1,16 +1,8 @@
-/**
- * History, palette memory, search suggestions, imports (Arc & Chromium), feedback sheet, encrypted
- * folder sync status, agent control state, default-browser checks, and CLI installation.
- */
+/** Visit journal, palette memory, search suggestions and clearing browsing data. */
 import { Desktop } from "@bark/engine/desktop"
 import {
-	type AgentState,
-	ArcImport,
-	type ArcItem,
-	type ArcLibrary,
 	type BrowsingData,
 	Channel,
-	ChromiumImport,
 	clearedSince,
 	describeVisit,
 	forgetHistorySince,
@@ -18,41 +10,33 @@ import {
 	forgetPicksOf,
 	type HistoryEntry,
 	keepSwitchesOf,
+	learnPick,
+	noteActionUse,
 	noteSwitch,
 	Overlay,
 	type PaletteMemory,
+	PalettePick,
 	recordVisit,
 	type ShellCommand,
 	type TabId,
 	VisitPage,
 } from "@bark/protocol"
-import { Context, Effect, Layer, Predicate, Schema } from "effect"
-import { Arc } from "../arc-import.ts"
-import { archiveLanding } from "../arc.ts"
-import { ArchiveStore } from "../archive.ts"
+import { Context, Effect, Layer, Schema } from "effect"
 import { historyOf, live, type OpenTab, type Profile } from "../browser-model.ts"
-import { Chromium } from "../chromium-import.ts"
-import { CommandLineTool, MCP_ADD_COMMAND } from "../cli-install.ts"
-import { Feedback } from "../feedback.ts"
-import { makeImportSheet } from "../imports.ts"
 import { atPin, samePage, SETTLING_HOME_MS } from "../pinned-page.ts"
-import { SearchSuggest } from "../search-suggest.ts"
-import { Telemetry } from "../telemetry.ts"
 import { BrowserPrefs } from "./BrowserPrefs.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
-import { makeFeedbackSheet } from "./feedback-sheet.ts"
-import { makeImportRuns } from "./import-runs.ts"
+import type { CommandHandlers } from "./commands.ts"
 import { PageLifecycle } from "./PageLifecycle.ts"
 import { ProfileRegistry } from "./ProfileRegistry.ts"
 import { makeSearchSuggestions } from "./search-suggestions.ts"
 import { SiteControls } from "./SiteControls.ts"
-import { makeBrowserSync } from "./sync.ts"
 import { TabStore } from "./TabStore.ts"
 import { WindowChrome } from "./WindowChrome.ts"
 
 const encodeVisitPage = Schema.encodeSync(VisitPage)
 
-export class HistoryAndAgent extends Context.Service<HistoryAndAgent>()("bark/browser/HistoryAndAgent", {
+export class BrowserHistory extends Context.Service<BrowserHistory>()("bark/browser/BrowserHistory", {
 	make: Effect.gen(function* () {
 		const runtime = yield* BrowserRuntime
 		const browserPrefs = yield* BrowserPrefs
@@ -62,50 +46,12 @@ export class HistoryAndAgent extends Context.Service<HistoryAndAgent>()("bark/br
 		const pageLifecycle = yield* PageLifecycle
 		const siteControls = yield* SiteControls
 		const desktop = yield* Desktop
-		const arc = yield* Arc
-		const chromium = yield* Chromium
-		const archiveStore = yield* ArchiveStore
-		const telemetry = yield* Telemetry
-		const commandLineTool = yield* CommandLineTool
-		// Ensure Feedback and SearchSuggest are present in layer context for sub-factories.
-		yield* Feedback
-		yield* SearchSuggest
-
-		const { engine, clock, runFork, tearingDown, publish } = runtime
-		const { initialAgentEnabled, prefs, changeLayout, saveAgentEnabled } = browserPrefs
-		const { window, overlayView, iconUrl, toasts, overlays, notify } = chrome
-		const { profiles, current, saveProfiles, themeStore, startProfile, lifecycle } = profileRegistry
-		const { tabs, tabPersistence, views, active, keepRendering, layout, addSleepingTab } = tabStore
+		const { clock, runFork, publish } = runtime
+		const { prefs } = browserPrefs
+		const { window, overlayView, overlays } = chrome
+		const { current } = profileRegistry
+		const { tabs, tabPersistence } = tabStore
 		const { downloads } = siteControls
-
-		let agent: AgentState = {
-			enabled: initialAgentEnabled,
-			clients: 0,
-			driving: [],
-		}
-
-		const isDriven = (id: TabId) => agent.driving.includes(id)
-
-		const setAgent = (next: Pick<AgentState, "clients" | "driving">) => {
-			if (next.clients > agent.clients) telemetry.record({ name: "agent_connected", attributes: {} })
-			const before = new Set(agent.driving)
-			const after = new Set(next.driving.filter((id) => tabs.has(id)))
-			agent = { ...agent, clients: next.clients, driving: [...after] }
-			for (const id of before) if (!after.has(id)) keepRendering(id, false)
-			for (const id of after) if (!before.has(id)) keepRendering(id, true)
-			if (before.size !== after.size || [...after].some((id) => !before.has(id))) layout()
-			publish()
-		}
-
-		const toggleAgentControl = () => {
-			agent = { ...agent, enabled: !agent.enabled }
-			saveAgentEnabled(agent.enabled)
-			publish()
-		}
-
-		const stopAgents = () => {
-			runtime.notifyStopAgents()
-		}
 
 		/** The journal's id for the visit each tab is on, which a rewrite in place or a title updates. */
 		const visitIds = new WeakMap<OpenTab, number>()
@@ -315,217 +261,34 @@ export class HistoryAndAgent extends Context.Service<HistoryAndAgent>()("bark/br
 			runFork,
 		})
 
-		const arcImport = yield* makeImportSheet<ArcImport>({
-			tag: "ArcImport",
-			scanning: ArcImport.cases.Scanning.make({}),
-			scan: Effect.gen(function* () {
+		chrome.registerHooks({ suggestions: searchSuggestions.stop })
+		tabStore.registerHooks({ noteTabSwitch })
+		pageLifecycle.registerHooks({ remember, describePage })
+		const commands = {
+			QueryVisits: showVisits,
+			ForgetVisit: showVisits,
+			ClearBrowsingData: ({ data }) => clearBrowsingData(current(), data),
+			SuggestSearches: ({ text }) => searchSuggestions.suggest(text),
+			DeleteHistoryEntry: ({ url }) => deleteHistoryEntry(url),
+			RememberPalettePick: ({ typed, pick }) => {
 				const cur = current()
-				const found = yield* arc.readLibrary(
-					new Set(cur.session.extensions.list().map(({ id }) => id)),
+				changePalette(
+					cur,
+					PalettePick.match(pick, {
+						Page: ({ url }) => learnPick(cur.palette, typed, url),
+						Action: ({ id }) => noteActionUse(cur.palette, id),
+					}),
 				)
-				if (!Predicate.isTagged(found, "Ready")) return found
-				const { library } = found
-				return ArcImport.cases.Ready.make({
-					library: {
-						...library,
-						extensions: engine.capabilities.extensions ? library.extensions : [],
-						archived: cur.private
-							? 0
-							: archiveLanding(
-									library.spaces,
-									(yield* arc.readArchive).tabs,
-									profiles,
-									cur,
-									(each) => archiveStore.of(each.id).tabs,
-								),
-					},
-				})
-			}),
-			overlay: overlays.current,
-			overlayExiting: overlays.exiting,
-			publish,
-		})
-
-		const chromiumImport = yield* makeImportSheet<ChromiumImport>({
-			tag: "ChromiumImport",
-			scanning: ChromiumImport.cases.Scanning.make({}),
-			scan: chromium.scan,
-			overlay: overlays.current,
-			overlayExiting: overlays.exiting,
-			publish,
-		})
-
-		const shownLibrary = (library: ArcLibrary): ArcLibrary => {
-			const cur = current()
-			const item = (each: ArcItem): ArcItem => ({
-				...each,
-				favicon: iconUrl(each.favicon, cur.session),
-			})
-			return {
-				...library,
-				favorites: library.favorites.map(item),
-				spaces: library.spaces.map((space) => ({
-					...space,
-					pinned: space.pinned.map(item),
-					today: space.today.map(item),
-				})),
-				extensions: library.extensions.map((each) => ({
-					...each,
-					icon: iconUrl(each.icon, cur.session),
-				})),
-			}
-		}
-
-		const shownArcImport = (progress: ArcImport | null) =>
-			Predicate.isTagged(progress, "Ready")
-				? ArcImport.cases.Ready.make({ library: shownLibrary(progress.library) })
-				: progress
-
-		const importRuns = yield* makeImportRuns({
-			current,
-			profiles,
-			tabs,
-			arcImport,
-			chromiumImport,
-			tearingDown,
-			openOverlay: overlays.open,
-			addSleepingTab,
-			changeHistory,
-			prefs,
-			changeLayout,
-			showTabs: views.showTabs,
-			arcThemesIn: themeStore.arcThemesIn,
-			addThemes: themeStore.add,
-			startProfile: (meta) =>
-				Effect.suspend(() => startProfile(meta())).pipe(lifecycle.starts.withPermit),
-			saveProfiles,
-			publish,
-		})
-
-		const feedbackSheet = yield* makeFeedbackSheet({
-			about: {
-				version: desktop.version,
-				platform: desktop.platform,
-				engine: engine.version,
-				runtimeVersions: engine.runtimeVersions,
 			},
-			extensions: () => current().session.extensions.list().length,
-			profiles: () => profiles.filter((each) => !each.private).length,
-			active,
-			overlays,
-			closeOverlay: overlays.close,
-			sent: () => toasts.show("SentFeedback"),
-			runFork,
-		})
-
-		const browserSync = makeBrowserSync(() => current().private)
-
-		let defaultBrowser = yield* desktop.isDefaultBrowser
-
-		const refreshDefaultBrowser = () =>
-			void runFork(
-				desktop.isDefaultBrowser.pipe(
-					Effect.map((now) => {
-						if (now === defaultBrowser) return
-						defaultBrowser = now
-						publish()
-					}),
-				),
-			)
-
-		const makeDefaultBrowser = () =>
-			void runFork(desktop.makeDefaultBrowser.pipe(Effect.andThen(Effect.sync(refreshDefaultBrowser))))
-
-		const installCommandLineTool = () =>
-			void runFork(
-				Effect.gen(function* () {
-					if (!desktop.isPackaged)
-						return yield* notify(
-							"The bark command comes with the installed app",
-							"In this workspace, run it with “bun apps/cli/src/main.ts” or build it with “bun run build” in apps/cli.",
-						)
-					const cli = yield* commandLineTool.install(desktop.resourcesPath, desktop.platform)
-					if (!cli.linked)
-						return yield* notify(
-							"The bark command comes with Bark",
-							`It is at ${cli.path}. Add its folder to your PATH, then “bark --help” lists what it does. To give Claude Code Bark's tools, run:\n\n${MCP_ADD_COMMAND}`,
-						)
-					const response = yield* desktop.ask(window, {
-						kind: "Info",
-						message: "The bark command line tool is installed",
-						detail: `It is at ${cli.path}. “bark --help” lists what it does. To give Claude Code Bark's tools, run:\n\n${MCP_ADD_COMMAND}`,
-						buttons: ["Copy MCP Command", "Done"],
-						defaultButton: 0,
-						cancelButton: 1,
-					})
-					if (response === 0) desktop.writeText(MCP_ADD_COMMAND)
-				}).pipe(
-					Effect.catchTags({
-						CliInstallCancelled: () => Effect.void,
-						CliInstallFailed: ({ message }) =>
-							desktop.ask(window, {
-								kind: "Warning",
-								message: "The bark command line tool was not installed",
-								detail: message,
-							}),
-					}),
-				),
-			)
-
-		// Register hooks into lower tiers.
-		chrome.registerHooks({
-			suggestions: searchSuggestions.stop,
-			exited: () => {
-				arcImport.forget()
-				chromiumImport.forget()
-			},
-		})
-
-		tabStore.registerHooks({
-			isDriven,
-			forgetDriven: (id) => {
-				agent = { ...agent, driving: agent.driving.filter((each) => each !== id) }
-			},
-			drivenTabs: () => agent.driving,
-			noteTabSwitch,
-		})
-
-		pageLifecycle.registerHooks({
-			remember,
-			describePage,
-			isDriven,
-		})
-
-		siteControls.registerHooks({
-			isDriven,
-		})
-
-		return {
-			agent: () => agent,
-			isDriven,
-			setAgent,
-			toggleAgentControl,
-			stopAgents,
-			changeHistory,
-			changePalette,
-			noteTabSwitch,
-			remember,
-			describePage,
-			showVisits,
-			deleteHistoryEntry,
-			clearBrowsingData,
-			searchSuggestions,
-			arcImport,
-			chromiumImport,
-			shownArcImport,
-			importRuns,
-			feedbackSheet,
-			browserSync,
-			isDefaultBrowser: () => defaultBrowser,
-			makeDefaultBrowser,
-			refreshDefaultBrowser,
-			installCommandLineTool,
-		}
+		} satisfies CommandHandlers<
+			| "QueryVisits"
+			| "ForgetVisit"
+			| "ClearBrowsingData"
+			| "SuggestSearches"
+			| "DeleteHistoryEntry"
+			| "RememberPalettePick"
+		>
+		return { commands, changeHistory }
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make)

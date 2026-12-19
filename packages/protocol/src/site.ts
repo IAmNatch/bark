@@ -3,6 +3,7 @@
  * active tab's site, and the overlay (that popover or the command palette) the shell lays over the page.
  */
 import { Schema } from "effect"
+import { ScreenshotResult } from "./toast.ts"
 import { Boost } from "./boost.ts"
 import { FolderId } from "./folders.ts"
 import { SiteBlocking } from "./content-blocking.ts"
@@ -89,7 +90,10 @@ export const Overlay = Schema.TaggedUnion({
 		mode: PaletteMode,
 		mod: Schema.optionalKey(Schema.Struct({ id: Schema.String, command: Schema.String })),
 	},
-	SiteControls: { anchor: Rect },
+	SiteControls: {
+		anchor: Rect,
+		screenshot: Schema.optionalKey(Schema.Struct({ id: Schema.Int, result: ScreenshotResult })),
+	},
 	ThemeEditor: {},
 	EditProfile: { id: ProfileId, anchor: Rect },
 	/** The bottom bar's plus menu (new tab, new profile, theme, import), above the plus at `anchor`. */

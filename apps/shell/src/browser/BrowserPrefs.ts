@@ -3,10 +3,13 @@
  * saved key bindings, saved link-routing rules, shared site engines, first-launch intro flag, Dock icon,
  * and agent control setting.
  */
-import { changedLayout, type LayoutPrefs } from "@bark/browser-state/layout-prefs"
+import { changedLayout, keptSearchEngine, type LayoutPrefs } from "@bark/browser-state/layout-prefs"
 import { Desktop } from "@bark/engine/desktop"
 import {
+	addedSiteSearch,
 	normalizeAddressBar,
+	removedSiteSearch,
+	updateBusy,
 	resolveInput,
 	type KeyBindings,
 	type LinkRouting,
@@ -17,10 +20,10 @@ import {
 import { Context, Effect, Layer, Option } from "effect"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
-import { DOCK_ICONS_DIR, dockIconFile } from "../app-icon.ts"
 import { appDirectory } from "../app-directory.ts"
+import { DOCK_ICONS_DIR, dockIconFile } from "../app-icon.ts"
 import { agentControlOf } from "../env.ts"
-import { launchedAs } from "../updates.ts"
+import { squarePage, windowButtonsOf } from "../layout.ts"
 import { readableProfiles, readProfiles } from "../profiles.ts"
 import {
 	savedAgent,
@@ -33,7 +36,9 @@ import {
 import { noSiteEngines, savedSiteEngines, type SiteEngines } from "../site-engines.ts"
 import { Storage } from "../storage.ts"
 import { Updater } from "../updater.ts"
+import { launchedAs, updatedCardOf } from "../updates.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
+import type { CommandHandlers } from "./commands.ts"
 
 const dockIconsIn = (packaged: boolean, resourcesPath: string) =>
 	packaged ? join(resourcesPath, DOCK_ICONS_DIR) : join(appDirectory, DOCK_ICONS_DIR)
@@ -154,7 +159,42 @@ export class BrowserPrefs extends Context.Service<BrowserPrefs>()("bark/browser/
 				? agentControl.value
 				: savedAgent.read(yield* storage.load(agentFile, savedAgent.readable)))
 
+		const commands = {
+			SetSearchEngine: ({ engine: nextEngine }) => {
+				const kept = keptSearchEngine(nextEngine)
+				if (kept !== undefined) void changeLayout({ searchEngine: kept })
+			},
+			AddSiteSearch: ({ search }) => {
+				const siteSearches = addedSiteSearch(prefs().siteSearches, search)
+				if (siteSearches !== null) void changeLayout({ siteSearches })
+			},
+			SetSearchSuggestions: ({ mode }) => void changeLayout({ searchSuggestions: mode }),
+			RemoveSiteSearch: ({ keyword }) =>
+				void changeLayout({ siteSearches: removedSiteSearch(prefs().siteSearches, keyword) }),
+			SetBetaUpdates: ({ enabled }) => {
+				if (updateBusy(updater.state().status) || !changeLayout({ betaUpdates: enabled })) return
+				updater.setBetaUpdates(enabled)
+				if (desktop.isPackaged) updater.check()
+			},
+			SetWindowButtonsShown: ({ shown }) => void changeLayout({ windowButtonsShown: shown }),
+			SetAppIcon: ({ icon }) => {
+				if (unsupported.includes("AppIcon")) return
+				if (changeLayout({ appIcon: icon })) showAppIcon()
+			},
+			SetConfirmQuit: ({ confirm }) => void changeLayout({ confirmQuit: confirm }),
+		} satisfies CommandHandlers<
+			| "SetSearchEngine"
+			| "AddSiteSearch"
+			| "SetSearchSuggestions"
+			| "RemoveSiteSearch"
+			| "SetBetaUpdates"
+			| "SetWindowButtonsShown"
+			| "SetAppIcon"
+			| "SetConfirmQuit"
+		>
+
 		return {
+			commands,
 			files: {
 				layout: layoutFile,
 				intro: introFile,
@@ -176,7 +216,37 @@ export class BrowserPrefs extends Context.Service<BrowserPrefs>()("bark/browser/
 			},
 			introduces,
 			initialAgentEnabled,
-			drawnButtons,
+			settings: (fullScreen: boolean) => {
+				const layout = prefs()
+				return {
+					sidebarVisible: layout.sidebarVisible,
+					sidebarFloats: desktop.floatsSidebar,
+					pageSquare: squarePage(fullScreen, layout.sidebarVisible),
+					sidebarWidth: layout.sidebarWidth,
+					addressBar: layout.addressBar,
+					appearance: appearance(),
+					defaultBrowserRoute: desktop.defaultBrowserRoute,
+					update: updater.state(),
+					updatedCard: updatedCardOf(layout),
+					betaUpdates: layout.betaUpdates,
+					windowOpacity: layout.windowOpacity,
+					confirmQuit: layout.confirmQuit,
+					shareFavorites: layout.shareFavorites,
+					memorySaver: layout.memorySaver,
+					searchEngine: layout.searchEngine,
+					siteSearches: layout.siteSearches,
+					searchSuggestions: layout.searchSuggestions,
+					appIcon: layout.appIcon,
+					darkenInDarkAppearance: layout.darkenInDarkAppearance,
+					platform: desktop.platform,
+					revealLabel: desktop.revealLabel,
+					windowButtons: windowButtonsOf({
+						drawn: drawnButtons,
+						shown: layout.windowButtonsShown,
+						fullScreen: fullScreen,
+					}),
+				}
+			},
 			allowUnified,
 			layoutPrefs,
 			prefs,

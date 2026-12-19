@@ -6,7 +6,6 @@
 import { shownIdsOf } from "@bark/browser-state"
 import {
 	forEachEvent,
-	type HostWindow,
 	type Page,
 	type PressKeys,
 	UiHost,
@@ -32,14 +31,16 @@ import {
 	type PermissionPrompt,
 	type SidePanel,
 	type TabId,
+	PRIVACY_URL,
 } from "@bark/protocol"
 import { Context, Effect, Layer, Match, Option, Schema } from "effect"
-import { type LittleArcWindow, live, type Profile } from "../browser-model.ts"
+import { type ModWindowPanel, type LittleArcWindow, live, type Profile } from "../browser-model.ts"
 import { peekBounds, splitBounds } from "../layout.ts"
 import { isWebLink, opensFromPage } from "../link-sites.ts"
 import { webAddress } from "../web-address.ts"
 import { BrowserPrefs } from "./BrowserPrefs.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
+import type { FeatureCommands } from "./commands.ts"
 import { makeExtensionPopups } from "./extension-popups.ts"
 import { makeFloatingVideos } from "./floating-videos.ts"
 import { makeLinkRouting } from "./link-routing.ts"
@@ -54,13 +55,6 @@ import { WindowChrome } from "./WindowChrome.ts"
 const MODIFIED_CLICK_GAP_MS = 1_000
 const MAX_HOVERED_ADDRESS = 2_048
 const decodeLinkReport = Schema.decodeUnknownOption(LinkReport)
-
-interface ModWindowPanel {
-	readonly window: HostWindow
-	readonly owner: Profile
-	readonly id: string
-	readonly command: string
-}
 
 interface SecondaryWindowsHooks {
 	readonly shortcutsFor?: (role: WindowOptions["role"]) => ReadonlyMap<string, WindowShortcut>
@@ -121,6 +115,7 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 			close,
 		} = tabStore
 		const {
+			navigate,
 			routeToChromium,
 			setProblem,
 			contextMenu,
@@ -358,6 +353,7 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 			routedBehind: (owner) => toasts.show("RoutedTab", { title: owner.name }),
 			openedSettingsPage,
 			resolve,
+			navigate,
 			routeToChromium,
 			searchEngine: () => prefs().searchEngine,
 		})
@@ -670,10 +666,13 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 			floatingVideos,
 			extensionPopups,
 			peekCard,
-			sidePanels,
 			littleArcWindows,
 			littleArcs,
 			modWindows,
+			focusedMod: () => {
+				const focused = windowHost.focusedWindow()
+				return [...modWindows.values()].find((panel) => panel.window === focused)
+			},
 			popOutMod,
 			linkRouting,
 			pagePlaying,
@@ -684,7 +683,24 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 			linkPreviewShown,
 			littleArcOf,
 			openPages,
-			closeShownSidePanel,
+			commands: {
+				OpenLittleArc: ({ input }) => {
+					overlays.closeIfShowing("Palette")
+					if (!openedSettingsPage(input)) littleArcWindows.openLittleArc(resolve(input))
+				},
+				OpenPeekInTab: ({ inSourceTab }) => peekCard.openPeekInTab(inSourceTab === true),
+				CloseSidePanel: closeShownSidePanel,
+				NavigateLittleArc: ({ id, navigation }) => littleArcWindows.navigateLittleArc(id, navigation),
+				CopyLittleArcUrl: ({ id }) => {
+					const little = littleArcs.get(id)
+					if (little !== undefined) littleArcWindows.copyLittleArcUrl(little, "CopiedUrl")
+				},
+				OpenLittleArcInWindow: ({ id }) => littleArcWindows.openLittleArcInWindow(id),
+				ShowLittleArcMove: ({ id, shown }) => littleArcWindows.showLittleMove(id, shown),
+				SearchLittleArcMove: ({ id, search }) => littleArcWindows.searchLittleMove(id, search),
+				MoveLittleArc: ({ id, profile: target }) => littleArcWindows.moveLittleArc(id, target),
+				ShowPrivacyPolicy: () => littleArcWindows.openLittleArc(PRIVACY_URL),
+			} satisfies FeatureCommands,
 		}
 	}),
 }) {
