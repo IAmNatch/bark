@@ -357,7 +357,11 @@ view: (h, { temperature, fahrenheit }) =>
 		.children(
 			h.text.role("display").numeric().children(temperature),
 			h.divider,
-			h.toggle.label("Fahrenheit").checked(fahrenheit).on("change", Message.ChangedUnits()),
+			h.toggle
+				.annotate(UI.Presentation, "adaptive")
+				.label("Fahrenheit")
+				.checked(fahrenheit)
+				.on("change", Message.ChangedUnits()),
 		)
 ```
 
@@ -369,6 +373,9 @@ on an icon-only button so screen readers can announce its action.
 ```ts
 h.button.label("Search").icon("search").iconOnly().on("press", Message.Search())
 ```
+
+An adaptive switch keeps Bark's styling in both the web and Rune widget hosts. Neither host
+offers a system switch, so requiring system presentation fails when the control renders.
 
 For a portable component, use `const compact = UI.subset(["button", "text"])` and
 `compact(options).make(...)` in place of `UI.component(options).make(...)`.
@@ -456,7 +463,7 @@ Bark owns navigation, window creation and the command header. Each frame has a d
 that can send a shared value or request Back from a command. It has no shell command API.
 The SDK ships with this repository. The isolated widget runtime pins the Effect UI build
 used by Tessera independently of the browser UI. The runtime includes Tessera under
-[its own license](https://github.com/MapleTechLabs/tessera/blob/v0.2.0/LICENSE).
+[its own license](https://github.com/MapleTechLabs/tessera/blob/v0.3.0/LICENSE).
 
 ## Live data
 

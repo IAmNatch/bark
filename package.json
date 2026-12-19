@@ -23,7 +23,7 @@
 			},
 			"ui": {
 				"@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
-				"@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/054fab07b6b10295f4aa8a2ae69eb50b5b3507a8"
+				"@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/5d05a6b349e660399598fe4cef32b032d89fd258"
 			},
 			"tooling": {
 				"typescript": "^7.0.2"

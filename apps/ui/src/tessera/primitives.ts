@@ -12,6 +12,7 @@ import { Schema } from "effect"
 import { NativeClass, nativeAttributes } from "../native-contract.ts"
 import { steppedChoice } from "../SheetControls.ts"
 import { extensions } from "./extensions.ts"
+import { commandHeight, introCover, isStepping, tabLayout } from "./presentation.ts"
 
 /** A listener on one of a primitive's parts: the host's payload in, whether it dispatched. */
 export type Listener = (payload: unknown, onMessage?: (options: View.EventOptions) => void) => boolean
@@ -32,6 +33,7 @@ export interface Primitive<N> {
 	readonly outer: N
 	readonly content: N
 	readonly set: (name: string, value: unknown) => void
+	readonly annotations?: (value: unknown) => void
 	events: Events | undefined
 	/** The slot it is, for the primitive it goes in (`ts:slot`'s `name`). */
 	readonly slot?: string
@@ -203,6 +205,7 @@ const sheet: Make = (kit, key) => {
 		outer,
 		content: panel,
 		events: undefined,
+		annotations: (value) => kit.attr(panel, "data-command-height", commandHeight(value)?.toString()),
 		set: (name, value) => {
 			if (name === "open") {
 				const next = value === true
@@ -1509,7 +1512,8 @@ const progress: Make = (kit, key) => {
 }
 
 /** A tab bar (`role="tablist"`): its tabs and optional indicator, stepping with arrows. */
-const tabBar: Make = (kit, key) => {
+const tabBar: Make = (kit, key, props) => {
+	let sidebar = tabLayout(props.annotations) === "sidebar"
 	const outer = kit.el("div", { "data-ts": key, role: "tablist" })
 	let indicator: typeof outer | undefined
 	let tabs: ReadonlyArray<{
@@ -1520,6 +1524,7 @@ const tabBar: Make = (kit, key) => {
 	}> = []
 	let selected = ""
 	let drawn: Array<{
+		readonly label: string
 		readonly id: string
 		readonly icon: string | undefined
 		readonly tint: string | undefined
@@ -1530,6 +1535,12 @@ const tabBar: Make = (kit, key) => {
 		outer,
 		content: outer,
 		events: undefined,
+		annotations: (value) => {
+			const next = tabLayout(value) === "sidebar"
+			if (next === sidebar) return
+			sidebar = next
+			draw()
+		},
 		set: (name, value) => {
 			if (name === "tabs") {
 				const decoded = decodeTabs(value)
@@ -1543,13 +1554,14 @@ const tabBar: Make = (kit, key) => {
 		},
 	}
 	const draw = () => {
-		const tinted = tabs.some((each) => each.tint !== undefined)
-		kit.attr(outer, "aria-orientation", tinted ? "vertical" : undefined)
+		kit.attr(outer, "aria-orientation", sidebar ? "vertical" : undefined)
 		const same =
+			(indicator !== undefined) === sidebar &&
 			drawn.length === tabs.length &&
 			tabs.every(
 				(each, at) =>
 					drawn[at]?.id === each.id &&
+					drawn[at]?.label === each.label &&
 					drawn[at]?.icon === each.icon &&
 					drawn[at]?.tint === each.tint,
 			)
@@ -1557,7 +1569,7 @@ const tabBar: Make = (kit, key) => {
 			if (indicator !== undefined) kit.remove(indicator)
 			indicator = undefined
 			for (const each of drawn) kit.remove(each.node)
-			if (tinted) {
+			if (sidebar) {
 				indicator = kit.el("span", {
 					"data-ts-part": "indicator",
 					"aria-hidden": "true",
@@ -1576,7 +1588,7 @@ const tabBar: Make = (kit, key) => {
 				})
 				if (each.icon !== undefined) {
 					const iconNode = glyph(kit, GLYPHS.get(each.icon) ?? each.icon, "icon")
-					if (each.tint !== undefined) {
+					if (sidebar || each.tint !== undefined) {
 						const tile = kit.el("span", {
 							"data-ts-part": "tile",
 							"data-tint": each.tint,
@@ -1625,7 +1637,7 @@ const tabBar: Make = (kit, key) => {
 					{ keydown: { preventDefault: true } },
 				)
 				kit.append(outer, tab)
-				return { id: each.id, icon: each.icon, tint: each.tint, node: tab }
+				return { id: each.id, label: each.label, icon: each.icon, tint: each.tint, node: tab }
 			})
 		}
 		const at = Math.max(
@@ -1783,12 +1795,11 @@ const dialog: Make = (kit, key, props) => {
 		const outer = kit.el("div", { "data-ts": key, class: NativeClass.introLayer })
 		const cover = kit.el("div", { "data-ts-part": "panel", class: NativeClass.intro })
 		let mounted = false
-		let phase = "Starting"
-		let dark = false
-		let replay = false
-		let settled = false
-		let stepping = false
-		const sync = () => {
+		const annotations = (value: unknown) => {
+			const { phase = "Starting", dark, replay, onboarding } = introCover(value) ?? {}
+			const stepping = isStepping(phase)
+			// The dog is whole after the first step, even when its build was skipped.
+			const settled = onboarding && (stepping || phase === "Opening")
 			const classes: string[] = [NativeClass.intro]
 			if (dark) classes.push(NativeClass.dark)
 			if (replay) classes.push("replay")
@@ -1805,6 +1816,7 @@ const dialog: Make = (kit, key, props) => {
 			key,
 			outer,
 			content: cover,
+			annotations,
 			events: undefined,
 			set: (name, value) => {
 				if (name === "open") {
@@ -1816,16 +1828,6 @@ const dialog: Make = (kit, key, props) => {
 						mounted = false
 						kit.remove(cover)
 					}
-				} else if (name === "destructive") {
-					dark = value === true
-					sync()
-				} else if (name === "description") {
-					const parts = textOf(value).split("|")
-					phase = parts[0] ?? "Starting"
-					replay = parts.includes("replay")
-					settled = parts.includes("settled")
-					stepping = parts.includes("stepping")
-					sync()
 				} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
 				else option(kit, outer, name, value)
 			},

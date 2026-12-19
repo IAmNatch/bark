@@ -363,9 +363,9 @@ function panel(n: Node, a: Attributes, w: number, h: number, surface: string) {
 			top: String(h * 0.18),
 			maxHeight: String(Math.max(1, Math.min(520, h * 0.82 - 24))),
 		})
-	} else if (n.children.some((c) => roleOf(c) === "palette.header")) {
+	} else if (n.attrs.has("data-command-height")) {
 		// A mod's command sheet: its header over the frame the manifest asked for.
-		const asked = Number(n.children.find((c) => c.has("mod-widget"))?.attrs.get("data-height"))
+		const asked = Number(n.attrs.get("data-command-height"))
 		const width = Math.min(600, Math.max(1, w - 16))
 		const height = Math.min(48 + (Number.isFinite(asked) ? asked : 0), Math.max(1, h - 16))
 		Object.assign(a, {

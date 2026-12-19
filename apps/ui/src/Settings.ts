@@ -22,6 +22,7 @@ import { ProfilesSettings } from "./settings/Profiles.ts"
 import { ShortcutsSettings, stopListening } from "./settings/Shortcuts.ts"
 import { DRAFT_PAGES, DraftPage, forward, PutBack, SheetSignal, signalsLayer } from "./settings/signals.ts"
 import { activeProfileOf } from "./settings/ts-parts.ts"
+import { TabLayout } from "./tessera/presentation.ts"
 import { BarkMark, ProfileMarkExt } from "./tessera/extensions.ts"
 
 /** Each section's glyph and tint, as in System Settings. */
@@ -159,6 +160,8 @@ const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 					h.heading.styleRole("settings.navTitle").level("2").children("Settings"),
 				),
 			h.tabBar
+				.annotate(UI.Presentation, "custom")
+				.annotate(TabLayout, "sidebar")
 				.style("page")
 				.tabs(
 					sections.map((each) => ({
@@ -268,6 +271,7 @@ export const SettingsNoDeps = SettingsDef.make({
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
 		return h.sheet
+			.annotate(UI.Presentation, "custom")
 			.styleSurface("settings")
 			.open(open)
 			.chrome("none")

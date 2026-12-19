@@ -71,13 +71,22 @@ const host: Renderer.Host<Part> = {
 	elements: ["html", "tessera"],
 	runsMounts: false,
 	controlled: new Set(["value"]),
-	createElement: (tag) => new Part(tag),
+	createElement: (tag, props) => {
+		if (tag.startsWith("ts:")) Tessera.resolvePresentation(tag, props[Tessera.ANNOTATIONS_PROP], false)
+		return new Part(tag)
+	},
 	createText: (text) => new Part("#text", text),
 	setText(node, value) {
 		node.text = value
 	},
 	setAttr: prop,
-	setProp: prop,
+	setProp: (node, name, value) => {
+		if (node.tag.startsWith("ts:") && name === Tessera.ANNOTATIONS_PROP) {
+			Tessera.resolvePresentation(node.tag, value, false)
+			return
+		}
+		prop(node, name, value)
+	},
 	insertBefore(parent, node, before) {
 		if (node === before) return
 		remove(node)
@@ -155,6 +164,7 @@ const Write = Command.make("Bark.share", { args: { value: Schema.String } }, ({ 
 const UI_KEYS = ["badge", "progress", "text", "button", "toggle", "divider", "spacer", "stack"] as const
 type UiKey = (typeof UI_KEYS)[number]
 const UI = {
+	Presentation: Tessera.Presentation,
 	component: Tessera.subset(UI_KEYS),
 	subset: <K extends UiKey>(names: readonly K[]) => Tessera.subset(names),
 }

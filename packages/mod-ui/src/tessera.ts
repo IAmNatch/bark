@@ -19,6 +19,7 @@ const controls = [badge, progress, text, button, toggle, divider, spacer, stack]
 export const keys = controls.map((control) => control.key)
 type Key = (typeof keys)[number]
 export const UI = {
+	Presentation: Tessera.Presentation,
 	component: Tessera.subset(keys),
 	subset: <K extends Key>(names: readonly K[]) => Tessera.subset(names),
 }

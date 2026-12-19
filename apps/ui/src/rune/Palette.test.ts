@@ -143,3 +143,33 @@ it("hangs the plus menu over the plus and keeps it inside the window", async () 
 		doc.dispose()
 	}
 })
+
+it("uses a command's frame height while mounted and drops it on return to search", async () => {
+	const browser = sidebar(3)
+	const { doc, state, patches } = documentFixture("view=overlay", {
+		...browser,
+		mods: [
+			{
+				manifest: {
+					manifestVersion: 1,
+					id: "test.mod",
+					name: "Test",
+					ui: { source: "void 0", commands: [{ id: "run", title: "Run", height: 120 }] },
+				},
+				enabled: true,
+				rows: [],
+				status: "Ready",
+			},
+		],
+		overlay: { _tag: "Palette", mode: "NewTab", mod: { id: "test.mod", command: "run" } },
+	})
+	const panel = () => projected(patches).named("ts-sheet-panel")[0]?.attrs
+	try {
+		await waitFor(() => expect(panel()).toMatchObject({ width: "600", height: "168" }))
+		state({ ...browser, overlay: { _tag: "Palette", mode: "NewTab" } })
+		await waitFor(() => expect(panel()).toMatchObject({ width: "640", maxHeight: "520" }))
+		expect(panel()?.height).toBeUndefined()
+	} finally {
+		doc.dispose()
+	}
+})

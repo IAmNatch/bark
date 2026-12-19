@@ -66,6 +66,7 @@ import {
 	WaitForExit,
 	waitForExit,
 } from "./overlay-exit.ts"
+import { CommandHeight } from "./tessera/presentation.ts"
 import { Favicon, Glyph, ModFrame } from "./tessera/extensions.ts"
 
 const Anchor = Schema.Struct({
@@ -817,66 +818,67 @@ const CommandView = (h: H, browser: BrowserState, route: { id: string; command: 
 	const mod = browser.mods.find((each) => each.manifest.id === route.id)
 	const entry = modCommand(mod, route.command)
 	const source = mod?.manifest.ui?.source ?? mod?.manifest.sidebar?.widget?.source
-	return [
-		h.stack
-			.styleRole("palette.header")
-			.axis("horizontal")
-			.align("center")
-			.children(
-				h.button
-					.variant("ghost")
-					.icon("arrow-left")
-					.iconOnly()
-					.label("Back to commands")
-					.on("press", () => PaletteMessage.BackMod()),
-				h.text
-					.tone("muted")
-					.truncate()
-					.children(mod?.manifest.name ?? "Bark mods"),
-				h.extension(Glyph, { name: "chevron-right" }),
-				h.text
-					.strong()
-					.truncate()
-					.children(entry?.title ?? "Command unavailable"),
-				h.spacer,
-				entry &&
+	const frame =
+		open && mod && mod.enabled && source && entry
+			? h
+					.extension(ModFrame, {
+						mod: mod.manifest.id,
+						profile: browser.activeProfileId,
+						surface: "command",
+						command: entry.id,
+						height: entry.height,
+					})
+					.key(
+						JSON.stringify([
+							browser.activeProfileId,
+							mod.manifest.id,
+							mod.instance ?? source,
+							"command",
+							entry.id,
+						]),
+					)
+			: null
+	return {
+		height: frame && entry ? entry.height : 0,
+		children: [
+			h.stack
+				.styleRole("palette.header")
+				.axis("horizontal")
+				.align("center")
+				.children(
 					h.button
 						.variant("ghost")
-						.icon("maximize")
+						.icon("arrow-left")
 						.iconOnly()
-						.label("Pop out command")
-						.on("press", () => PaletteMessage.DetachMod()),
-				h.button
-					.variant("ghost")
-					.icon("close")
-					.iconOnly()
-					.label("Close command")
-					.on("press", () => PaletteMessage.PressedOutside()),
-			),
-		open &&
-			mod &&
-			mod.enabled &&
-			source !== undefined &&
-			source !== "" &&
-			entry &&
-			h
-				.extension(ModFrame, {
-					mod: mod.manifest.id,
-					profile: browser.activeProfileId,
-					surface: "command",
-					command: entry.id,
-					height: entry.height,
-				})
-				.key(
-					JSON.stringify([
-						browser.activeProfileId,
-						mod.manifest.id,
-						mod.instance ?? source,
-						"command",
-						entry.id,
-					]),
+						.label("Back to commands")
+						.on("press", () => PaletteMessage.BackMod()),
+					h.text
+						.tone("muted")
+						.truncate()
+						.children(mod?.manifest.name ?? "Bark mods"),
+					h.extension(Glyph, { name: "chevron-right" }),
+					h.text
+						.strong()
+						.truncate()
+						.children(entry?.title ?? "Command unavailable"),
+					h.spacer,
+					entry &&
+						h.button
+							.variant("ghost")
+							.icon("maximize")
+							.iconOnly()
+							.label("Pop out command")
+							.on("press", () => PaletteMessage.DetachMod()),
+					h.button
+						.variant("ghost")
+						.icon("close")
+						.iconOnly()
+						.label("Close command")
+						.on("press", () => PaletteMessage.PressedOutside()),
 				),
-	]
+			frame,
+		],
+	}
 }
 
 /**
@@ -1062,7 +1064,9 @@ export const PaletteNoDeps = PaletteDef.make({
 		const open = isOpen(model)
 		const route = hasOverlay(browser, "Palette") ? browser.overlay.mod : undefined
 		const completion = open && !route ? completionOf(model) : null
-		return h.sheet
+		const command = browser !== null && route ? CommandView(h, browser, route, open) : undefined
+		const sheet = h.sheet.annotate(UI.Presentation, "custom")
+		return (command ? sheet.annotate(CommandHeight, command.height) : sheet)
 			.styleSurface("palette")
 			.open(open)
 			.chrome("none")
@@ -1072,17 +1076,15 @@ export const PaletteNoDeps = PaletteDef.make({
 			.on("dismiss", () => PaletteMessage.PressedOutside())
 			.children(
 				browser !== null &&
-					(route
-						? CommandView(h, browser, route, open)
-						: [
-								FieldView(h, model, browser, completion),
-								open &&
-									model.query.text === "" &&
-									model.scope === null &&
-									paletteModeOf(browser) === "NewTab" &&
-									NewTabViews(h, browser),
-								ResultsView(h, model, browser),
-							]),
+					(command?.children ?? [
+						FieldView(h, model, browser, completion),
+						open &&
+							model.query.text === "" &&
+							model.scope === null &&
+							paletteModeOf(browser) === "NewTab" &&
+							NewTabViews(h, browser),
+						ResultsView(h, model, browser),
+					]),
 			)
 	},
 })

@@ -49,7 +49,11 @@ const Weather = UI.component({
 					h.text.role("caption").tone("muted").children(wind),
 				),
 			h.divider,
-			h.toggle.label("Fahrenheit").checked(fahrenheit).on("change", Message.ChangedUnits()),
+			h.toggle
+				.annotate(UI.Presentation, "adaptive")
+				.label("Fahrenheit")
+				.checked(fahrenheit)
+				.on("change", Message.ChangedUnits()),
 		)
 	},
 })

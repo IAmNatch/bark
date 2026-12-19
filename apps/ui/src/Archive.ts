@@ -211,6 +211,7 @@ export const ArchiveNoDeps = ArchiveDef.make({
 		const rows = rowsOf(model)
 		const total = browser?.archive.tabs.length ?? 0
 		return h.sheet
+			.annotate(UI.Presentation, "custom")
 			.styleSurface("palette")
 			.open(open)
 			.chrome("none")

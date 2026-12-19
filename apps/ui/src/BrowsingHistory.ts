@@ -369,6 +369,7 @@ export const BrowsingHistory = HistoryDef.make({
 		const hasFilter =
 			model.query.text !== "" || model.start.text !== "" || model.end.text !== "" || model.hidden
 		return h.sheet
+			.annotate(UI.Presentation, "custom")
 			.styleSurface("palette")
 			.open(open)
 			.chrome("none")

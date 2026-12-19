@@ -107,6 +107,7 @@ export const TabSwitcher = TabSwitcherDef.make({
 		const { browser } = model
 		const open = hasOverlay(browser, "TabSwitcher")
 		return h.sheet
+			.annotate(UI.Presentation, "custom")
 			.styleSurface("switcher")
 			.open(open)
 			.style("card")
