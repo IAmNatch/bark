@@ -7,10 +7,15 @@
  *
  * It is drawn as the site controls' popover is and leaves as it does: it keeps showing what it last
  * showed, with `leaving` on its layer, until Rune has animated it away (`SITE_EXIT_MS`), then tells the shell.
+ *
+ * Given a Little Arc (`littleArc`), it asks what that Little Arc's page waits on
+ * (`BrowserState.littleArcs`), in the view the shell lays over the Little Arc while it waits
+ * (`?view=little-prompt`), and the view goes as soon as it is answered.
  */
 import {
 	BrowserState,
 	hasOverlay,
+	LittleArcId,
 	type PermissionPrompt as Prompt,
 	type PromptAnswer,
 	PromptId,
@@ -50,8 +55,14 @@ const PermissionPromptModel = Schema.Struct({
 })
 type PermissionPromptModel = typeof PermissionPromptModel.Type
 
+const PermissionPromptProps = Schema.Struct({
+	/** The Little Arc whose page it asks for, or none for the main window's shown tab. */
+	littleArc: Schema.optional(LittleArcId),
+})
+
 const PermissionPromptDef = UI.core({
 	name: "PermissionPrompt",
+	props: PermissionPromptProps,
 	model: PermissionPromptModel,
 	message: PermissionPromptMessage,
 })
@@ -73,9 +84,13 @@ class WaitBeforeArming extends Command.Service<WaitBeforeArming>()("prompt/WaitB
 	)
 }
 
-/** The request the prompt asks about while it is open. */
-const promptOf = (browser: BrowserState | null): Prompt | null =>
-	hasOverlay(browser, "PermissionPrompt") ? browser.prompt : null
+/** The request the prompt asks about while it is open: the shown tab's, or the Little Arc's page's. */
+const promptOf = (browser: BrowserState | null, littleArc: LittleArcId | undefined): Prompt | null =>
+	littleArc !== undefined
+		? (browser?.littleArcs.find((each) => each.id === littleArc)?.prompt ?? null)
+		: hasOverlay(browser, "PermissionPrompt")
+			? browser.prompt
+			: null
 
 /**
  * An origin as the prompt names it: its host, with the port when it has one. Only https goes without its
@@ -133,8 +148,8 @@ const Card = (h: H, prompt: Prompt, armed: boolean) =>
  * Sends the answer to the request on screen; with none (it closed meanwhile) there is nothing to say. Only
  * Dismiss, which grants nothing, is taken before the request is armed.
  */
-const answer = (model: PermissionPromptModel, reply: PromptAnswer) => {
-	const prompt = promptOf(model.browser)
+const answer = (model: PermissionPromptModel, littleArc: LittleArcId | undefined, reply: PromptAnswer) => {
+	const prompt = promptOf(model.browser, littleArc)
 	return prompt === null || (reply !== "Dismiss" && model.armed !== prompt.id)
 		? null
 		: send(ShellCommand.cases.AnswerPermissionPrompt.make({ id: prompt.id, answer: reply }))
@@ -144,63 +159,69 @@ const PermissionPromptNoDeps = PermissionPromptDef.make({
 	init: () => ({ browser: null, leaving: null, armed: null }),
 	update: {
 		ChangedBrowserState: ($, { state }) => {
-			const prompt = promptOf(state)
+			const { littleArc } = $.props
+			const prompt = promptOf(state, littleArc)
 			if (prompt !== null) {
 				const opened = $.evolve({ browser: state, leaving: null })
 				// A request newly on screen, opened or swapped in for the last, waits before it takes a click.
-				return prompt.id === promptOf($.model.browser)?.id
+				return prompt.id === promptOf($.model.browser, littleArc)?.id
 					? opened
 					: opened.evolve({ armed: null }).run(WaitBeforeArming.make({ id: prompt.id }))
 			}
-			return promptOf($.model.browser) === null
+			// A Little Arc's prompt goes with its view, which the shell takes away once it is answered: it has
+			// no overlay to hand back.
+			return promptOf($.model.browser, littleArc) === null || littleArc !== undefined
 				? $.evolve({ browser: state })
 				: $.evolve({ browser: state, leaving: $.model.browser }).run(
 						waitForExit(SITE_EXIT_MS, PermissionPromptMessage.CompletedWaitForExit()),
 					)
 		},
 		PressedOutside: ($) => {
-			const dismiss = answer($.model, "Dismiss")
+			const dismiss = answer($.model, $.props.littleArc, "Dismiss")
 			if (dismiss !== null) return $.run(dismiss)
 			// A press while it animates away is meant for the page: the exit ends now, so the next one lands.
 			return $.model.leaving === null ? $.model : $.evolve({ leaving: null }).run(finishExit)
 		},
 		PressedEscape: ($) => {
-			const dismiss = answer($.model, "Dismiss")
+			const dismiss = answer($.model, $.props.littleArc, "Dismiss")
 			return dismiss === null ? $.model : $.run(dismiss)
 		},
 		ClickedAllow: ($) => {
-			const allow = answer($.model, "Allow")
+			const allow = answer($.model, $.props.littleArc, "Allow")
 			return allow === null ? $.model : $.run(allow)
 		},
 		ClickedAllowOnce: ($) => {
-			const allow = answer($.model, "AllowOnce")
+			const allow = answer($.model, $.props.littleArc, "AllowOnce")
 			return allow === null ? $.model : $.run(allow)
 		},
 		ClickedBlock: ($) => {
-			const block = answer($.model, "Block")
+			const block = answer($.model, $.props.littleArc, "Block")
 			return block === null ? $.model : $.run(block)
 		},
 		CompletedWaitBeforeArming: ($, { id }) =>
-			promptOf($.model.browser)?.id === id ? $.evolve({ armed: id }) : $.model,
+			promptOf($.model.browser, $.props.littleArc)?.id === id ? $.evolve({ armed: id }) : $.model,
 		CompletedWaitForExit: ($) =>
 			$.model.leaving === null ? $.model : $.evolve({ leaving: null }).run(finishExit),
 	},
-	subscriptions: ({ model }) => [
+	subscriptions: ({ model, props }) => [
 		Subscription.make(
 			"browserState",
 			Stream.unwrap(
-				ShellBridge.useSync((bridge) => bridge.statesWhen((state) => promptOf(state) !== null)),
+				ShellBridge.useSync((bridge) =>
+					bridge.statesWhen((state) => promptOf(state, props.littleArc) !== null),
+				),
 			).pipe(Stream.map((state) => PermissionPromptMessage.ChangedBrowserState({ state }))),
 		),
-		promptOf(model.browser) !== null &&
+		promptOf(model.browser, props.littleArc) !== null &&
 			HtmlSubscription.onDocument("keydown", ({ key }) =>
 				key === "Escape" ? PermissionPromptMessage.PressedEscape() : undefined,
 			),
 	],
 	view: (h, model) => {
-		const open = promptOf(model.browser) !== null
+		const { littleArc } = h.props
+		const open = promptOf(model.browser, littleArc) !== null
 		const browser = open ? model.browser : model.leaving
-		const prompt = promptOf(browser)
+		const prompt = promptOf(browser, littleArc)
 		if (browser === null || prompt === null) return h.stack
 		return h.popover
 			.styleSurface("promptPopover")

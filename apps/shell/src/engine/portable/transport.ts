@@ -55,7 +55,14 @@ const extensionPackage: Schema.Codec<ExtensionPackage> = Schema.Struct({
 	path: Schema.String,
 })
 const pageMenuContext: Schema.Codec<PageMenuContext> = Schema.Literals(["page", "link", "selection", "image"])
-const uiRole: Schema.Codec<UiRole> = Schema.Literals(["main", "overlay", "little", "littleMenu", "mod"])
+const uiRole: Schema.Codec<UiRole> = Schema.Literals([
+	"main",
+	"overlay",
+	"little",
+	"littleMenu",
+	"littlePrompt",
+	"mod",
+])
 const windowRole: Schema.Codec<WindowOptions["role"]> = Schema.Literals(["main", "little", "mod"])
 
 /** A field of an agent request, as JSON. */
@@ -581,13 +588,13 @@ export const Event = Schema.TaggedUnion({
 		mainFrame: Schema.Boolean,
 	},
 	/**
-	 * The page asks for the camera, the microphone or the location, which nothing gives it until
+	 * The page asks for the camera, the microphone, the location or the local network, which nothing gives it until
 	 * `permission` answers with this `serial`. `source` is the origin of the frame that asked.
 	 */
 	Permission: {
 		id,
 		serial: Schema.Int,
-		permissions: Schema.Array(Schema.Literals(["Camera", "Microphone", "Location"])),
+		permissions: Schema.Array(Schema.Literals(["Camera", "Microphone", "Location", "LocalNetwork"])),
 		source: Schema.String,
 		mainFrame: Schema.Boolean,
 	},

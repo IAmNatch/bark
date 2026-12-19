@@ -10,6 +10,7 @@ import {
 	BrowserUpdate,
 	type BrowserSnapshot,
 	type Download,
+	LITTLE_ARC_TOOLBAR_HEIGHT,
 	ModManifest,
 	type Tab,
 	TabId,
@@ -2693,6 +2694,122 @@ describe("What a portable host's page asks the browser", () => {
 				expect(answers()[1]).toEqual({ op: "permission", id: page.id, serial: 8, value: true })
 				expect(browser.state().prompt).toBeNull()
 			}),
+		))
+
+	it("asks over a Little Arc's page, as a command line tool's sign-in there needs, and answers the host", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					yield* loadedTab(browser, "https://signin.example/")
+					const main = memory.commands.find((each) => each.op === "window")!
+					const answers = () => memory.commands.filter((each) => each.op === "permission")
+					const openLittle = Effect.gen(function* () {
+						memory.emit({ _tag: "Shortcut", id: main.id, key: "⌃⌥⌘N" })
+						yield* until(() => browser.state().littleArcs[0]?.loading === false)
+						return memory.commands.findLast((each) => each.op === "create")!.id
+					})
+					const asks = (id: number, serial: number, permission: "LocalNetwork" | "Location") =>
+						memory.emit({
+							_tag: "Permission",
+							id,
+							serial,
+							permissions: [permission],
+							source: "https://signin.example",
+							mainFrame: true,
+						})
+					const little = yield* openLittle
+					asks(little, 1, "LocalNetwork")
+					yield* until(() => browser.state().littleArcs[0]?.prompt != null)
+					expect(browser.state().littleArcs[0]?.prompt).toMatchObject({
+						origin: "https://signin.example",
+						permissions: ["LocalNetwork"],
+					})
+					// It is asked over the Little Arc, in a view of its own, and not in the main window.
+					expect(
+						memory.commands.some(
+							(each) => each.op === "createUi" && each.role === "littlePrompt",
+						),
+					).toBe(true)
+					expect(browser.state().prompt).toBeNull()
+					expect(answers()).toEqual([])
+					const { id } = browser.state().littleArcs[0]!.prompt!
+					browser.run(ShellCommand.cases.AnswerPermissionPrompt.make({ id, answer: "AllowOnce" }))
+					yield* until(() => answers().length === 1)
+					expect(answers()[0]).toEqual({ op: "permission", id: little, serial: 1, value: true })
+					expect(browser.state().littleArcs[0]?.prompt).toBeNull()
+					// Asked something else and moved into the main window before it is answered, the tab asks it.
+					const window = memory.commands.findLast(
+						(each) => each.op === "window" && each.role === "little",
+					)!
+					asks(little, 2, "Location")
+					yield* until(() => browser.state().littleArcs[0]?.prompt != null)
+					memory.emit({ _tag: "Key", id: window.id, active: true })
+					memory.emit({ _tag: "Shortcut", id: window.id, key: "⌘O" })
+					yield* until(
+						() => browser.state().littleArcs.length === 0 && browser.state().prompt !== null,
+					)
+					browser.run(
+						ShellCommand.cases.AnswerPermissionPrompt.make({
+							id: browser.state().prompt!.id,
+							answer: "Allow",
+						}),
+					)
+					yield* until(() => answers().length === 2)
+					expect(answers()[1]).toEqual({ op: "permission", id: little, serial: 2, value: true })
+				}),
+			{ desktop: { prefersReducedMotion: () => true } },
+		))
+
+	it("refuses what a Little Arc's page asked once it goes elsewhere or closes", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					yield* loadedTab(browser, "https://signin.example/")
+					const main = memory.commands.find((each) => each.op === "window")!
+					const answers = () => memory.commands.filter((each) => each.op === "permission")
+					memory.emit({ _tag: "Shortcut", id: main.id, key: "⌃⌥⌘N" })
+					yield* until(() => browser.state().littleArcs[0]?.loading === false)
+					const little = memory.commands.findLast((each) => each.op === "create")!.id
+					const asking = {
+						_tag: "Permission",
+						permissions: ["LocalNetwork"],
+						source: "https://signin.example",
+						mainFrame: true,
+					} as const
+					memory.emit({ ...asking, id: little, serial: 1 })
+					yield* until(() => browser.state().littleArcs[0]?.prompt != null)
+					// Its view lies over the page, under the toolbar, whose buttons still work.
+					const view = memory.commands.findLast(
+						(each) => each.op === "createUi" && each.role === "littlePrompt",
+					)!
+					expect(
+						memory.commands.findLast((each) => each.op === "bounds" && each.id === view.id),
+					).toMatchObject({ rect: { x: 0, y: LITTLE_ARC_TOOLBAR_HEIGHT } })
+					memory.emit({ _tag: "Commit", id: little, url: "https://elsewhere.example/" })
+					yield* until(() => answers().length === 1)
+					expect(answers()[0]).toEqual({ op: "permission", id: little, serial: 1, value: false })
+					expect(browser.state().littleArcs[0]?.prompt).toBeNull()
+					// Escape in the page dismisses the prompt, as in a tab.
+					memory.emit({ ...asking, id: little, serial: 2, source: "https://elsewhere.example" })
+					yield* until(() => browser.state().littleArcs[0]?.prompt != null)
+					memory.emit({ _tag: "KeyDown", id: little, key: "Escape" })
+					yield* until(() => answers().length === 2)
+					expect(answers()[1]).toEqual({ op: "permission", id: little, serial: 2, value: false })
+					// A page that crashed is not given what it asked. (The dismissed ask is refused without asking.)
+					memory.emit({
+						...asking,
+						id: little,
+						serial: 3,
+						permissions: ["Location"],
+						source: "https://elsewhere.example",
+					})
+					yield* until(() => browser.state().littleArcs[0]?.prompt != null)
+					memory.emit({ _tag: "Crash", id: little })
+					yield* until(() => answers().length === 3)
+					expect(answers()[2]).toEqual({ op: "permission", id: little, serial: 3, value: false })
+					expect(browser.state().littleArcs[0]?.prompt).toBeNull()
+				}),
+			{ desktop: { prefersReducedMotion: () => true } },
 		))
 
 	it("refuses the location to a site set to Block without asking, and a page that is gone", () =>

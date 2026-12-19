@@ -1111,22 +1111,33 @@ wrap_permission_handler! {
             callback: Option<&mut PermissionPromptCallback>,
         ) -> ::std::os::raw::c_int {
             let Some(callback) = callback else { return 0 };
+            // Where Chromium keeps the answer, which it is not to keep (`forget_chromium_answers`).
+            let context = browser.as_ref().and_then(|browser| browser.host()).and_then(|host| host.request_context());
             let Some(id) = popups::asker_of(browser) else {
                 callback.cont(PermissionRequestResult::DENY);
+                if let Some(context) = &context {
+                    forget_chromium_answers(context);
+                }
                 return 1;
             };
             use sys::cef_permission_request_types_t as P;
             let camera = P::CEF_PERMISSION_TYPE_CAMERA_STREAM as u32;
             let microphone = P::CEF_PERMISSION_TYPE_MIC_STREAM as u32;
             let location = P::CEF_PERMISSION_TYPE_GEOLOCATION as u32;
+            // Local Network Access: a public page reaching the computer itself (a command line tool's
+            // sign-in server on `127.0.0.1`) or a device on its network, which Chrome asks about.
+            let network = P::CEF_PERMISSION_TYPE_LOOPBACK_NETWORK as u32
+                | P::CEF_PERMISSION_TYPE_LOCAL_NETWORK as u32
+                | P::CEF_PERMISSION_TYPE_LOCAL_NETWORK_ACCESS_DEPRECATED as u32;
             // Anything else a site asks of Chromium (notifications, the clipboard, MIDI) is refused.
             let asked = permissions_of(&[
                 (requested_permissions & camera != 0, "Camera"),
                 (requested_permissions & microphone != 0, "Microphone"),
                 (requested_permissions & location != 0, "Location"),
+                (requested_permissions & network != 0, "LocalNetwork"),
             ]);
-            let Some(permissions) =
-                asked.filter(|_| requested_permissions & !(camera | microphone | location) == 0)
+            let Some(permissions) = asked
+                .filter(|_| requested_permissions & !(camera | microphone | location | network) == 0)
             else {
                 callback.cont(PermissionRequestResult::DENY);
                 return 1;
@@ -1135,7 +1146,7 @@ wrap_permission_handler! {
             ask(
                 "Permission",
                 id,
-                Question::Prompt(callback.clone(), prompt_id),
+                Question::Prompt(callback.clone(), prompt_id, context),
                 json!({
                     "permissions": permissions,
                     "mainFrame": own_origin(id, &source),
@@ -1155,7 +1166,7 @@ wrap_permission_handler! {
             // with it, and an answer that comes after settles nothing.
             let gone = with(|state| {
                 let serial = state.questions.iter().find_map(|(serial, (_, question))| {
-                    matches!(question, Question::Prompt(_, id) if *id == prompt_id).then_some(*serial)
+                    matches!(question, Question::Prompt(_, id, _) if *id == prompt_id).then_some(*serial)
                 })?;
                 state.questions.remove(&serial)
             })

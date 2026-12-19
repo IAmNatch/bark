@@ -611,8 +611,9 @@ enum Question {
     SignIn(AuthCallback),
     Trust(Callback),
     Media(MediaAccessCallback, u32),
-    /// A prompt, with CEF's id for it, which it names when the prompt is gone without an answer.
-    Prompt(PermissionPromptCallback, u64),
+    /// A prompt, with CEF's id for it, which it names when the prompt is gone without an answer, and the
+    /// page's request context, where Chromium keeps the answer (`forget_chromium_answers`).
+    Prompt(PermissionPromptCallback, u64, Option<RequestContext>),
     External(String),
     /// "Leave site?" as the shell closes the page (`tryClose`): `true` leaves.
     Leave(JsdialogCallback),

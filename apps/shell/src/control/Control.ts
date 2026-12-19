@@ -19,6 +19,7 @@ import {
 	isBoostableHost,
 	type ModManifest,
 	modProblem,
+	promptWish,
 	resolveInput,
 	type TabId,
 	shortcutOf,
@@ -604,7 +605,7 @@ export const serveControl = Effect.gen(function* () {
 				if (setting === "Allow")
 					yield* ask(
 						"permissions",
-						`Allow this site to use the ${permission.toLowerCase()}?`,
+						`Allow this site to ${promptWish([permission])}?`,
 						`For ${hostOf(contents.url())}`,
 					)
 				browser.setSitePermission(permission, setting, contents)

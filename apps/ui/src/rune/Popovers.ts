@@ -39,7 +39,21 @@ export const hungBox = (x: number, bottom: number, width: number, window: Size) 
 }
 
 /** The point a popover's arrow starts from: the sliders button's foot, or the address for a prompt. */
-const hangOf = (popover: Node, state: BrowserState, width: number) => {
+/** Where a popover hangs from: the point under its arrow's tip, and whether the arrow shows. */
+type Hang = { readonly x: number; readonly bottom: number; readonly detached: boolean }
+
+/**
+ * Where a Little Arc's permission prompt hangs (`?view=little-prompt`): centred near the top of its view,
+ * which lies over the page under the toolbar, with no arrow, since nothing in a Little Arc says what it
+ * asks about.
+ */
+export const littlePromptHang = (width: number): Hang => ({
+	x: width / 2,
+	bottom: 8 - ARROW_HEIGHT - 3,
+	detached: true,
+})
+
+const hangOf = (popover: Node, state: BrowserState, width: number): Hang => {
 	const overlay = state.overlay
 	if (popover.has("prompt-popover") || overlay?._tag !== "SiteControls") return addressAnchor(state, width)
 	const { anchor } = overlay
@@ -164,6 +178,8 @@ export function popoverStyle(
 	a: Attrs,
 	{ width: w, height: h }: Size,
 	state: BrowserState | null,
+	/** Where the prompt hangs, when not from the main window's address bar. */
+	promptHang?: Hang,
 ): void {
 	const parent = n.parent
 	const activeSurface = n.style?.surface
@@ -252,7 +268,7 @@ export function popoverStyle(
 	// 2. Declarative Tessera Permission & Sign-In Prompts (`surface: "promptPopover"` — ZERO imperative resets)
 	if (activeSurface === "promptPopover") {
 		if (has("site-popover") && state) {
-			const hang = hangOf(n, state, w)
+			const hang = promptHang ?? hangOf(n, state, w)
 			const box = hungBox(hang.x, hang.bottom, PROMPT_WIDTH, { width: w, height: h })
 			style({ ...surface, width: PROMPT_WIDTH, radius: 18, inset: [16, 16, 16, 16] })
 			Object.assign(a, {
@@ -267,7 +283,7 @@ export function popoverStyle(
 			return
 		}
 		if (has("site-arrow") && parent && state) {
-			const hang = hangOf(parent, state, w)
+			const hang = promptHang ?? hangOf(parent, state, w)
 			if (hang.detached) a.hidden = "1"
 			Object.assign(a, {
 				absolute: "1",

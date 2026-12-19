@@ -5,8 +5,8 @@
 The sliders button in the address bar opens a popover over the page, in the same overlay view as the
 palette: share, copy link, screenshot (to the clipboard and Downloads) and developer tools; the extensions,
 each with a pin that decides whether its button also shows in the address bar (`extensions.json` in the
-profile); and the site's camera, microphone, location, notifications and Apps, opening links in other
-apps on the computer (Ask, Allowed or Blocked per origin, in `site-permissions.json`), sound, Dark Mode,
+profile); and the site's camera, microphone, location, notifications, Apps, opening links in other
+apps on the computer, and Local network (Ask, Allowed or Blocked per origin, in `site-permissions.json`), sound, Dark Mode,
 the engine and zoom. The engine's row, where Chromium and WebKit share the window, is on while the tab's
 page is WebKit's, and a press moves the site and the tab to the other engine; a site kept in WebKit after its
 Widevine failed is taken back to Chromium here, and stays there ([Protected media in
@@ -70,13 +70,33 @@ page keeps the keyboard, and the answers take a click only half a second after a
 click meant for something else cannot answer it. A frame asks for its own origin, and the card names the page it is in; a frame that has
 left the page by the time it is answered is refused. A tab's requests are asked one after another, a
 request from a tab in the background waits until the tab is shown, and a request whose tab closes, sleeps,
-crashes or navigates away is refused. A page that is not a tab (a popup window) or has no origin (`file:`) is refused what is still Ask.
+crashes or navigates away is refused. A Little Arc's page asks the same card over the page, centred under
+its toolbar, while its window is open: its requests are refused when it navigates or the window closes,
+and **Open in Bark** takes any it still waits on to the tab it becomes, which asks them there. A page that
+is neither a tab nor a Little Arc's (a popup window) or has no origin (`file:`) is refused what is still
+Ask.
 Electron can only answer a site's permission _check_ yes or no, so until it is allowed a permission at Ask
 reads as not granted (`Notification.permission` is `"denied"`), and a site has to request it to be asked.
 
 A site that follows a link for another app (`zoommtg:`, `vscode:`, `mailto:`) asks the same way, and the
 card names the app the system would open it in (or the kind of link, when it names none). Allow and Block
-are kept for the origin, whichever app it opens next. Links that run code, open a file or have been used
+are kept for the origin, whichever app it opens next.
+
+A public site that reaches the computer itself (`127.0.0.1`, `localhost`) or a device on its network asks
+for **Local network**, as Chrome asks under Local Network Access. This is how a command line tool's sign-in
+often ends: the tool listens on `127.0.0.1` and the sign-in page sends it the answer with a `fetch` or a
+frame, which Chromium holds until the site is allowed. A plain redirect or form to the tool's address is a
+navigation and needs no permission. WebKit pages do not ask.
+
+Bark's decisions are the only ones kept. Chromium would remember every answer given to its prompt and never
+ask again, so Bark clears what Chromium kept for Local network, and the embargo it puts on a prompt ignored
+often, at startup and after every answer (`forget_chromium_answers` in `native/chromium/src/lifecycle.rs`).
+Chromium checks the local network on each request, so this takes nothing from a page already let through.
+What it kept for Location is cleared only at startup: a page watching the location would stop once its grant
+went, so a change to Location in the site controls reaches Chromium at the next start. Without this, a site
+refused once would stay Blocked in Chromium while Bark still showed Ask.
+
+Links that run code, open a file or have been used
 to attack Windows (`file:`, `javascript:`, `ms-msdt:`, `search-ms:` and the like) never open, and a page
 cannot open a tab on a file, a script, a `data:` page or the browser's own pages either. Everything else a
 site can ask Chromium for is refused without a word, as Chrome refuses what it has no prompt for

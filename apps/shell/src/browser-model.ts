@@ -360,6 +360,12 @@ export interface LittleArcWindow {
 	move: { search: string } | null
 	/** The menu's own view, over the page, made the first time the menu opens. */
 	menu?: View
+	/**
+	 * The permission prompt's own view, over the whole window, made the first time its page asks; and
+	 * whether it is there now, while the page waits on it (`syncLittlePrompts`).
+	 */
+	prompt?: View
+	prompting?: boolean
 }
 
 /**

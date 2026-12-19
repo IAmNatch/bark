@@ -74,6 +74,11 @@ there and comes on screen: the link the Little Arc opened when its redirects end
 sign-in's redirect would mean nothing to the other profile, and otherwise the page shown, as the page moved
 itself on or the person went on from the link (`littleMoveAddress`).
 
+A site in a Little Arc that asks for a permission still at Ask (the camera, the location, the local network)
+is asked in the same card as a tab's, over the page under its toolbar, whose buttons still work; Escape in
+the page dismisses it, and a crash refuses what the page asked ([The permission prompt](site-controls.md)). A command line tool's sign-in, which opens in a Little Arc by default, often
+needs **Local network** to hand the tool its answer on `127.0.0.1`.
+
 A person's click in the page's top frame on a link that asks for a tab in front (target=_blank) loads in the
 Little Arc itself, as does a ⇧-click, and a ⌘-click opens a tab behind in the main window. What a script
 opens (`window.open` for a sign-in, a payment's check, "continue in a new tab") keeps the Little Arc's page,
