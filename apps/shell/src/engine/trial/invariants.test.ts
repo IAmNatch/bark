@@ -117,6 +117,14 @@ describe("readBudgets", () => {
 })
 
 describe("faultLines", () => {
+	it("fails a forced Chromium shutdown even when the process exits with code zero", () => {
+		const lines = [
+			"Chromium's shutdown took over 5000 ms: Bark ends without it",
+			"Chromium's pages did not close as Bark quit: it ends without shutting Chromium down",
+		]
+		expect(faultLines(lines, [])).toEqual(lines)
+	})
+
 	it("finds what Chromium, Bark's logger and a runtime say went wrong, except what is allowed", () => {
 		const lines = [
 			"Find counted 4 matches",

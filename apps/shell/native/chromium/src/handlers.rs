@@ -19,7 +19,7 @@ pub(crate) struct Handlers {
     pub(crate) menus: ContextMenuHandler,
 }
 
-// Developer Tools' client: Chromium's defaults, in a window of its own.
+// A separate client keeps DevTools out of the shell's page lifecycle.
 wrap_client! {
     pub(crate) struct DevToolsClient;
 
@@ -365,6 +365,22 @@ wrap_life_span_handler! {
                 Some(browser) if is_sweeper(self.id) => sweeper_made(self.id, browser.clone()),
                 Some(browser) => made(self.id, browser.clone()),
                 None => {}
+            }
+        }
+
+        // Both ShowDevTools and Chrome's Inspect menu item come through here.
+        #[cfg(target_os = "macos")]
+        fn on_before_dev_tools_popup(
+            &self,
+            browser: Option<&mut Browser>,
+            window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _use_default_window: Option<&mut i32>,
+        ) {
+            if let (Some(info), Some(client)) = (window_info, client) {
+                *client = Some(macos::dev_tools_client(page_of(browser), info));
             }
         }
 

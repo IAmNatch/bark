@@ -14,6 +14,7 @@ final class PageState {
   var navigating: String?
   /// WebKit has the view in a window of its own, for an element shown full screen.
   var fullscreen = false
+  var inspector: PageInspector?
   var watching: NSKeyValueObservation?
   /// Where the shell put the page while it was full screen, for when it is back.
   var frame: NSRect?
@@ -532,7 +533,7 @@ enum WebKitPrivate {
     return target.perform(selector)?.takeUnretainedValue()
   }
 
-  /// Calls a zero-argument private method (`show`) by IMP. Returns whether the selector existed.
+  /// Calls a zero-argument private method (`connect`, `close`) by IMP. Returns whether the selector existed.
   @discardableResult
   static func callVoid(_ target: NSObject, _ name: String) -> Bool {
     let selector = NSSelectorFromString(name)
@@ -598,26 +599,6 @@ enum WebKitPrivate {
 func pagePreferences(_ preferences: WKPreferences) {
   WebKitPrivate.setBool(preferences, "_setDeveloperExtrasEnabled:", true)
   WebKitPrivate.setBool(preferences, "_setAllowsPictureInPictureMediaPlayback:", true)
-}
-
-// MARK: - The inspector
-
-extension Tab {
-  /// Shows WebKit's inspector for the page, in the window, as "Inspect Element" does. WebKit names no
-  /// public way to, so where its own (`_inspector`) is gone the person is told where Safari has it.
-  func openInspector() {
-    if let inspector = WebKitPrivate.object(view, "_inspector") as? NSObject,
-      WebKitPrivate.callVoid(inspector, "show")
-    {
-      return
-    }
-    guard let window = view.window else { return }
-    let alert = NSAlert()
-    alert.messageText = "Inspect this page from Safari"
-    alert.informativeText =
-      "In Safari, turn on Show features for web developers in Settings ▸ Advanced, then choose this page under Develop ▸ \(Foundation.Host.current().localizedName ?? "this Mac") ▸ Bark."
-    alert.beginSheetModal(for: window, completionHandler: nil)
-  }
 }
 
 // MARK: - Page source
@@ -770,8 +751,8 @@ extension Tab {
         view.layer?.cornerRadius = 0
         return
       }
-      squircle(view.layer, radius: self.host.radius)
-      if let frame = self.host.frame { view.frame = frame }
+      squircle(self.surface.layer, radius: self.host.radius)
+      if let frame = self.host.frame { self.surface.frame = frame }
       self.host.frame = nil
       if let window = self.host.window { heldStacks.removeValue(forKey: window)?() }
     }

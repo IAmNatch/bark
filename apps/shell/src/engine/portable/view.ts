@@ -118,6 +118,7 @@ export const makeView = (
 	let audible = false
 	/** An element of the page is full screen, as its host last said (`FullScreen`). */
 	let fullScreen = false
+	let inspecting = false
 	let zoom = 1
 	/** The size of the pages this view shows that are no site's (`zoom.ts`), each made so here alone. */
 	let own = 1
@@ -407,14 +408,13 @@ export const makeView = (
 		capture: capture(),
 		snapshot: capture,
 		devTools: driver === undefined ? Option.none() : Option.some(driver.devTools),
-		// The engine's own inspector, where its host has one (`Transport.features`). Whether it is open is
-		// the inspector's to know: it closes itself.
-		isDevToolsOpen: () => false,
+		// Native Inspect and the pane's close button can both bypass the shell.
+		isDevToolsOpen: () => !closed && inspecting,
 		openDevTools: () => {
 			if (profile !== null || transport.uiDevTools) send({ op: "devtools", id })
 		},
-		inspectElement: () => {
-			if (profile !== null) send({ op: "devtools", id })
+		inspectElement: (x, y) => {
+			if (profile !== null) send({ op: "devtools", id, inspect: { x, y } })
 		},
 		// Native page tools outside the portable host's current capabilities.
 		setBackgroundThrottling: () => {},
@@ -620,6 +620,9 @@ export const makeView = (
 				if (profile === null || fullScreen === event.value) return
 				fullScreen = event.value
 				bus.emit(fullScreen ? PageEvent.EnteredFullScreen() : PageEvent.LeftFullScreen())
+			},
+			Inspector: ({ value }) => {
+				inspecting = value
 			},
 			Maximized: () => {},
 			Resource: () => {},

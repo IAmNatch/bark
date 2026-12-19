@@ -9,6 +9,7 @@ import {
 	ShellCommand,
 } from "@bark/protocol"
 import { Browser } from "../../browser.ts"
+import { headless } from "../../env.ts"
 import { POPUP_GAP } from "../../extension-popup.ts"
 import { POPUP_CHECK_EXTENSION, POPUP_CHECK_SIZE } from "./extension-fixture.ts"
 import {
@@ -295,7 +296,7 @@ export const checkWidevine = Effect.fn("Trial.checkWidevine")(function* (address
 /**
  * A passkey sign-in in Chromium opens Chrome's web-modal passkey dialog in Bark's window without crashing
  * Chromium, and dismisses cleanly when the page aborts it: a page of the check site (`address`) at `localhost`,
- * a secure origin WebAuthn takes as its relying party, asks for a passkey kept on this Mac or a phone (as
+ * a secure origin WebAuthn takes as its relying party, asks for a passkey on this Mac or, when visible, a phone (as
  * Google's "Complete sign-in using your passkey" does), aborts the request after 500 ms, and gets `AbortError`
  * (or `NotAllowedError` if the host has no authenticator) with Chromium still alive. The tab is closed after.
  */
@@ -311,10 +312,13 @@ export const checkPasskeys = Effect.fn("Trial.checkPasskeys")(function* (address
 		Effect.repeat({ schedule: Schedule.spaced(50), until: Boolean }),
 		Effect.timeout("10 seconds"),
 	)
+	// Hybrid discovery can leave a Chromium worker waiting on the macOS Bluetooth prompt
+	// after the page aborts. A headless run has nobody to answer it, even at shutdown.
+	const transports = headless ? ["internal"] : ["internal", "hybrid"]
 	const id = "new Uint8Array(16)"
 	const said = yield* page
 		.run(
-			`(async()=>{const t=performance.now();const c=new AbortController();setTimeout(()=>c.abort(),500);try{await navigator.credentials.get({signal:c.signal,publicKey:{challenge:${id},rpId:"localhost",allowCredentials:[{type:"public-key",id:${id},transports:["internal","hybrid"]}],userVerification:"required",timeout:60000}});return "signed in"}catch(error){return error.name+" after "+Math.round(performance.now()-t)+" ms"}})()`,
+			`(async()=>{const t=performance.now();const c=new AbortController();setTimeout(()=>c.abort(),500);try{await navigator.credentials.get({signal:c.signal,publicKey:{challenge:${id},rpId:"localhost",allowCredentials:[{type:"public-key",id:${id},transports:${JSON.stringify(transports)}}],userVerification:"required",timeout:60000}});return "signed in"}catch(error){return error.name+" after "+Math.round(performance.now()-t)+" ms"}})()`,
 			true,
 		)
 		.pipe(
@@ -455,6 +459,55 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 		)
 			return yield* Effect.die("The check site did not stay where it was: " + page.url())
 	})
+
+	// Every engine docks Developer Tools alongside the page in the same window. A separate
+	// window or a panel covering the page would leave the viewport at its original width.
+	if (!(heading === "Chromium" && process.env.BARK_CEF === "stock")) {
+		// Use a disposable tab. WebKit keeps a closed frontend warm while its page lives.
+		const id = browser.openTab(address, true, "Today")
+		yield* until("the tab to inspect", () => {
+			const fresh = browser.contentsOf(id)
+			return browser.activeTabId() === id && fresh?.url() === address && !fresh.isLoading()
+		})
+		const inspected = browser.contentsOf(id)
+		if (!inspected) return yield* Effect.die("The inspected tab went away")
+		yield* inPage(
+			"the inspected tab to be drawn",
+			inspected,
+			"innerWidth > 0 && !!document.querySelector('h1')",
+		)
+		const full = yield* inspected.run("innerWidth")
+		if (typeof full !== "number") return yield* Effect.die("Missing page width")
+		browser.runUserAction("OpenDevTools", "Ui")
+		yield* inPage("Developer Tools beside the page", inspected, `innerWidth > 0 && innerWidth < ${full}`)
+		yield* until("the tab to report its inspector", () => inspected.isDevToolsOpen())
+		if (browser.activeTabId() !== id || inspected.url() !== address)
+			return yield* Effect.die("Developer Tools replaced the inspected tab")
+		if (click) {
+			yield* inspected.run(
+				`window.addEventListener("pointerdown", e => window.inspectedPress = e.isTrusted, {once:true})`,
+			)
+			// A renderer can still be changing size when the first event arrives.
+			yield* Effect.sync(() => click(inspected, 16, 16)).pipe(
+				Effect.andThen(inspected.run(`window.inspectedPress === true && innerWidth < ${full}`)),
+				Effect.repeat({ schedule: Schedule.spaced(150), until: (felt) => felt === true }),
+				Effect.timeout("10 seconds"),
+			)
+		}
+		inspected.inspectElement(16, 16)
+		yield* inPage(
+			"Inspect Element to keep the panel open",
+			inspected,
+			`innerWidth > 0 && innerWidth < ${full}`,
+		)
+		browser.runUserAction("OpenDevTools", "Ui")
+		yield* inPage("Developer Tools to close", inspected, `innerWidth === ${full}`)
+		yield* until("the tab to release its inspector", () => !inspected.isDevToolsOpen())
+		browser.run(ShellCommand.cases.CloseTab.make({ id }))
+		yield* settled
+		yield* unmoved
+		console.log("Developer Tools shared the page and gave it back its full width")
+	}
 
 	if ((yield* page.run("document.fullscreenEnabled")) !== true)
 		return yield* Effect.die("A page may not show an element full screen")

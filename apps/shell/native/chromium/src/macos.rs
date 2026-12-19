@@ -65,6 +65,8 @@ unsafe extern "C" {
     pub(super) fn bark_chromium_teardown(view: *mut c_void);
     /// A container for a sweeper (`with_target`), in no window, lent as a page's is (`passRetained`).
     pub(super) fn bark_chromium_container() -> *mut c_void;
+    fn bark_chromium_inspector(id: i64, close: extern "C" fn(i64)) -> *mut c_void;
+    fn bark_chromium_inspector_closed(view: *mut c_void);
     /// Shows a page's dialog as a sheet over its window, and gives `done` the answer once (`dialog`).
     pub(super) fn bark_chromium_dialog(
         id: i64,
@@ -401,6 +403,67 @@ pub(super) fn shutdown_work() {
         let pool = objc_autoreleasePoolPush();
         do_message_loop_work();
         objc_autoreleasePoolPop(pool);
+    }
+}
+
+// Stock CEF cannot host a Chrome-style browser in an NSView. Bark's build can, including
+// the DevTools frontend, which is always Chrome style even for an Alloy opener.
+pub(super) fn dev_tools_client(id: Option<i64>, info: &mut WindowInfo) -> Client {
+    extern "C" fn close(id: i64) {
+        let browser = with(|state| state.pages.get(&id).map(|p| p.browser.clone())).flatten();
+        if let Some(host) = browser.and_then(|browser| browser.host()) {
+            host.close_dev_tools();
+            beat();
+        }
+    }
+    let Some(id) = id.filter(|_| tabs::available()) else {
+        return DevToolsClient::new();
+    };
+    // SAFETY: CEF calls on the main thread. Swift retains the parent through OnBeforeClose.
+    let parent = unsafe { bark_chromium_inspector(id, close) };
+    if parent.is_null() {
+        return DevToolsClient::new();
+    }
+    *info = WindowInfo {
+        runtime_style: RuntimeStyle::CHROME,
+        ..View(parent).child()
+    };
+    // Memory Saver keeps an inspected page awake, even when opened from Chrome's menu.
+    emit("Inspector", id, json!({ "value": true }));
+    // Give the view back after CEF finishes closing the inspector, or drops the client
+    // without creating it. A popup inheriting the client must not release its parent's view.
+    let finished = Rc::new(Then::new(move || {
+        // SAFETY: Then runs once on the main queue, balancing Swift's passRetained above.
+        unsafe { bark_chromium_inspector_closed(parent) }
+        emit("Inspector", id, json!({ "value": false }));
+    }));
+    InspectorClient::new(InspectorLifeSpan::new(Rc::new(Cell::new(None)), finished))
+}
+
+wrap_client! {
+    struct InspectorClient { life: LifeSpanHandler }
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(self.life.clone()) }
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(PageKeys::new()) }
+    }
+}
+
+wrap_life_span_handler! {
+    struct InspectorLifeSpan {
+        inspector: Rc<Cell<Option<i32>>>,
+        finished: Rc<Then>,
+    }
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            if self.inspector.get().is_none() {
+                self.inspector.set(browser.map(|b| b.identifier()));
+            }
+        }
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if browser.is_some_and(|b| Some(b.identifier()) == self.inspector.get()) {
+                self.finished.run();
+            }
+        }
     }
 }
 

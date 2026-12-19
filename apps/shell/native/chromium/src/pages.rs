@@ -448,6 +448,11 @@ pub(crate) fn dispose(id: i64, unload: bool) {
             sound::forget(id);
             forget_contexts(id);
             agent::forget(id);
+            // A parked tab can outlive its view for a download. Its inspector should not.
+            #[cfg(target_os = "macos")]
+            if let Some(host) = page.browser.host().filter(|h| h.has_dev_tools() != 0) {
+                host.close_dev_tools();
+            }
             // The windows it opened close with it, as a WebKit page's do.
             popups::close_of(Some(id));
             let key = page.browser.identifier();
@@ -667,15 +672,20 @@ pub(crate) fn page_command(envelope: &Envelope, browser: &Browser) {
                 host.set_audio_muted((*muted).into())
             }
         }
-        Command::DevTools => {
+        Command::DevTools { inspect } => {
             if let Some(host) = host {
+                #[cfg(target_os = "macos")]
+                if inspect.is_none() && tabs::available() && host.has_dev_tools() != 0 {
+                    host.close_dev_tools();
+                    return;
+                }
                 // A client of its own: given none, CEF gives Developer Tools the default one (`default_client`),
                 // which would send it to the shell as a stray tab and close it.
                 host.show_dev_tools(
                     Some(&WindowInfo::default()),
                     Some(&mut DevToolsClient::new()),
                     None,
-                    None,
+                    inspect.map(|(x, y)| Point { x, y }).as_ref(),
                 )
             }
         }

@@ -484,7 +484,7 @@ Natively, CEF runs in Rune's run loop with an external message pump.
   so an agent that replaces it keeps its own answers. An isolated world is kept only for the document it
   was made in. Agent control speaks the same protocol to the page, in the session of the frame it means,
   and hears the page's events while it drives it ([Agents](agents.md#on-the-rune-app)).
-- Titles, Find, zoom, muting, printing, Developer Tools, crashes and links opened in a new tab reach the
+- Titles, Find, zoom, muting, printing, crashes and links opened in a new tab reach the
   shell. A plain link pressed with ⌘ (a tab behind), ⇧⌘ (a tab in front), ⇧ (a window) or the middle
   button (`OnOpenURLFromTab`), and a window the page opens with no size, opens where it was asked, and the
   page stays where it is. A window it opens with a size or `popup` (a sign-in) is made by CEF in a window
@@ -521,6 +521,16 @@ Natively, CEF runs in Rune's run loop with an external message pump.
 What Chromium pages do not do yet, and what the next stages bring, is in
 [Chromium in Rune](rune-chromium.md).
 
+On macOS, **Developer Tools** (⌥⌘I) toggles a pane to the right of the page. **Inspect Element**
+opens the same pane or selects another element in it. Drag the divider to set its width across engines,
+or double-click it to restore automatic sizing. The pane stays with its tab.
+
+Each engine provides its own inspector frontend. Mount it in the host's
+[`InspectorSplit`](../apps/shell/native/macos/Inspector.swift), route the page menu through the same
+dock, and report `Inspector` on open and close so Memory Saver keeps the inspected tab awake.
+The [page checks](../apps/shell/src/engine/trial/pages.ts) exercise this for every engine. The
+development-only stock CEF build lacks support for embedding Chrome's frontend and opens a separate window.
+
 Bark combines the page capabilities with those of the desktop and UI. The same list controls
 the palette, shortcuts and settings. WebKit supplies a page inspector and an
 [automation driver](../apps/shell/src/engine/webkit/devtools.ts), and Chromium
@@ -538,23 +548,24 @@ blurred. Pages, the intro and onboarding stay opaque.
 WebKit has no public API for the following (verified against the macOS 27.3 SDK), which are done by names it keeps to itself. Each is asked
 for through `WebKitPrivate` (`responds(to:)` + typed IMP call) first, so a system update that drops one costs the feature and not a crash, logs once on stderr (which smoke invariants fail on), and can be simulated with `BARK_WEBKIT_DISABLE_PRIVATE=all` (or a comma-separated list of names). `bun run check:webkit-spi` keeps this table and the code in step:
 
-| Private name                                                     | Used for                                                                                       | Without it                                                                                           |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `_setPageMuted:`, `_mediaMutedState`                             | Muting a tab                                                                                   | The page plays whatever the tab says                                                                 |
-| `_isPlayingAudio` (observed)                                     | The tab's sound indicator                                                                      | A playing tab reads as silent                                                                        |
-| `_setDrawsBackground:`                                           | Showing Bark's backdrop under a page that has painted nothing, and clear agent shots           | The page is white until it paints                                                                    |
-| `_removeUserScript:`                                             | Removing one session or blocking script without clearing others                                | Removes all user scripts and re-adds Bark's own                                                      |
-| `_webView:contextMenuDidCreateDownload:`                         | "Download Linked File" in WebKit's menu                                                        | That download has nowhere to go and is dropped                                                       |
-| `_isUserInitiated` (on a navigation action)                      | Telling a person's ⌘-click, or an embedded page's app link, from the page's script             | A script's ⌘-click opens a tab (a few a second at most), and an embedded page may ask to open an app |
-| `_inspector` (`show`), `_setDeveloperExtrasEnabled:`             | Developer Tools, and "Inspect Element" in the page's menu                                      | Bark says to inspect the page from Safari's Develop menu                                             |
-| `_setAllowsPictureInPictureMediaPlayback:`                       | Picture in Picture                                                                             | The video stays in its page                                                                          |
-| `_webProcessIdentifier`                                          | The process a page draws in, to weigh its memory for Memory Saver                              | Memory Saver takes each page to hold 80 MiB                                                          |
-| `_webView:webContentProcessDidTerminateWithReason:`              | Why a page's process went (its memory, its processor, a crash)                                 | Every page's process that went reads as a crash                                                      |
-| `_webView:requestGeolocationPermissionForFrame:decisionHandler:` | Asking about the location before macOS 27, which has a public delegate for it                  | A page is refused the location                                                                       |
-| `_frames:` (`childFrames`, `info`)                               | Agent control targeting child frames (including cross-origin iframes)                          | Agent commands in subframes fail; main-frame commands still work                                     |
-| `_doAfterProcessingAllPendingMouseEvents:`                       | Waiting for WebKit to finish handling an agent's synthetic mouse event                         | Agent mouse commands reply immediately without waiting for IPC completion                            |
-| `_setWindowOcclusionDetectionEnabled:`                           | Keeping offscreen agent windows painting (paired with `inactiveSchedulingPolicy` on macOS 14+) | Offscreen agent screenshots may be throttled                                                         |
-| `_setOverrideDeviceScaleFactor:`                                 | Emulating device pixel ratio (1×/2×/3×) in offscreen agent views                               | Offscreen agent shots render at the host display's backing scale                                     |
+| Private name                                                                         | Used for                                                                                       | Without it                                                                                           |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `_setPageMuted:`, `_mediaMutedState`                                                 | Muting a tab                                                                                   | The page plays whatever the tab says                                                                 |
+| `_isPlayingAudio` (observed)                                                         | The tab's sound indicator                                                                      | A playing tab reads as silent                                                                        |
+| `_setDrawsBackground:`                                                               | Showing Bark's backdrop under a page that has painted nothing, and clear agent shots           | The page is white until it paints                                                                    |
+| `_removeUserScript:`                                                                 | Removing one session or blocking script without clearing others                                | Removes all user scripts and re-adds Bark's own                                                      |
+| `_webView:contextMenuDidCreateDownload:`                                             | "Download Linked File" in WebKit's menu                                                        | That download has nowhere to go and is dropped                                                       |
+| `_isUserInitiated` (on a navigation action)                                          | Telling a person's ⌘-click, or an embedded page's app link, from the page's script             | A script's ⌘-click opens a tab (a few a second at most), and an embedded page may ask to open an app |
+| `_webView:willCloseLocalInspector:`                                                  | Restore the page when WebKit closes its inspector                                              | Bark's own close button and shortcut still restore the page                                          |
+| `_inspector` (`connect`, `inspectorWebView`, `close`), `_setDeveloperExtrasEnabled:` | Developer Tools, and "Inspect Element" in the page's menu                                      | Bark says to inspect the page from Safari's Develop menu                                             |
+| `_setAllowsPictureInPictureMediaPlayback:`                                           | Picture in Picture                                                                             | The video stays in its page                                                                          |
+| `_webProcessIdentifier`                                                              | The process a page draws in, to weigh its memory for Memory Saver                              | Memory Saver takes each page to hold 80 MiB                                                          |
+| `_webView:webContentProcessDidTerminateWithReason:`                                  | Why a page's process went (its memory, its processor, a crash)                                 | Every page's process that went reads as a crash                                                      |
+| `_webView:requestGeolocationPermissionForFrame:decisionHandler:`                     | Asking about the location before macOS 27, which has a public delegate for it                  | A page is refused the location                                                                       |
+| `_frames:` (`childFrames`, `info`)                                                   | Agent control targeting child frames (including cross-origin iframes)                          | Agent commands in subframes fail; main-frame commands still work                                     |
+| `_doAfterProcessingAllPendingMouseEvents:`                                           | Waiting for WebKit to finish handling an agent's synthetic mouse event                         | Agent mouse commands reply immediately without waiting for IPC completion                            |
+| `_setWindowOcclusionDetectionEnabled:`                                               | Keeping offscreen agent windows painting (paired with `inactiveSchedulingPolicy` on macOS 14+) | Offscreen agent screenshots may be throttled                                                         |
+| `_setOverrideDeviceScaleFactor:`                                                     | Emulating device pixel ratio (1×/2×/3×) in offscreen agent views                               | Offscreen agent shots render at the host display's backing scale                                     |
 
 The page menu also reads WebKit's menu items by their identifiers (`WKMenuItemIdentifier…`, both for
 "Open Link/Image/Frame/Media in New Window" and to detect link/image/selection contexts for mod submenus).
@@ -812,8 +823,12 @@ above and move with it, and sets Chrome's Touch ID keychain group to `S6GNBR7Z39
   and `apps/shell/macos/Bark.provisionprofile` is regenerated, `scripts/pack-rune.sh` detects the capability in
   the profile and adds the entitlement automatically.
 
-`bun run dev --smoke` checks (`checkPasskeys`) that a passkey request on `localhost` with `internal` and
-`hybrid` transports opens and aborts cleanly without stopping Chromium.
+`bun run dev --smoke` checks that a local passkey request on `localhost` opens and aborts cleanly.
+A visible run (`--visible`) also offers the phone (`hybrid`) transport. Discovery can leave a Chromium
+worker waiting for the macOS Bluetooth prompt after the page aborts. The
+[Bluetooth patch](../chromium/patches/bluetooth-prompt-shutdown.patch) lets Chromium finish shutdown
+without waiting for that system call. It takes effect when the framework is rebuilt. A run that hits
+Chromium's shutdown watchdog fails the smoke check even if the process returns zero.
 
 ## Test a host
 
