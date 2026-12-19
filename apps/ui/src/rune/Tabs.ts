@@ -60,8 +60,6 @@ export const tabRecipes = {
 	"favorite-select": {
 		height: 44,
 		radius: 12,
-		// A squircle's halo, spread 5 out, squares off at the corners and shows as a box behind the ring.
-		corners: "round",
 		justify: "center",
 		align: "center",
 		background: "field",

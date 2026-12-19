@@ -312,6 +312,11 @@ impl Corner {
         let el = el.radius(self.radius);
         if self.continuous { el.continuous_corners() } else { el }
     }
+
+    /// Cuts the part and its children to these corners, as `overflow: hidden` cuts a rounded box.
+    pub(super) fn clip(self, el: El) -> El {
+        self.on(el).clip_rounded(self.radius)
+    }
 }
 
 impl Item {

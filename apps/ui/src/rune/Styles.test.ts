@@ -401,9 +401,9 @@ it("draws the sidebar's title bar and address as the web's rules do", () => {
 	expect(editing.hover).toBeUndefined()
 	expect(compute(part("split-pane")).attrs).toMatchObject({
 		shadow: "page",
-		corners: "round",
 		radius: "10",
 	})
+	expect(compute(part("split-pane")).attrs.corners).toBeUndefined()
 })
 
 it("draws the top bar on the page's colour, with one card round the bar and the page", () => {
@@ -413,7 +413,6 @@ it("draws the top bar on the page's colour, with one card round the bar and the 
 	const bar = compute(part("top-bar", "header"), app)
 	expect(bar.attrs).toMatchObject({
 		radii: "10 10 0 0",
-		corners: "round",
 		height: "44",
 		fill: "surface",
 		"padding-left": "4",

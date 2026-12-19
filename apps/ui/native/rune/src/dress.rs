@@ -122,13 +122,32 @@ fn over(from: Color, to: Color) -> Color {
 }
 
 impl Item {
+    /// A crisp ring of shadow round a squircle (`box-shadow: 0 0 0 5px`) as a squircle `spread`
+    /// larger, as the web draws it. Rune's shadows keep circular corners, which square off a
+    /// squircle's halo and show as a box behind it.
+    fn halo(&self, layer: &Shadow) -> Option<El> {
+        let spread = layer.spread;
+        let crisp = layer.x == 0. && layer.y == 0. && layer.blur == 0. && spread > 0. && !layer.inset;
+        let radius = self.attrs.get("radius")?.parse::<f32>().ok()?;
+        if !crisp || !self.corner()?.continuous {
+            return None;
+        }
+        let edge = Some(-spread);
+        let ring = col().pin(edge, edge, edge, edge).border(spread, layer.color);
+        let ring = paint::Corner::of(radius + spread, None, false).on(ring);
+        Some(ring.paint_order(-1).inert().a11y_hidden())
+    }
+
     pub(super) fn dressed(&self, tree: &Tree, mut el: El, reduced: bool) -> El {
         let attr = |key: &str| self.attrs.get(key).map(String::as_str);
         let number = |key: &str| attr(key).and_then(|v| v.parse::<f32>().ok());
         if let Some(layers) = attr("shadows") {
             // CSS paints the first layer of the list on top, Rune the last one added.
-            for layer in layers.rsplit(';').filter_map(|layer| shadow(tree, layer)) {
-                el = el.box_shadow(layer);
+            for (i, layer) in layers.rsplit(';').filter_map(|layer| shadow(tree, layer)).enumerate() {
+                el = match self.halo(&layer) {
+                    Some(ring) => el.child(ring.key(format!("halo-{i}"))),
+                    None => el.box_shadow(layer),
+                };
             }
         }
         if let Some(gradient) = attr("linear")
@@ -383,6 +402,22 @@ mod tests {
         let mut tree = Tree::default();
         tree.palette.insert("tile".into(), "#5c2c1412".into());
         tree
+    }
+
+    #[test]
+    fn a_squircles_halo_is_a_squircle_and_a_circles_stays_a_shadow() {
+        let item = |attrs: serde_json::Value| {
+            serde_json::from_value::<Item>(serde_json::json!({"id":1,"tag":"div","children":[],"attrs":attrs}))
+                .unwrap()
+        };
+        let halo = shadow(&tree(), "0 0 0 5 #3478f629").unwrap();
+        // `.favorite.active .favorite-select`: 44 tall, `border-radius: 12px` under the root's squircle.
+        let tile = item(serde_json::json!({"radius":"12","height":"44"}));
+        assert!(tile.halo(&halo).is_some());
+        // A blurred or offset shadow is still Rune's, as is a halo round a circle or a `round` part.
+        assert!(tile.halo(&shadow(&tree(), "0 4 12 -2 #00000020").unwrap()).is_none());
+        assert!(item(serde_json::json!({"radius":"22","height":"44"})).halo(&halo).is_none());
+        assert!(item(serde_json::json!({"radius":"12","corners":"round"})).halo(&halo).is_none());
     }
 
     #[test]

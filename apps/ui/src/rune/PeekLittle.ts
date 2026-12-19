@@ -96,7 +96,6 @@ export function peekLittleStyle(n: Node, a: Attributes, { width: w }: Size, stat
 			"-",
 			"page",
 		)
-		a.corners = "round"
 	}
 	if (n.tag === "kbd" && inside("little-arc-keys")) a.fill = "ink-palette"
 	if (has("icon") && inside("little-arc-toast")) {

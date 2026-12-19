@@ -14,7 +14,7 @@
 //! - `knobGrain`: the opacity of the same noise on a dial's knob.
 //! - `focusFill`, `focusShadows`: a field's fill and its `box-shadow` list (as `shadows` in
 //!   `dress.rs` writes one) while the keyboard is in it.
-use super::{DrawEnv, Id, Item, Tree};
+use super::{DrawEnv, Id, Item, Tree, paint};
 use rune::{Color, El, LineCap, LoopSpec, Path, Pixels, Shadow, Shape, Spring, canvas, col};
 use std::sync::{Mutex, OnceLock};
 
@@ -355,11 +355,10 @@ impl Item {
             && let Some(base) = asked.next().and_then(rgb)
         {
             let noise = noise(tile, base, opacity * env.grain_scale);
+            let corner = self.corner().unwrap_or(paint::Corner::of(0., None, false));
             el = el.child(
-                col()
-                    .key("noise-clip")
-                    .pin(Some(0.), Some(0.), Some(0.), Some(0.))
-                    .clip_rounded(number("radius").unwrap_or(0.))
+                corner
+                    .clip(col().key("noise-clip").pin(Some(0.), Some(0.), Some(0.), Some(0.)))
                     .inert()
                     .a11y_hidden()
                     .child(noise),

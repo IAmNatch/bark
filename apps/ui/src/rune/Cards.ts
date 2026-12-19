@@ -438,7 +438,6 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 					width,
 					height: Math.max(1, h - top - CONTENT_INSET),
 					radius: 10,
-					corners: "round",
 					shadow: "page",
 				},
 				false,

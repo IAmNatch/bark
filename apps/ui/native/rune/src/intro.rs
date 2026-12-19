@@ -804,7 +804,10 @@ fn preview(mut el: El, item: &Item) -> El {
     let text = role("ink-text").unwrap_or(Color::BLACK);
     let hover = role("ink-hover").unwrap_or(Color::WHITE.alpha(0.38));
     let block = |x: f32, y: f32, w: f32, h: f32, r: f32, fill: Color| {
-        col().absolute(x, y).w(w).h(h).radius(r).fill(fill).inert()
+        paint::Corner::of(r, Some(w.min(h)), false)
+            .on(col().absolute(x, y).w(w).h(h))
+            .fill(fill)
+            .inert()
     };
     // The window's padding, then the sidebar's.
     let (left, top, side) = (6. + 4., 6. + 4., 80. - 4. - 8.);

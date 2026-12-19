@@ -1658,7 +1658,7 @@ private func apply(_ cmd: Object) {
   case "visible": view?.isHidden = !value
   case "radius":
     if let tab, tab.holds(radius: cmd.number("value")) { return }
-    view?.layer?.cornerRadius = cmd.number("value")
+    squircle(view?.layer, radius: cmd.number("value"))
   case "mute": tab?.setMuted(value)
   case "background": if let color = cmd["value"] as? String { tab?.setBackground(color) }
   case "popup":

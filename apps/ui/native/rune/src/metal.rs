@@ -1,4 +1,4 @@
-//! The open Favorite's ring of polished metal: a band round the tile in its colour, lit as a
+//! The open Favorite's ring of polished metal: a squircle band round the tile in its colour, lit as a
 //! rounded tube of metal that reflects a conic sweep of that colour turning once every six
 //! seconds. Its two glints bloom, spilling light past the band onto the tile and the sidebar.
 //! The band is an effect slot (`pseudo.rs`, the `metal` attribute) this compositor paints with
@@ -94,6 +94,19 @@ fn decode(x: vec3f) -> vec3f {
     return select(pow((x + 0.055) / 1.055, vec3f(2.4)), x / 12.92, x <= vec3f(0.04045));
 }
 
+// The distance from `q` to a box `half` across each way whose corners are the web's squircle,
+// `border-radius: r` under `corner-shape: squircle`: the superellipse x⁴ + y⁴ = r⁴. Its L4 norm
+// over its gradient's length is the distance near the edge, where the band and its bloom are.
+fn sd_squircle(q: vec2f, half: vec2f, radius: f32) -> f32 {
+    let r = max(min(radius, min(half.x, half.y)), 0.0);
+    let a = abs(q) - half + vec2f(r);
+    let m = max(a, vec2f(0.0));
+    let m2 = m * m;
+    let n = sqrt(sqrt(m2.x * m2.x + m2.y * m2.y));
+    let g = select(1.0, sqrt(m2.x * m2.x * m2.x + m2.y * m2.y * m2.y) / (n * n * n), n > 1e-4);
+    return (n - r) / max(g, 1e-4) + min(max(a.x, a.y), 0.0);
+}
+
 // `color-mix(in srgb, ring p%, other)`, in the sRGB-encoded values CSS mixes.
 fn mixed(ring: vec3f, p: f32, other: f32) -> vec3f {
     return ring * p + vec3f(other * (1.0 - p));
@@ -138,8 +151,8 @@ fn glint(t: f32) -> f32 {
     let q = p - u.rect.xy - half;
     let radius = u.shape.x;
     let width = u.shape.y;
-    let outer = sd_rounded(q, half, vec4f(radius));
-    let inner = sd_rounded(q, half - vec2f(width), vec4f(max(radius - width, 0.0)));
+    let outer = sd_squircle(q, half, radius);
+    let inner = sd_squircle(q, half - vec2f(width), max(radius - width, 0.0));
     // The band between the box's rounded edge and its padding box's, one device pixel soft.
     let band = clamp(0.5 - outer, 0.0, 1.0) * clamp(0.5 + inner, 0.0, 1.0);
     // CSS turns a conic gradient clockwise from straight up, `from` the sheen's angle.
@@ -152,8 +165,8 @@ fn glint(t: f32) -> f32 {
     let lift = sqrt(max(1.0 - s * s, 0.0));
     let e = vec2f(1.0, 0.0);
     let grad = normalize(vec2f(
-        sd_rounded(q + e.xy, half, vec4f(radius)) - sd_rounded(q - e.xy, half, vec4f(radius)),
-        sd_rounded(q + e.yx, half, vec4f(radius)) - sd_rounded(q - e.yx, half, vec4f(radius)),
+        sd_squircle(q + e.xy, half, radius) - sd_squircle(q - e.xy, half, radius),
+        sd_squircle(q + e.yx, half, radius) - sd_squircle(q - e.yx, half, radius),
     ) + vec2f(1e-5));
     let n = normalize(vec3f(grad * s, lift));
     // The tube's curve bends what it reflects: a turn of the sweep either side of the crest.
@@ -576,6 +589,18 @@ mod tests {
             drop: vec![],
         });
         Runtime::new(tree, super::super::view, (320., 240.), Env::new(false, 2.))
+    }
+
+    #[test]
+    fn the_ring_shader_is_valid_wgsl() {
+        let source = format!("{}\n{}", super::CLIP_WGSL, super::SHADER);
+        let module = wgpu::naga::front::wgsl::parse_str(&source).expect("the ring's WGSL parses");
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .expect("the ring's WGSL validates");
     }
 
     #[test]

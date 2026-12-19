@@ -52,7 +52,8 @@ enum FloatingCover {
       // No wider than the box allows, which CGPath requires of its corners.
       self.radius = max(0, min(radius, rect.width / 2, rect.height / 2))
       self.whole = whole
-      path = CGPath(roundedRect: rect, cornerWidth: self.radius, cornerHeight: self.radius, transform: nil)
+      // Rune draws the sidebar's corners as the web's squircle.
+      path = squirclePath(rect, radius: self.radius)
     }
   }
   static var box: Box?
@@ -97,7 +98,7 @@ enum FloatingCover {
     let hole = page.convert(box.rect, from: stack)
     let path = CGMutablePath()
     path.addRect(layer.bounds)
-    path.addRoundedRect(in: hole, cornerWidth: box.radius, cornerHeight: box.radius)
+    path.addPath(squirclePath(hole, radius: box.radius))
     let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
     mask.name = name
     mask.fillRule = .evenOdd
@@ -146,7 +147,7 @@ private final class FloatingShadow: NSView {
     clip.frame = bounds
     let grown = box.rect.insetBy(dx: -5, dy: -5)
     let corner = min(box.radius + 5, grown.width / 2, grown.height / 2)
-    caster.shadowPath = CGPath(roundedRect: grown, cornerWidth: corner, cornerHeight: corner, transform: nil)
+    caster.shadowPath = squirclePath(grown, radius: corner)
     let outside = CGMutablePath()
     outside.addRect(bounds)
     outside.addPath(box.path)

@@ -138,7 +138,6 @@ it("draws a Favorite's tile in its icon's colour, and in the theme's accent with
 	expect(rest.attrs).toMatchObject({
 		height: "44",
 		radius: "12",
-		corners: "round",
 		fill: "ink-field",
 		shadow: "field",
 		hover: "favorite-hover",
