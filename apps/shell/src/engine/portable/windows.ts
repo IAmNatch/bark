@@ -119,6 +119,10 @@ export const portableWindows = Layer.effect(
 						}),
 					show: () => show("show"),
 					showInactive: () => show("showInactive"),
+					hide: () => {
+						visible = false
+						chrome.send({ op: "hide", id })
+					},
 					activate: () => show("show"),
 					focus: () => chrome.send({ op: "focusWindow", id }),
 					close,

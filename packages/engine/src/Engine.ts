@@ -569,6 +569,8 @@ export interface HostWindow {
 	readonly setProgress: (progress: number | "Indeterminate" | null) => void
 	readonly show: () => void
 	readonly showInactive: () => void
+	/** Takes the window off screen, as a quit does while its pages run their `unload`; `show` brings it back. */
+	readonly hide: () => void
 	/**
 	 * Restores, shows and focuses the window, bringing Bark in front of the app that was, as a click on its
 	 * Dock icon does: for a request from outside the window, like the Picture in Picture player's.

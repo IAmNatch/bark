@@ -309,7 +309,7 @@ const chromeCommands = [
 		value: Schema.Boolean,
 	}),
 	Schema.Struct({
-		op: Schema.Literals(["show", "showInactive", "close", "minimize", "maximize", "focusWindow"]),
+		op: Schema.Literals(["show", "showInactive", "hide", "close", "minimize", "maximize", "focusWindow"]),
 		id,
 	}),
 	Schema.Struct({ op: Schema.Literal("clipboard"), id, value: Schema.String }),
