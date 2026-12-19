@@ -21,6 +21,7 @@ chromium	KeyboardHandler.on_key_event	trial checkPageKeptKeys; trial checkPageKe
 chromium	LifeSpanHandler.do_close	trial checkLeavePage; smoke "Popup was a window that kept its opener, told it, and closed from script"	hidden	a tab or a popup closing, window.close()
 chromium	LifeSpanHandler.on_after_created	smoke "The window drew the tab in front, a tab made behind and the one switched back to"	hidden	a page made, in front or behind
 chromium	LifeSpanHandler.on_before_close	trial checkLeavePage	hidden	a page gone, once its unload ran
+chromium	LifeSpanHandler.on_before_dev_tools_popup	trial checkPages	hidden	Developer Tools open beside the page and return its full width on close
 chromium	LifeSpanHandler.on_before_popup	smoke "Popup was a window that kept its opener, told it, and closed from script"; trial checkPages	hidden	window.open and target=_blank: a popup window or a tab (⌘-click needs a visible window)
 chromium	LifeSpanHandler.on_before_popup_aborted	gap: no check has Chromium give up a popup it was making	-	a popup that never came
 chromium	LoadHandler.on_load_error	unit apps/ui/src/page-problem.test.ts::names the errors people meet most in their own words, with Chromium's name for them	unit	a page that failed to load: Bark's problem page
@@ -46,6 +47,7 @@ chromium	AudioHandler.on_audio_stream_started	n/a: not implemented; an AudioHand
 webkit	_webView:contextMenuDidCreateDownload:	gap: no check downloads from a page's menu (Download Linked File)	-	a download started from the page's own menu
 webkit	_webView:requestGeolocationPermissionForFrame:decisionHandler:	gap: no check asks for the location	-	the location before macOS 27
 webkit	_webView:webContentProcessDidTerminateWithReason:	unit apps/shell/src/engine/portable/platform.test.ts::queues work until ready, handles crashes, and never resurrects a closed page	unit	a page's process crashed, was killed or ran out of memory
+webkit	_webView:willCloseLocalInspector:	gap: checkPages closes the inspector through Bark, without asking WebKit to initiate the close	-	the page regains its full width when WebKit closes its inspector
 webkit	download:decideDestinationUsing:URLResponse	trial checkDownloads	hidden	a download starting: where it goes
 webkit	download:didFailWithError:Error	unit apps/shell/src/engine/portable/platform.test.ts::leave nothing behind when the connection drops, and download again on Retry	unit	a download that failed
 webkit	downloadDidFinish	trial checkDownloads	hidden	a download done: whole in Downloads, and Completed in the bucket

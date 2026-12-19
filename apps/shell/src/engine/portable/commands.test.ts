@@ -68,7 +68,10 @@ const commands = {
 	],
 	focus: [{ op: "focus", id: 1 }],
 	print: [{ op: "print", id: 1 }],
-	devtools: [{ op: "devtools", id: 1 }],
+	devtools: [
+		{ op: "devtools", id: 1 },
+		{ op: "devtools", id: 1, inspect: { x: 32, y: 48 } },
+	],
 	dispose: [
 		{ op: "dispose", id: 1 },
 		{ op: "dispose", id: 2, unload: true },

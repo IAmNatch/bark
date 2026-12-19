@@ -32,6 +32,25 @@ final class ChromiumView: NSView {
   }
 }
 
+/// CEF asks for the frontend's parent before creating its native view.
+@_cdecl("bark_chromium_inspector")
+public func chromiumInspector(_ id: Int, _ close: @escaping @convention(c) (Int) -> Void)
+  -> UnsafeMutableRawPointer?
+{
+  guard let view = chromiumViews[id], let page = view.subviews.first,
+    !(page is InspectorSplit), let split = InspectorSplit(page: page, dismiss: { close(id) })
+  else { return nil }
+  return Unmanaged.passRetained(split.tools).toOpaque()
+}
+
+@_cdecl("bark_chromium_inspector_closed")
+public func chromiumInspectorClosed(_ pointer: UnsafeMutableRawPointer) {
+  let tools = Unmanaged<InspectorPane>.fromOpaque(pointer).takeRetainedValue()
+  guard let split = tools.superview as? InspectorSplit,
+    let view = split.superview as? ChromiumView else { return }
+  split.restore { _ = focusPage(view) }
+}
+
 /// Keeps a container made elsewhere in the module (a popup's, `Popups.swift`) under `id`, as a page's is:
 /// its dialogs are sheets over its window.
 func chromiumAdopt(_ id: Int, _ view: ChromiumView) {
@@ -373,7 +392,7 @@ private func chromiumPage(_ cmd: Object, line: Data? = nil) {
 private func focusPage(_ view: ChromiumView) -> Bool {
   guard let window = view.window else { return false }
   func renderer(_ inside: NSView) -> NSView? {
-    for child in inside.subviews {
+    for child in inside.subviews where !(child is InspectorPane) {
       if NSStringFromClass(type(of: child)) == "RenderWidgetHostViewCocoa" { return child }
       if let found = renderer(child) { return found }
     }

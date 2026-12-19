@@ -15,6 +15,7 @@
 {"op":"focus","id":1,"root":"/bark/Chromium","engine":"chromium"}
 {"op":"print","id":1,"root":"/bark/Chromium","engine":"chromium"}
 {"op":"devtools","id":1,"root":"/bark/Chromium","engine":"chromium"}
+{"op":"devtools","id":1,"inspect":{"x":32,"y":48},"root":"/bark/Chromium","engine":"chromium"}
 {"op":"dispose","id":1,"root":"/bark/Chromium","engine":"chromium"}
 {"op":"dispose","id":2,"unload":true,"root":"/bark/Chromium","engine":"chromium"}
 {"op":"tryClose","id":1,"root":"/bark/Chromium","engine":"chromium"}

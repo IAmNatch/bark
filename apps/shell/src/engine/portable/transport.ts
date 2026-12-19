@@ -112,7 +112,13 @@ const viewCommands = [
 	}),
 	/** `fromOrigin` loads the page again from its server, past what the cache holds of it. */
 	Schema.Struct({ op: Schema.Literal("reload"), id, fromOrigin: Schema.optional(Schema.Boolean) }),
-	Schema.Struct({ op: Schema.Literals(["focus", "print", "devtools"]), id }),
+	Schema.Struct({ op: Schema.Literals(["focus", "print"]), id }),
+	/** Inspect a specific element even when the inspector is already open. */
+	Schema.Struct({
+		op: Schema.Literal("devtools"),
+		id,
+		inspect: Schema.optional(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })),
+	}),
 	/**
 	 * The shell let the page go. With `unload`, on a host that can, the page first runs its `beforeunload`
 	 * (answered Leave, never asked) and its `unload`, for a few seconds at most, before it goes; the shell
@@ -528,6 +534,7 @@ export const Event = Schema.TaggedUnion({
 	},
 	Key: { id, active: Schema.Boolean },
 	FullScreen: { id, value: Schema.Boolean },
+	Inspector: { id, value: Schema.Boolean },
 	Maximized: { id },
 	Message: { id, channel: Schema.String, payload: Schema.Unknown },
 	Result: { id, value: Schema.Unknown, error: Schema.optionalKey(Schema.String) },

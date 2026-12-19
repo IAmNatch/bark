@@ -188,10 +188,10 @@ final class PageWebView: WKWebView {
     super.willOpenMenu(menu, with: event)
     if agentClosesMenu(self, menu) { return }
     LinkMenu.shared.customise(menu)
-    menuOpening?(menu)
+    menuOpening?(menu, convert(event.locationInWindow, from: nil))
   }
   /// The page's menu about to open, for its profile's own items (`PageMenus`).
-  var menuOpening: ((NSMenu) -> Void)?
+  var menuOpening: ((NSMenu, NSPoint) -> Void)?
   /// The page came on screen, where what it waited to say can be shown (`PageDialogs`).
   var shown: (() -> Void)?
   override func viewDidMoveToWindow() {
@@ -374,7 +374,8 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
       if let self { engineLine.emit("Focus", self.id) }
     }
     page.shown = { [weak self] in self?.popups.dialogs.advance() }
-    page.menuOpening = { [weak self] menu in
+    page.menuOpening = { [weak self] menu, point in
+      self?.routeInspector(menu, at: point)
       if let self { PageMenus.shared.customise(menu, page: self.id, profile: profile) }
     }
     watchFullscreen()
@@ -544,6 +545,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     engineLine.emit("SecurityKey", id, ["serial": keySerial, "origin": origin, "request": request])
   }
   func dispose() {
+    closeInspector()
     answerKey()
     view.configuration.userContentController.removeScriptMessageHandler(
       forName: "barkMedia", contentWorld: .page)
@@ -1654,11 +1656,11 @@ private func apply(_ cmd: Object) {
     }
   case "bounds":
     if let tab, tab.holds(frame: cmd.rect) { return }
-    view?.frame = cmd.rect
-  case "visible": view?.isHidden = !value
+    (tab?.surface ?? view)?.frame = cmd.rect
+  case "visible": (tab?.surface ?? view)?.isHidden = !value
   case "radius":
     if let tab, tab.holds(radius: cmd.number("value")) { return }
-    squircle(view?.layer, radius: cmd.number("value"))
+    squircle((tab?.surface ?? view)?.layer, radius: cmd.number("value"))
   case "mute": tab?.setMuted(value)
   case "background": if let color = cmd["value"] as? String { tab?.setBackground(color) }
   case "popup":
@@ -1666,7 +1668,8 @@ private func apply(_ cmd: Object) {
       tab.popups.open(url, beside: tab.view)
     }
   case "credentials", "trust", "external", "permission", "navigating": _ = answerPage(op, cmd)
-  case "devtools": tab?.openInspector()
+  case "devtools":
+    tab?.openInspector(at: (cmd["inspect"] as? Object).map { NSPoint(x: $0.number("x"), y: $0.number("y")) })
   case "pageMenu": if let profile { PageMenus.shared.set(profile, cmd) }
   case "agent": agentRequest(id, cmd, serial)
   case "testClick": tab?.testClick(cmd)
@@ -1737,8 +1740,8 @@ let isolatedWorld = WKContentWorld.world(name: "bark-isolated")
 public struct WebKitPages: PageHost {
   public func processIds() -> Set<Int> { Set(pages.values.compactMap { webProcessId($0.view) }) }
   public init(line: EngineLine) { engineLine = line }
-  public func view(_ id: Int) -> NSView? { pageView(id) }
-  public func isPage(_ view: NSView) -> Bool { view is WKWebView }
+  public func view(_ id: Int) -> NSView? { pages[id]?.surface ?? pageView(id) }
+  public func isPage(_ view: NSView) -> Bool { view is WKWebView || view is InspectorSplit }
   public func receive(_ command: Object) { apply(command) }
   public func deferStack(_ window: Int, pages: [Int], resume: @escaping () -> Void) -> Bool {
     holdsStack(window, pages, resume)
@@ -1751,7 +1754,7 @@ public struct WebKitPages: PageHost {
     return true
   }
   public func captureView(_ view: NSView, done: @escaping (CGImage?) -> Void) -> Bool {
-    guard let webView = view as? WKWebView else { return false }
+    guard let webView = ((view as? InspectorSplit)?.arrangedSubviews.first ?? view) as? WKWebView else { return false }
     webView.takeSnapshot(with: WKSnapshotConfiguration()) { image, _ in
       done(image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
     }

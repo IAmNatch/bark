@@ -23,6 +23,11 @@ final class PagePopups: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowDe
   let dialogs = PageDialogs()
   init(_ id: Int) { self.id = id }
 
+  @objc(_webView:willCloseLocalInspector:)
+  func willCloseInspector(_ view: WKWebView, inspector: NSObject) {
+    if let tab = pages[id], tab.view === view { tab.inspectorClosed() }
+  }
+
   func webView(
     _ view: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
     for action: WKNavigationAction, windowFeatures features: WKWindowFeatures

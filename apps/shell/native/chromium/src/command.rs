@@ -54,7 +54,9 @@ pub(crate) enum Command {
     },
     Focus,
     Print,
-    DevTools,
+    DevTools {
+        inspect: Option<(i32, i32)>,
+    },
     TryClose,
     Dispose {
         unload: bool,
@@ -390,7 +392,19 @@ fn command(op: &str, f: &Fields) -> Read<Command> {
         },
         "focus" => Command::Focus,
         "print" => Command::Print,
-        "devtools" => Command::DevTools,
+        "devtools" => Command::DevTools {
+            inspect: if f.get("inspect").is_some() {
+                let point = Fields {
+                    map: f.object("inspect")?,
+                };
+                Some((
+                    point.number("x")?.round() as i32,
+                    point.number("y")?.round() as i32,
+                ))
+            } else {
+                None
+            },
+        },
         "tryClose" => Command::TryClose,
         "dispose" => Command::Dispose {
             unload: f.flag("unload")?,

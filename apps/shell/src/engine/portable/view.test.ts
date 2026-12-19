@@ -217,10 +217,24 @@ describe("A portable view's scripts", () => {
 				{ op: "script", id: 1, code: "(() => 1)()", world: undefined, gesture: true },
 				{ op: "script", id: 1, code: "let a = 1;", world: undefined },
 			])
-			view.view.page.openDevTools()
-			expect(memory.commands.at(-1)).toEqual({ op: "devtools", id: 1 })
 			view.view.page.close()
 		}).pipe(Effect.runPromise))
+})
+
+it("distinguishes toggling Developer Tools from inspecting a point on the page", () => {
+	const { page, sent, hear } = opened()
+	page.openDevTools()
+	expect(page.isDevToolsOpen()).toBe(false)
+	hear({ _tag: "Inspector", id: 1, value: true })
+	page.inspectElement(32, 48)
+	expect(page.isDevToolsOpen()).toBe(true)
+	hear({ _tag: "Inspector", id: 1, value: false })
+	expect(page.isDevToolsOpen()).toBe(false)
+	expect(sent("devtools")).toEqual([
+		{ op: "devtools", id: 1 },
+		{ op: "devtools", id: 1, inspect: { x: 32, y: 48 } },
+	])
+	page.close()
 })
 
 describe("A portable view's icon", () => {

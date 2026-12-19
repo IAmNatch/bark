@@ -107,6 +107,7 @@ export const watchLateness = (everyMs = 100) =>
  * not one.
  */
 const FAULTS: ReadonlyArray<RegExp> = [
+	/^Chromium's (?:shutdown took over |pages did not close as Bark quit)/,
 	/:(ERROR|FATAL):/,
 	/^\[[\d:.]+\] (ERROR|FATAL) \(/,
 	/^(?:\w*Error|error|Fatal error|fault):/,
