@@ -11,6 +11,7 @@
 //! tile's memory, not a poster's. One that moves is stilled on its first frame, as in a
 //! browser's tab strip: a row of spinning icons would redraw the sidebar for ever.
 use super::contract::cls;
+use super::paint::Corner;
 use super::{HashMap, Id, Item};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageFormat, RgbaImage};
@@ -373,8 +374,8 @@ pub(super) fn element(item: &Item, image: &Image) -> El {
     {
         let [left, wide, tall] = topped([w as f32, h as f32], part.map(|side| side / DENSITY));
         let radius = item.attrs.get("radius").and_then(|v| v.parse::<f32>().ok());
-        return col()
-            .clip_rounded(radius.unwrap_or(0.))
+        return Corner::of(radius.unwrap_or(0.), None, item.round())
+            .clip(col())
             .child(col().absolute(left, 0.).w(wide).h(tall).pixels(image.pixels()));
     }
     let fit = if cover {
@@ -389,7 +390,7 @@ pub(super) fn element(item: &Item, image: &Image) -> El {
         // reaches the part's corners. Rune rounds the picture itself, so one that is not the
         // part's shape is drawn square inside a box cut to the corners.
         (Some([w, h]), Some(radius)) if !cover && w != h && radius > 0. => {
-            col().clip_rounded(radius).child(picture.w_full().h_full())
+            Corner::of(radius, None, item.round()).clip(col()).child(picture.w_full().h_full())
         }
         _ => picture,
     }

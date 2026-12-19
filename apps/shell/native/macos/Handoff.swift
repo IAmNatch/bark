@@ -289,7 +289,7 @@ public enum Handoff {
       guard !rect.isEmpty else { return nil }
       let mask = (view.layer?.mask as? CAShapeLayer)?.path
       return PageLayer(
-        rect: rect, cornerRadius: view.layer?.cornerRadius ?? 0, maskPath: mask, view: view, image: nil)
+        rect: rect, cornerRadius: squircleRadius(view.layer), maskPath: mask, view: view, image: nil)
     }
     var uiImage: CGImage?
     var pending = 1 + layers.count
@@ -383,8 +383,7 @@ public enum Handoff {
       guard let image = page.image else { continue }
       context.saveGState()
       if page.cornerRadius > 0 {
-        let r = min(page.cornerRadius, page.rect.width / 2, page.rect.height / 2)
-        context.addPath(CGPath(roundedRect: page.rect, cornerWidth: r, cornerHeight: r, transform: nil))
+        context.addPath(squirclePath(page.rect, radius: page.cornerRadius))
         context.clip()
       }
       if let mask = page.maskPath {

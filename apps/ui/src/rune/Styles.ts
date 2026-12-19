@@ -98,7 +98,7 @@ export interface ShellStyle extends Omit<Style, "background" | "foreground"> {
 	hoverForeground?: Color | ShellRole
 	/** A radius for each corner, from the top left clockwise, where they differ. */
 	radii?: readonly [number, number, number, number]
-	/** `round` keeps circular arcs (CSS `corner-shape: round`), to sit flush with a page's own corners. */
+	/** `round` keeps circular arcs (CSS `corner-shape: round`) where every other corner is a squircle. */
 	corners?: "round"
 	/** `true` is `card`. */
 	shadow?: boolean | Elevation
@@ -200,7 +200,6 @@ const recipes = new Map<string, ShellStyle>(
 			height: TOP_BAR_HEIGHT + 10,
 			windowDrag: true,
 			radii: [10, 10, 0, 0],
-			corners: "round",
 		},
 		"top-bar-end": strip,
 		extensions: { layout: "row", gap: 5 },
@@ -596,7 +595,6 @@ const RECIPES: ReadonlyArray<Rule<StylePart, Recipe>> = [
 	}),
 	// `.split-pane`: a page with no bar over it floats on the theme by itself. Under the top
 	// bar one card frames both (`card`, below), and each pane of a split frames itself (`Host`).
-	recipe(".split-pane", { corners: "round" }),
 	recipe(".split-pane", { shadow: "page" }, sidebar),
 	recipe(".address-site", { inset: [0, 4, 0, 12] }, sidebar),
 	recipe(".address-actions:not(.open)", { reveal: true }, top),

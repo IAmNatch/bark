@@ -770,7 +770,7 @@ extension Tab {
         view.layer?.cornerRadius = 0
         return
       }
-      view.layer?.cornerRadius = self.host.radius
+      squircle(view.layer, radius: self.host.radius)
       if let frame = self.host.frame { view.frame = frame }
       self.host.frame = nil
       if let window = self.host.window { heldStacks.removeValue(forKey: window)?() }

@@ -250,11 +250,11 @@ fn card([top, right, bottom, radius]: [f32; 4], left: f32, dark: bool) -> El {
     let frame = col()
         .key("card")
         .pin(Some(left), Some(top), Some(right), Some(bottom))
-        .radius(radius)
         .fill(paint::CLEAR)
         .inert()
         .a11y_hidden();
-    paint::elevate(frame, "page", dark, &|_| None)
+    // The page's own corners are the same squircle (`squircle` in `Host.swift`).
+    paint::elevate(paint::Corner::of(radius, None, false).on(frame), "page", dark, &|_| None)
 }
 
 pub(super) fn decorate(mut el: El, item: &Item, tree: &Tree, env: DrawEnv) -> El {

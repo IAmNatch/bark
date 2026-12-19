@@ -229,3 +229,46 @@ public func bgraPixels(_ image: CGImage, width: Int, height: Int) -> Data? {
   }
   return drawn ? bytes : nil
 }
+
+// MARK: - Squircle corners
+
+/// The share of a CSS `border-radius` that Core Animation's continuous corner takes to follow the web's
+/// `corner-shape: squircle`, the superellipse x⁴ + y⁴ = r⁴ (`SQUIRCLE` in `apps/ui/native/rune/src/paint.rs`).
+public let squircleShare: CGFloat = 0.56
+
+/// Rounds `layer` as the web rounds a box with `border-radius: radius` under `corner-shape: squircle`.
+public func squircle(_ layer: CALayer?, radius: CGFloat) {
+  guard let layer else { return }
+  layer.cornerCurve = .continuous
+  layer.cornerRadius = radius * squircleShare
+}
+
+/// The CSS `border-radius` a layer rounded by `squircle` was given.
+public func squircleRadius(_ layer: CALayer?) -> CGFloat {
+  guard let layer else { return 0 }
+  return layer.cornerCurve == .continuous ? layer.cornerRadius / squircleShare : layer.cornerRadius
+}
+
+/// `rect` with `border-radius: radius` under `corner-shape: squircle`, each corner the superellipse
+/// itself: for a mask, a hole or a shadow that has to meet a squircle's edge.
+public func squirclePath(_ rect: CGRect, radius: CGFloat) -> CGPath {
+  let r = max(0, min(radius, rect.width / 2, rect.height / 2))
+  guard r > 0 else { return CGPath(rect: rect, transform: nil) }
+  let centres = [
+    CGPoint(x: rect.maxX - r, y: rect.maxY - r), CGPoint(x: rect.minX + r, y: rect.maxY - r),
+    CGPoint(x: rect.minX + r, y: rect.minY + r), CGPoint(x: rect.maxX - r, y: rect.minY + r),
+  ]
+  // |x|⁴ + |y|⁴ = 1 is (sgn·√|cos t|, sgn·√|sin t|).
+  let lobe = { (v: CGFloat) in v < 0 ? -(-v).squareRoot() : v.squareRoot() }
+  let steps = 24
+  let path = CGMutablePath()
+  for (quarter, centre) in centres.enumerated() {
+    for step in 0...steps {
+      let t = (CGFloat(quarter) + CGFloat(step) / CGFloat(steps)) * .pi / 2
+      let point = CGPoint(x: centre.x + r * lobe(cos(t)), y: centre.y + r * lobe(sin(t)))
+      if quarter == 0 && step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+    }
+  }
+  path.closeSubpath()
+  return path
+}

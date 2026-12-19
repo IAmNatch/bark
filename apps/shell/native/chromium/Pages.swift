@@ -325,7 +325,7 @@ private func chromiumPage(_ cmd: Object, line: Data? = nil) {
   case "testMove":
     if let view { testMove(view, cmd) }
   case "radius":
-    view?.layer?.cornerRadius = cmd.number("value")
+    squircle(view?.layer, radius: cmd.number("value"))
     view?.layer?.masksToBounds = true
   case "focus":
     guard let view else { return }

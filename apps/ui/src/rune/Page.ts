@@ -49,13 +49,12 @@ export const pageRecipes = {
 	"empty-search-label": { expand: true },
 	"empty-reopen-label": { expand: true },
 	"empty-search-keys": { layout: "row", gap: 3 },
-	"page-waking": { expand: true, radius: 10, corners: "round" },
+	"page-waking": { expand: true, radius: 10 },
 	"page-waking-line": { height: 2 },
 	"page-problem": {
 		expand: true,
 		padding: 24,
 		radius: 10,
-		corners: "round",
 		justify: "center",
 		align: "center",
 		gap: 8,
@@ -86,10 +85,7 @@ export const stylePage = ({ tag, has, inside, top }: Part, recipe: Recipe) => {
 		recipe.height = SPLIT_GAP
 	}
 	// With no page-coloured bar over it the start page is a card of its own, framed on the theme.
-	if (has("empty-page")) {
-		recipe.corners = "round"
-		if (!top) recipe.shadow = "page"
-	}
+	if (has("empty-page") && !top) recipe.shadow = "page"
 	if (tag === "kbd" && inside("empty-search-keys"))
 		Object.assign(recipe, {
 			height: 20,
