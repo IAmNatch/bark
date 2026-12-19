@@ -16,7 +16,7 @@ import {
 } from "@bark/protocol"
 import type { View } from "@effect/ui"
 import { Match } from "effect"
-import { Dragged, DropSlot, slotOnPinnedTab } from "../pinned.ts"
+import { Dragged, DropSlot, type DropTarget } from "../pinned.ts"
 import { makeRowCache } from "../row-cache.ts"
 import { TAB_DRAG } from "../SplitDrop.ts"
 import { titleOf } from "../tabs.ts"
@@ -34,7 +34,7 @@ import {
 import { AppMessage, FOLDER_DRAG, type H, SHARED_DRAG, TabNameInput } from "./def.ts"
 
 /** What a drop of the sidebar's own drag on `slot` says: the tab or folder it carries, landing there. */
-export const droppedOn = (data: Readonly<Record<string, string>>, slot: DropSlot) => {
+export const droppedOn = (data: Readonly<Record<string, string>>, slot: DropTarget) => {
 	const tab =
 		data[TAB_DRAG] ?? (slot._tag === "Zone" && slot.zone === "Favorite" ? data[SHARED_DRAG] : undefined)
 	const folder = data[FOLDER_DRAG]
@@ -132,7 +132,6 @@ export interface Pane {
 	readonly activeTabId: TabId | null
 	readonly shownTabId: TabId | null
 	readonly dropSlot: DropSlot | null
-	readonly dragging: Dragged | null
 	readonly renaming: FolderId | null
 	readonly folderName: string | null
 	readonly renamingTab: TabId | null
@@ -143,15 +142,13 @@ export interface Pane {
 	readonly picks: ReadonlyArray<TabId>
 	readonly lifted: ReadonlyArray<TabId>
 	readonly folded?: boolean
-	readonly folds: boolean
 	readonly hoveredFolder: FolderId | null
 	readonly openedBehind: TabId | null
 }
 
 const drivenOf = (pane: Pane, tab: Tab) => pane.driving.includes(tab.id)
 
-const rowDeps = (tab: Tab, pane: Pane, drop: DropState, index: number) => [
-	index,
+const rowDeps = (tab: Tab, pane: Pane, drop: DropState) => [
 	tab.id === pane.activeTabId,
 	pane.picks.includes(tab.id),
 	pane.lifted.includes(tab.id),
@@ -172,7 +169,7 @@ const keptPinned = makeRowCache<Row>()
 
 export const FavoriteTile = (h: H, tab: Tab, index: number, count: number, pane: Pane) => {
 	const drop = dropEdgeOf(pane.dropSlot, "Favorite", index, index === count - 1)
-	return keptFavorites(tab.id, tab, rowDeps(tab, pane, drop, index), () =>
+	return keptFavorites(tab.id, tab, [index, ...rowDeps(tab, pane, drop)], () =>
 		FavoriteTileOf(h, tab, index, pane, drop),
 	)
 }
@@ -248,11 +245,7 @@ const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, dropEdge: Dro
 
 const TabRow = (h: H, tab: Tab, index: number, count: number, pane: Pane) => {
 	const drop = dropEdgeOf(pane.dropSlot, "Today", index, index === count - 1)
-	return keptToday(tab.id, tab, rowDeps(tab, pane, drop, index), () =>
-		TabRowOf(h, tab, pane, drop, (box) =>
-			DropSlot.cases.Zone.make({ zone: "Today", index: slotIndex(box, index, "y") }),
-		),
-	)
+	return keptToday(tab.id, tab, rowDeps(tab, pane, drop), () => TabRowOf(h, tab, pane, drop))
 }
 
 export const PinnedTabRow = (
@@ -268,29 +261,15 @@ export const PinnedTabRow = (
 		onto === undefined
 			? pinnedDropState(pane.dropSlot, folder, index, index === count - 1, tab.id)
 			: "none"
-	const folds = pane.folds
-	const deps = [
-		...rowDeps(tab, pane, drop, index),
-		folder,
-		pane.dragging,
-		folds,
-		onto && JSON.stringify(onto),
-	]
-	return keptPinned(tab.id, tab, deps, () =>
-		TabRowOf(
-			h,
-			tab,
-			pane,
-			drop,
-			(box) => onto ?? slotOnPinnedTab(tab, folder, index, fractionOf(box), pane.dragging, folds),
-		),
-	)
+	const deps = [...rowDeps(tab, pane, drop), pane.folded, onto && JSON.stringify(onto)]
+	return keptPinned(tab.id, tab, deps, () => TabRowOf(h, tab, pane, drop, onto))
 }
 
 const closeOf = (tab: Tab, active: boolean): "Keep" | "Archive" | "Close" =>
 	tab.zone !== "Pinned" ? "Close" : active || tab.away ? "Keep" : "Archive"
 
-const TabRowOf = (h: H, tab: Tab, pane: Pane, dropState: DropState, slotAt: (box: Box) => DropSlot): Row => {
+const TabRowOf = (h: H, tab: Tab, pane: Pane, dropState: DropState, onto?: DropSlot): Row => {
+	const slotAt = (box: Box): DropTarget => onto ?? { _tag: "Row", id: tab.id, fraction: fractionOf(box) }
 	const current = tab.id === pane.shownTabId
 	const pin = tab.zone === "Pinned" && tab.away ? tab.pin : null
 	const renaming = pane.renamingTab === tab.id

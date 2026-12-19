@@ -68,6 +68,40 @@ it("patches only the changed rows and keeps presses bound across moves and remov
 		])
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
 
+it("updates a page title and its fallback letter without replacing the row or fetching its icon again", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		yield* mountShell((patch) => Queue.offerUnsafe(patches, patch))
+		yield* Queue.take(patches)
+		const state = sidebar(2)
+		const favicon = "bark-icon://0123456789abcdef0123"
+		const title = (title: string) =>
+			shell.state(
+				withSelection(
+					{
+						...state,
+						tabs: [state.tabs[0]!, { ...state.tabs[1]!, title, favicon }],
+					},
+					"0",
+				),
+			)
+		yield* title("News")
+		const first = yield* Queue.take(patches)
+		const picture = first.put.find((item) => item.attrs.src === favicon)!
+		const text = first.put.find((item) => item.text === "News")!
+		const button = first.put.find((item) => item.attrs.label === "News")!
+		yield* title("Breaking news")
+		const next = yield* Queue.take(patches)
+		expect(next.drop).toEqual([])
+		expect(next.put.find((item) => item.id === text.id)?.text).toBe("Breaking news")
+		expect(next.put.find((item) => item.id === button.id)?.attrs.label).toBe("Breaking news")
+		expect(next.put.find((item) => item.id === picture.id)?.attrs).toMatchObject({
+			src: favicon,
+			monogram: "B",
+		})
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
 it("tells the tab list to glide when the tabs' arrangement changes, and for nothing else", () =>
 	Effect.gen(function* () {
 		const shell = yield* TestShell
@@ -413,6 +447,31 @@ it("keeps paint changes at the root and rejects late presses inside a hidden sid
 		yield* Queue.take(patches)
 		expect(press({ id: button.id, kind: "click" })).toBe(true)
 		expect(shell.sent).toEqual([{ _tag: "SelectTab", id: state.tabs[1]!.id, pressed: true }])
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
+it("updates the active Favorite's inset shadow in both directions when only the scheme changes", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+		yield* Queue.take(patches)
+		const base = sidebar(2)
+		const state = withSelection(
+			{
+				...base,
+				tabs: [{ ...base.tabs[0]!, zone: "Favorite" }, base.tabs[1]!],
+			},
+			"0",
+		)
+		yield* shell.state(state)
+		const tile = (yield* Queue.take(patches)).put.find((item) => item.attrs.class === "favorite-select")!
+		expect(tile.attrs.shadows).toContain("#ffffffb3 inset")
+		yield* shell.state({ ...state, appearance: "Dark" })
+		const dark = yield* Queue.take(patches)
+		expect(dark.put.find((item) => item.id === tile.id)?.attrs.shadows).toContain("#ffffff29 inset")
+		yield* shell.state(state)
+		const light = yield* Queue.take(patches)
+		expect(light.put.find((item) => item.id === tile.id)?.attrs.shadows).toBe(tile.attrs.shadows)
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
 
 it("only changes grain during a drag and refreshes the ink when the scheme changes with it", () =>

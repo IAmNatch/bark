@@ -1,9 +1,10 @@
 import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
-import { TestHost } from "@effect/ui/testing"
+import { Locator, TestHost } from "@effect/ui/testing"
 import { Effect } from "effect"
 import { runPlay } from "./test-play.ts"
 import { expect, it } from "vitest"
 import { App } from "./App.ts"
+import { TAB_DRAG } from "./SplitDrop.ts"
 import { TestShell } from "./test-shell.ts"
 import { sidebar, selected } from "./rune/fixture.ts"
 
@@ -63,3 +64,34 @@ it("draws the New Tab row as the open one while ⌘T's bar is open, and gives th
 			yield* play.expect(open).toHaveAttribute("aria-current", "page")
 		}),
 	))
+
+for (const zone of ["Today", "Pinned"] as const) {
+	it(`drops after a shifted ${zone} row using its new position`, () =>
+		runPlay(
+			Effect.gen(function* () {
+				const shell = yield* TestShell
+				const play = yield* HtmlPlay.make(App, {})
+				const state = sidebar(4)
+				const tabs = state.tabs.map((tab) => ({ ...tab, zone }))
+				const [source, target, shifted, last] = tabs
+				const button = HtmlLocator.role("button", { name: target!.title })
+				yield* shell.state(selected({ ...state, tabs }, source!.id))
+				yield* TestHost.settle
+				yield* play.expect(button).toExist()
+				// Moving a sibling leaves the target's drawing untouched.
+				yield* shell.state(
+					selected({ ...state, tabs: [source!, shifted!, target!, last!] }, source!.id),
+				)
+				yield* TestHost.settle
+				yield* play.fire(button, "dragover", { height: 40, y: 38 })
+				yield* play.expect(Locator.attr("data-tab", last!.id)).toHaveAttribute("class", /drop-before/)
+				yield* play.drop(button, { data: { [TAB_DRAG]: source!.id }, height: 40, y: 38 })
+				yield* TestHost.settle
+				expect(shell.sent).toContainEqual(
+					zone === "Today"
+						? { _tag: "MoveTab", id: source!.id, zone, index: 2 }
+						: { _tag: "MovePinnedTab", id: source!.id, folder: null, index: 2 },
+				)
+			}),
+		))
+}

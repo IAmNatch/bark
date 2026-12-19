@@ -283,6 +283,8 @@ export const runeHost = (
 	const dirty = new Set<Node>()
 	const detached = new Set<Node>()
 	const geometry = new Set<Node>()
+	const tabLists = new Set<Node>()
+	const schemeDependent = new Set<Node>()
 	let width: number | undefined
 	const live = new Map<number, Node>()
 	// The parts ARIA names by DOM id (`aria-labelledby`, `aria-activedescendant`), and those that
@@ -438,14 +440,23 @@ export const runeHost = (
 		appearance = state?.appearance
 		const next = fresh ? styleEnvironment(state) : environment
 		if (fresh && !Equal.equals(next, environment)) {
+			if (
+				next.light !== environment.light &&
+				Equal.equals({ ...environment, light: next.light }, next)
+			) {
+				for (const node of schemeDependent) dirty.add(node)
+			} else {
+				compute = compileStyles(next)
+				dirty.add(root)
+			}
 			environment = next
-			compute = compileStyles(next)
-			dirty.add(root)
 		}
 		const drop: number[] = []
 		const forget = (node: Node) => {
 			dirty.delete(node)
 			geometry.delete(node)
+			tabLists.delete(node)
+			schemeDependent.delete(node)
 			if (node === track) {
 				track = undefined
 				slide = undefined
@@ -484,9 +495,11 @@ export const runeHost = (
 					})
 				all(node)
 			}
-			const style = compute(node, node.parent?.style)
+			const style = compute(node, node.parent?.style, environment.light)
 			if (style !== node.style) {
 				node.style = style
+				if (style.light !== undefined) schemeDependent.add(node)
+				else schemeDependent.delete(node)
 				node.children.forEach((child) => dirty.add(child))
 			}
 			live.set(node.id, node)
@@ -515,8 +528,10 @@ export const runeHost = (
 					if (slide.settle) Object.assign(item.attrs, { settle: "1" })
 				}
 			}
-			if (glide !== undefined && node.has(NativeClass.tabScroll))
-				Object.assign(item.attrs, { glide: String(glide) })
+			if (node.has(NativeClass.tabScroll)) {
+				tabLists.add(node)
+				if (glide !== undefined) Object.assign(item.attrs, { glide: String(glide) })
+			} else tabLists.delete(node)
 			if (
 				node.has(NativeClass.app) ||
 				node.has(NativeClass.littleArc) ||
@@ -602,7 +617,9 @@ export const runeHost = (
 		runsMounts: false,
 		createElement: (tag) => new Node(serial++, tag),
 		createText: (value) => new Node(serial++, "text", value),
+		// Tessera drawings can restate all their attributes and text when just one prop changes.
 		setText(node, value) {
+			if (node.text === value) return
 			node.text = value
 			dirty.add(node)
 			renamed(node.parent)
@@ -615,6 +632,7 @@ export const runeHost = (
 		},
 		setAttr(node, name, value) {
 			if (name === "style") throw new Error("Unexpected web style in Rune")
+			if (node.attrs.get(name) === value) return
 			if (value === undefined) node.attrs.delete(name)
 			else node.attrs.set(name, value)
 			dirty.add(node)
@@ -662,7 +680,7 @@ export const runeHost = (
 		viewTransition(update, types) {
 			if (types.includes("tabs")) {
 				glide = ++glides
-				for (const node of live.values()) if (node.has(NativeClass.tabScroll)) dirty.add(node)
+				for (const list of tabLists) dirty.add(list)
 			}
 			update()
 		},

@@ -367,6 +367,8 @@ interface Element {
 	readonly attrs: ReadonlyMap<string, string>
 }
 interface Computed {
+	/** Only rules that read the scheme need a fresh style when it changes. */
+	readonly light?: boolean
 	/** Its tag, which a rule for the parts in it reads (`button > text`). The root has none. */
 	tag?: string
 	/** The part it is (`part.ts`), if a component declared one. */
@@ -810,7 +812,7 @@ export const compileStyles = ({
 	const root: Computed = { attrs: {}, classes: [], bar: false, inherited: [] }
 	const env: StyleEnvironment = { top, hidden, lights, square, inset: square ? 0 : CONTENT_INSET }
 	const cache = new WeakMap<Computed, Map<string, Computed>>()
-	return (el: Element, parent: Computed = root): Computed => {
+	return (el: Element, parent: Computed = root, isLight = light): Computed => {
 		const names = el.attrs.get("class") ?? ""
 		const tint = el.attrs.get("bark-tint") ?? parent.tint
 		const surface = el.attrs.get("data-ts-surface") ?? parent.surface
@@ -818,11 +820,12 @@ export const compileStyles = ({
 		const key = `${el.tag}|${names}|${el.attrs.get(PART) ?? ""}|${el.attrs.get(STATES) ?? ""}|${el.attrs.has("disabled") ? "1" : ""}|${el.attrs.has("inert") ? "1" : ""}|${el.attrs.get("bark-style") ?? ""}|${el.attrs.get("data-color") ?? ""}|${tint ?? ""}|${surface ?? ""}|${role}`
 		const siblings = cache.get(parent) ?? new Map<string, Computed>()
 		const existing = siblings.get(key)
-		if (existing) return existing
+		if (existing && (existing.light === undefined || existing.light === isLight)) return existing
 		// A part's states are read as its classes are, by the shared rules (`.selected`, `button.primary`).
 		const classes = [...names.split(" "), ...statesOf(el.attrs)]
 		const has = (c: string) => classes.includes(c)
 		const bar = surface === "topBar" || has("top-bar") || has("empty-page") || parent.bar
+		let scheme: boolean | undefined
 		const part: StylePart = {
 			tag: el.tag,
 			classes,
@@ -837,7 +840,11 @@ export const compileStyles = ({
 				return undefined
 			},
 			tint,
-			light,
+			get light() {
+				// Most parts use symbolic ink from the root palette. Track exceptions while applying rules.
+				scheme = isLight
+				return isLight
+			},
 			top,
 			ink: bar ? "bar-" : "ink-",
 			el,
@@ -855,6 +862,7 @@ export const compileStyles = ({
 			attrs.hoverColor = parent.attrs.hoverColor
 		cascade(FINISHES, part, attrs)
 		const result = {
+			light: scheme,
 			tag: el.tag,
 			part: el.attrs.get(PART),
 			attrs,
