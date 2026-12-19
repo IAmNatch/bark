@@ -1,0 +1,26 @@
+Bark: let Chromium finish quitting while macOS waits for Bluetooth permission.
+
+A hybrid passkey request can be cancelled by its page while the Bluetooth
+permission prompt is still unanswered. The worker that triggered the prompt
+has no callback or captured state. Let the OS end it with the process so
+ThreadPool shutdown can finish writing the profile.
+
+Upstream-Status: Pending
+Owner: bark-chromium
+Remove-When: Chromium no longer joins a pending macOS Bluetooth permission request at shutdown
+
+diff --git a/device/bluetooth/bluetooth_adapter_mac.mm b/device/bluetooth/bluetooth_adapter_mac.mm
+--- a/device/bluetooth/bluetooth_adapter_mac.mm
++++ b/device/bluetooth/bluetooth_adapter_mac.mm
+@@ -414,7 +414,10 @@ void BluetoothAdapterMac::TriggerSystemPermissionPrompt() {
+   // system API might block on user interaction with the prompt if the Bluetooth
+   // system permission is undetermined.
+   base::ThreadPool::PostTask(
+-      FROM_HERE, {base::TaskPriority::BEST_EFFORT, base::MayBlock()},
++      FROM_HERE,
++      {base::TaskPriority::BEST_EFFORT, base::MayBlock(),
++       // Only the system call may outlive shutdown. Keep this task stateless.
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+       base::BindOnce([] { [IOBluetoothDevice pairedDevices]; }));
+ }
+ 

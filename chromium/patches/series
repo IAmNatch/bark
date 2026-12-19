@@ -12,3 +12,4 @@ service-worker-bfcache-evict.patch
 shown-pages-tabs-discard.patch
 picture-in-picture.patch
 passkeys.patch
+bluetooth-prompt-shutdown.patch

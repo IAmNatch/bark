@@ -3,9 +3,9 @@
 	"chromium": "158.0.8127.108",
 	"cefBranch": "8127",
 	"cefCommit": "89004482e7003e635a6178275ac8c294c1512103",
-	"tag": "cef-158.0.7-bark.6",
-	"patchesSha256": "9ee8083e82690c63486383635782dc79466f80989fdcbd66c9b946ca8525ccfa",
+	"tag": "cef-158.0.7-bark.7",
+	"patchesSha256": "ccd7faea64ba8238fef0461c26716bd49701045312ed2ec1ceed1aa8624f6a0d",
 	"arm64": {
-		"sha256": "4613bde84f8c9965ab3fe97ace28a01505ad17824f576591a0ca5ccd2b415044"
+		"sha256": "772111fc515ba88965c66db7692bf9b12123daa6ee33b20dac43a6075fa1b0c6"
 	}
 }
