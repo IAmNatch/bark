@@ -16,6 +16,27 @@ describe("browser service DAG enforcement", () => {
 			expect(checkBrowserServiceImport(agent, consumer)).toContain("violates browser service DAG")
 		}
 	})
+	it("keeps command handlers independent of dispatch and workspace state independent of delivery", () => {
+		const service = (name: string) => "apps/shell/src/browser/" + name + ".ts"
+		for (const [consumer, provider] of [
+			["CommandDispatcher", "ApplicationCommands"],
+			["CommandDispatcher", "NavigationCommands"],
+			["StateProjection", "WorkspaceProjection"],
+			["WorkspaceProjection", "TabStore"],
+		] as const) {
+			expect(checkBrowserServiceImport(service(consumer), service(provider))).toBeUndefined()
+			expect(checkBrowserServiceImport(service(provider), service(consumer))).toContain(
+				"violates browser service DAG",
+			)
+		}
+		for (const [from, to] of [
+			["NavigationCommands", "ApplicationCommands"],
+			["ApplicationCommands", "NavigationCommands"],
+		] as const)
+			expect(checkBrowserServiceImport(service(from), service(to))).toContain(
+				"violates browser service DAG",
+			)
+	})
 	it("allows strictly-lower-rank imports and external imports of the Browser facade", () => {
 		expect(
 			check(

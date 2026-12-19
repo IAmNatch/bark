@@ -22,12 +22,14 @@ import { Context, Effect, Layer, Option, Predicate, Schedule, Schema, Stream } f
 import { ContentBlocking } from "./blocking/content-blocking.ts"
 import { live } from "./browser-model.ts"
 import { AgentControl } from "./browser/AgentControl.ts"
+import { ApplicationCommands } from "./browser/ApplicationCommands.ts"
 import { BrowserHistory } from "./browser/BrowserHistory.ts"
 import { BrowserImports } from "./browser/BrowserImports.ts"
 import { BrowserPrefs } from "./browser/BrowserPrefs.ts"
 import { BrowserRuntime } from "./browser/BrowserRuntime.ts"
 import { CommandDispatcher } from "./browser/CommandDispatcher.ts"
 import { ExtensionsAndMods } from "./browser/ExtensionsAndMods.ts"
+import { NavigationCommands } from "./browser/NavigationCommands.ts"
 import { PageLifecycle } from "./browser/PageLifecycle.ts"
 import { ProfileRegistry } from "./browser/ProfileRegistry.ts"
 import { SecondaryWindows } from "./browser/SecondaryWindows.ts"
@@ -36,6 +38,7 @@ import { StateProjection } from "./browser/StateProjection.ts"
 import { TabMaintenance } from "./browser/TabMaintenance.ts"
 import { TabStore } from "./browser/TabStore.ts"
 import { WindowChrome } from "./browser/WindowChrome.ts"
+import { WorkspaceProjection } from "./browser/WorkspaceProjection.ts"
 import { ElectronSignIns } from "./electron-sign-ins.ts"
 import { IncomingLinks } from "./links.ts"
 import { LIVE_FOLDER_REFRESH } from "./live-folders.ts"
@@ -285,8 +288,268 @@ const restoreAndStartSync = Effect.fn("Browser.restoreAndStartSync")(function* (
 	})
 })
 
+const verifyHooks = Effect.fn("Browser.verifyHooks")(function* () {
+	const chrome = yield* WindowChrome
+	const profileRegistry = yield* ProfileRegistry
+	const tabStore = yield* TabStore
+	const pageLifecycle = yield* PageLifecycle
+	const secondaryWindows = yield* SecondaryWindows
+	const stateProjection = yield* StateProjection
+	chrome.verifyHooks()
+	profileRegistry.verifyHooks()
+	tabStore.verifyHooks()
+	pageLifecycle.verifyHooks()
+	secondaryWindows.verifyHooks()
+	stateProjection.verifyHooks()
+})
+
+const observeDesktop = Effect.fn("Browser.observeDesktop")(function* () {
+	const { sidebar, floatingSidebar } = yield* TabStore
+	const { showAppIcon, prefs } = yield* BrowserPrefs
+	const { siteDarkMode } = yield* SiteControls
+	const { publish } = yield* BrowserRuntime
+	const desktop = yield* Desktop
+	const blocking = yield* ContentBlocking
+	const updater = yield* Updater
+	// Stop sidebar timers cleanly when the browser scope closes.
+	yield* Effect.addFinalizer(() =>
+		Effect.sync(() => {
+			sidebar.stop()
+			floatingSidebar.close()
+		}),
+	)
+
+	showAppIcon()
+	yield* Stream.runForEach(desktop.appearanceChanges, () =>
+		Effect.sync(() => {
+			if (prefs().appIcon === "Default") showAppIcon()
+			siteDarkMode.darkenAll()
+			publish()
+		}),
+	).pipe(Effect.forkScoped)
+	yield* Stream.runForEach(blocking.changes, () => Effect.sync(publish)).pipe(Effect.forkScoped)
+	const stopUpdates = updater.onChange(publish)
+	yield* Effect.addFinalizer(() => Effect.sync(stopUpdates))
+})
+
+const listenToWindow = Effect.fn("Browser.listenToWindow")(function* (
+	flush: () => void,
+	recorded: CommandDispatcher["Service"]["shortcuts"]["recorded"],
+) {
+	const runtime = yield* BrowserRuntime
+	const { runFork, publish } = runtime
+	const { buttonsVisible } = yield* BrowserPrefs
+	const chrome = yield* WindowChrome
+	const { window, overlays } = chrome
+	const { refreshDefaultBrowser } = chrome.integration
+	const { tabs, layout, sidebar, floatingSidebar, switcher } = yield* TabStore
+	const { leavePageFullScreen } = yield* PageLifecycle
+	const { floatingVideos, hasLinkHover } = yield* SecondaryWindows
+	const { liveFolderSync } = yield* ExtensionsAndMods
+	const desktop = yield* Desktop
+	const windowHost = yield* WindowHost
+	window.setButtonsVisible(buttonsVisible())
+	window.beforeClose(() => {
+		flush()
+		runtime.markClosing()
+		sidebar.stop()
+		floatingSidebar.close()
+		overlays.stop()
+	})
+
+	const leftOnBlur = !desktop.reportsAppResignation
+	window.onResize(() => {
+		layout()
+		floatingSidebar.resized()
+		if (hasLinkHover()) overlays.fitIdle()
+	})
+
+	yield* forEachEvent(
+		window.events,
+		(event) =>
+			Effect.sync(() =>
+				WindowEvent.$match(event, {
+					EnteredFullScreen: () => {
+						publish()
+						sidebar.squareChanged()
+					},
+					LeftFullScreen: () => {
+						publish()
+						sidebar.squareChanged()
+						const currentFull = chrome.fullScreenTab()
+						const page = currentFull === null ? undefined : tabs.get(currentFull)
+						const contents = page === undefined ? undefined : live(page)
+						chrome.setFullScreenForPage(false)
+						if (contents !== undefined) void runFork(exitPageFullScreen(contents))
+						if (page !== undefined) leavePageFullScreen(page.id)
+					},
+					Closed: desktop.quit,
+					Blurred: () => {
+						switcher.end(true)
+						chrome.setWindowKey(false)
+						publish()
+						if (leftOnBlur)
+							setImmediate(() => {
+								if (!windowHost.hasFocus()) floatingVideos.floatShown()
+							})
+					},
+					Minimized: floatingVideos.floatShown,
+					Hidden: () => undefined,
+					Focused: () => {
+						chrome.setWindowKey(true)
+						publish()
+						floatingVideos.landShown()
+						liveFolderSync.refreshLiveFoldersIfStale()
+						refreshDefaultBrowser()
+					},
+					Maximized: () => undefined,
+					ControlReleased: () => switcher.end(true),
+					KeysRecorded: ({ keys }) => recorded(keys),
+				}),
+			),
+		"The window's event",
+	).pipe(Effect.forkScoped)
+
+	if (!leftOnBlur)
+		yield* Stream.runForEach(desktop.resigned, () => Effect.sync(floatingVideos.lookAfterResigning)).pipe(
+			Effect.forkScoped,
+		)
+
+	layout()
+})
+
+const loadUi = Effect.fn("Browser.loadUi")(function* () {
+	const { runFork } = yield* BrowserRuntime
+	const { ui, overlayView, overlays, introDeadline, showWindow } = yield* WindowChrome
+	const uiHost = yield* UiHost
+	const desktop = yield* Desktop
+	runFork(
+		ui.page.events.pipe(
+			Stream.filter(PageEvent.$is("FinishedLoad")),
+			Stream.runHead,
+			Effect.andThen(
+				Effect.sync(() =>
+					Overlay.guards.Intro(overlays.current())
+						? introDeadline.restart(INTRO_START_DEADLINE_MS, Effect.sync(showWindow))
+						: showWindow(),
+				),
+			),
+		),
+	)
+	yield* ui.ready
+	yield* overlayView.ready
+	uiHost.loadUi(ui)
+	uiHost.loadUi(overlayView, desktop.nativeToasts ? { ...OVERLAY_QUERY, nativeToasts: "1" } : OVERLAY_QUERY)
+
+	yield* Effect.timeoutOption(desktop.appearanceKnown, APPEARANCE_WAIT_MS)
+})
+
+const startMaintenance = Effect.fn("Browser.startMaintenance")(function* () {
+	const { shownTabs } = yield* TabStore
+	const { sampleEdge } = yield* PageLifecycle
+	const sleepAndArchive = yield* TabMaintenance
+	const { liveFolderSync } = yield* ExtensionsAndMods
+	yield* Effect.suspend(() => Effect.forEach(shownTabs(), sampleEdge, { discard: true })).pipe(
+		Effect.schedule(Schedule.spaced(EDGE_CHECK_MS)),
+		Effect.forkScoped,
+	)
+	yield* sleepAndArchive.start
+	yield* liveFolderSync.fetchLiveFolders.pipe(
+		Effect.repeat(Schedule.spaced(LIVE_FOLDER_REFRESH)),
+		Effect.forkScoped,
+	)
+})
+
+const acceptRequests = Effect.fn("Browser.acceptRequests")(function* (flush: () => void) {
+	const desktop = yield* Desktop
+	const { window } = yield* WindowChrome
+	const { shortcuts, guardDownloads, guardPages } = yield* CommandDispatcher
+	const { openTab } = yield* TabStore
+	const { current } = yield* ProfileRegistry
+	const { introduces } = yield* BrowserPrefs
+	const imports = yield* BrowserImports
+	const incomingLinks = yield* IncomingLinks
+	const { linkRouting } = yield* SecondaryWindows
+	desktop.guardQuit(guardDownloads)
+	desktop.guardQuit(guardPages)
+	window.guardClose(guardDownloads)
+	window.guardClose(() => guardPages() === true)
+	desktop.beforeQuit(flush)
+
+	if (current().order.length === 0) openTab(current(), yield* StartUrl, true, "Today")
+	if (introduces) imports.rescan()
+	incomingLinks.take(linkRouting.openIncomingLink)
+
+	shortcuts.ready()
+})
+
+const recordLaunch = Effect.fn("Browser.recordLaunch")(function* () {
+	const { engine } = yield* BrowserRuntime
+	const { state } = yield* StateProjection
+	const telemetry = yield* Telemetry
+	telemetry.record(launchUsage(state()))
+	yield* forEachEvent(
+		engine.processesGone,
+		(gone) =>
+			Effect.logWarning(`A ${gone.process} process went: ${gone.reason}`).pipe(
+				Effect.andThen(
+					Effect.sync(() => telemetry.record(processGoneUsage(gone.process, gone.reason))),
+				),
+			),
+		"A process going",
+	).pipe(Effect.forkScoped)
+})
+
+/** Control clients must never receive a private page, session or group. */
+const makeAgentAccess = Effect.fn("Browser.makeAgentAccess")(function* () {
+	const agentControl = yield* AgentControl
+	const { publish } = yield* BrowserRuntime
+	const { current, publicProfile } = yield* ProfileRegistry
+	const tabStore = yield* TabStore
+	const { tabs, groups, layout, contentsOf } = tabStore
+	const telemetry = yield* Telemetry
+	const { agentState } = yield* StateProjection
+	const { runUserAction } = yield* CommandDispatcher
+	const { downloadBucket } = yield* SiteControls
+
+	const setAgent = (next: Pick<AgentState, "clients" | "driving">) => {
+		const agent = agentControl.current()
+		if (next.clients > agent.clients) telemetry.record({ name: "agent_connected", attributes: {} })
+		const before = new Set(agent.driving)
+		const after = new Set(next.driving.filter((id) => tabs.has(id)))
+		agentControl.update(next.clients, [...after])
+		for (const id of before) if (!after.has(id)) tabStore.keepRendering(id, false)
+		for (const id of after) if (!before.has(id)) tabStore.keepRendering(id, true)
+		if (before.size !== after.size || [...after].some((id) => !before.has(id))) layout()
+		publish()
+	}
+
+	return {
+		setAgent,
+		onStopAgents: agentControl.onStopAgents,
+		onDownload: downloadBucket.admitWith,
+		runAgentAction: (id: ActionId) => runUserAction(id, "Ui", false),
+		agentState,
+		privateOnScreen: () => current().private,
+		isPrivateTab: (id: TabId) => tabs.get(id)?.profile.private === true,
+		hasAgentGroup: (id: GroupId) => {
+			const group = groups.all().find((each) => each.id === id)
+			return group !== undefined && !group.tabs.some((tab) => tabs.get(tab)?.profile.private === true)
+		},
+		sessionOf: (id: TabId | undefined) => {
+			const owner = (id === undefined ? undefined : tabs.get(id)?.profile) ?? current()
+			return (owner.private ? publicProfile() : owner).session
+		},
+		contentsOf: (id: TabId) => (tabs.get(id)?.profile.private === true ? undefined : contentsOf(id)),
+		activeTabId: () => (current().private ? null : current().activeTabId),
+	}
+})
+
 const browserServices = CommandDispatcher.layer.pipe(
+	Layer.provideMerge(ApplicationCommands.layer),
+	Layer.provideMerge(NavigationCommands.layer),
 	Layer.provideMerge(StateProjection.layer),
+	Layer.provideMerge(WorkspaceProjection.layer),
 	Layer.provideMerge(BrowserImports.layer),
 	Layer.provideMerge(BrowserHistory.layer),
 	Layer.provideMerge(ExtensionsAndMods.layer),
@@ -304,268 +567,52 @@ const browserServices = CommandDispatcher.layer.pipe(
 
 export class Browser extends Context.Service<Browser>()("bark/Browser", {
 	make: Effect.gen(function* () {
-		const agentControl = yield* AgentControl
+		// All layers have registered their reverse callbacks. Verify them before the first profile boots.
+		yield* verifyHooks()
 		const runtime = yield* BrowserRuntime
-		const browserPrefs = yield* BrowserPrefs
-		const chrome = yield* WindowChrome
+		const { runFork } = runtime
+		const { window, toasts } = yield* WindowChrome
 		const profileRegistry = yield* ProfileRegistry
-		const tabStore = yield* TabStore
-		const pageLifecycle = yield* PageLifecycle
-		const secondaryWindows = yield* SecondaryWindows
-		const sleepAndArchive = yield* TabMaintenance
-		const siteControls = yield* SiteControls
-		const extensionsAndMods = yield* ExtensionsAndMods
-		const imports = yield* BrowserImports
-		const stateProjection = yield* StateProjection
-		const commandDispatcher = yield* CommandDispatcher
-
-		// `scripts/check-engine.ts` enforces the strict import DAG; registered hooks handle explicit reverse runtime callbacks.
-		chrome.verifyHooks()
-		profileRegistry.verifyHooks()
-		tabStore.verifyHooks()
-		pageLifecycle.verifyHooks()
-		secondaryWindows.verifyHooks()
-		stateProjection.verifyHooks()
-
-		const windowHost = yield* WindowHost
-		const uiHost = yield* UiHost
-		const desktop = yield* Desktop
-		const incomingLinks = yield* IncomingLinks
-		const updater = yield* Updater
-		const telemetry = yield* Telemetry
-		const blocking = yield* ContentBlocking
-
-		const { engine, runFork, publish } = runtime
-		const { introduces, prefs, buttonsVisible, showAppIcon } = browserPrefs
-		const { window, ui, overlayView, toasts, overlays, introDeadline, showWindow } = chrome
 		const { profiles, current, publicProfile, themeStore } = profileRegistry
-		const {
-			tabs,
-			groups,
-			tabPersistence,
-			floatingSidebar,
-			sidebar,
-			switcher,
-			shownTabs,
-			contentsOf,
-			layout,
-			openTab,
-			move,
-			select,
-			selectTabAt,
-			selectProfileAt,
-			close,
-		} = tabStore
-		const { sampleEdge, leavePageFullScreen } = pageLifecycle
-		const { floatingVideos, extensionPopups, linkRouting, hasLinkHover } = secondaryWindows
-		const { siteDarkMode, sitePermissions, zoomSite, setSiteMuted, downloadBucket, clearSiteData } =
-			siteControls
-		const { boostPages, liveFolderSync, activateExtension, setExtensionPinned } = extensionsAndMods
-		const { arcImport, chromiumImport } = imports
-		const { refreshDefaultBrowser } = chrome.integration
-		const { state, agentState } = stateProjection
-		const { shortcuts, guardDownloads, guardPages, requestQuit, run, runUserAction } = commandDispatcher
-
-		const setAgent = (next: Pick<AgentState, "clients" | "driving">) => {
-			const agent = agentControl.current()
-			if (next.clients > agent.clients) telemetry.record({ name: "agent_connected", attributes: {} })
-			const before = new Set(agent.driving)
-			const after = new Set(next.driving.filter((id) => tabs.has(id)))
-			agentControl.update(next.clients, [...after])
-			for (const id of before) if (!after.has(id)) tabStore.keepRendering(id, false)
-			for (const id of after) if (!before.has(id)) tabStore.keepRendering(id, true)
-			if (before.size !== after.size || [...after].some((id) => !before.has(id))) layout()
-			publish()
+		const { groups, tabPersistence, tabs, openTab, select, selectTabAt, selectProfileAt, close, move } =
+			yield* TabStore
+		const { extensionPopups } = yield* SecondaryWindows
+		const { sitePermissions, zoomSite, setSiteMuted, clearSiteData } = yield* SiteControls
+		const { boostPages, activateExtension, setExtensionPinned } = yield* ExtensionsAndMods
+		const { state } = yield* StateProjection
+		const { shortcuts, requestQuit, run, runUserAction } = yield* CommandDispatcher
+		const agentAccess = yield* makeAgentAccess()
+		const flush = () => {
+			tabPersistence.flush()
+			for (const each of profiles) each.mods.flush()
 		}
 
-		// Stop sidebar timers cleanly when the browser scope closes.
-		yield* Effect.addFinalizer(() =>
-			Effect.sync(() => {
-				sidebar.stop()
-				floatingSidebar.close()
-			}),
-		)
-
-		showAppIcon()
-		yield* Stream.runForEach(desktop.appearanceChanges, () =>
-			Effect.sync(() => {
-				if (prefs().appIcon === "Default") showAppIcon()
-				siteDarkMode.darkenAll()
-				publish()
-			}),
-		).pipe(Effect.forkScoped)
-		yield* Stream.runForEach(blocking.changes, () => Effect.sync(publish)).pipe(Effect.forkScoped)
-		const stopUpdates = updater.onChange(publish)
-		yield* Effect.addFinalizer(() => Effect.sync(stopUpdates))
-
+		yield* observeDesktop()
 		const { started, first } = yield* profileRegistry.boot
 		themeStore.show(first.themeId, false)
 		for (const { ready } of started) yield* ready
 
 		const onMessages = yield* listenToPages()
-
-		window.setButtonsVisible(buttonsVisible())
-		window.beforeClose(() => {
-			tabPersistence.flush()
-			for (const each of profiles) each.mods.flush()
-			runtime.markClosing()
-			sidebar.stop()
-			floatingSidebar.close()
-			overlays.stop()
-		})
-
-		const leftOnBlur = !desktop.reportsAppResignation
-		window.onResize(() => {
-			layout()
-			floatingSidebar.resized()
-			if (hasLinkHover()) overlays.fitIdle()
-		})
-
-		yield* forEachEvent(
-			window.events,
-			(event) =>
-				Effect.sync(() =>
-					WindowEvent.$match(event, {
-						EnteredFullScreen: () => {
-							publish()
-							sidebar.squareChanged()
-						},
-						LeftFullScreen: () => {
-							publish()
-							sidebar.squareChanged()
-							const currentFull = chrome.fullScreenTab()
-							const page = currentFull === null ? undefined : tabs.get(currentFull)
-							const contents = page === undefined ? undefined : live(page)
-							chrome.setFullScreenForPage(false)
-							if (contents !== undefined) void runFork(exitPageFullScreen(contents))
-							if (page !== undefined) leavePageFullScreen(page.id)
-						},
-						Closed: desktop.quit,
-						Blurred: () => {
-							switcher.end(true)
-							chrome.setWindowKey(false)
-							publish()
-							if (leftOnBlur)
-								setImmediate(() => {
-									if (!windowHost.hasFocus()) floatingVideos.floatShown()
-								})
-						},
-						Minimized: floatingVideos.floatShown,
-						Hidden: () => undefined,
-						Focused: () => {
-							chrome.setWindowKey(true)
-							publish()
-							floatingVideos.landShown()
-							liveFolderSync.refreshLiveFoldersIfStale()
-							refreshDefaultBrowser()
-						},
-						Maximized: () => undefined,
-						ControlReleased: () => switcher.end(true),
-						KeysRecorded: ({ keys }) => shortcuts.recorded(keys),
-					}),
-				),
-			"The window's event",
-		).pipe(Effect.forkScoped)
-
-		if (!leftOnBlur)
-			yield* Stream.runForEach(desktop.resigned, () =>
-				Effect.sync(floatingVideos.lookAfterResigning),
-			).pipe(Effect.forkScoped)
-
-		layout()
-
-		runFork(
-			ui.page.events.pipe(
-				Stream.filter(PageEvent.$is("FinishedLoad")),
-				Stream.runHead,
-				Effect.andThen(
-					Effect.sync(() =>
-						Overlay.guards.Intro(overlays.current())
-							? introDeadline.restart(INTRO_START_DEADLINE_MS, Effect.sync(showWindow))
-							: showWindow(),
-					),
-				),
-			),
-		)
-		yield* ui.ready
-		yield* overlayView.ready
-		uiHost.loadUi(ui)
-		uiHost.loadUi(
-			overlayView,
-			desktop.nativeToasts ? { ...OVERLAY_QUERY, nativeToasts: "1" } : OVERLAY_QUERY,
-		)
-
-		yield* Effect.timeoutOption(desktop.appearanceKnown, APPEARANCE_WAIT_MS)
+		yield* listenToWindow(flush, shortcuts.recorded)
+		yield* loadUi()
 		const syncRequests = yield* restoreAndStartSync()
 		yield* onMessages(Channel.sync, syncRequests)
-
-		yield* Effect.suspend(() => Effect.forEach(shownTabs(), sampleEdge, { discard: true })).pipe(
-			Effect.schedule(Schedule.spaced(EDGE_CHECK_MS)),
-			Effect.forkScoped,
-		)
-		yield* sleepAndArchive.start
-		yield* liveFolderSync.fetchLiveFolders.pipe(
-			Effect.repeat(Schedule.spaced(LIVE_FOLDER_REFRESH)),
-			Effect.forkScoped,
-		)
-
-		desktop.guardQuit(guardDownloads)
-		desktop.guardQuit(guardPages)
-		window.guardClose(guardDownloads)
-		window.guardClose(() => guardPages() === true)
-		desktop.beforeQuit(() => {
-			tabPersistence.flush()
-			for (const each of profiles) each.mods.flush()
-		})
-
-		if (current().order.length === 0) openTab(current(), yield* StartUrl, true, "Today")
-		if (introduces) {
-			arcImport.rescan()
-			chromiumImport.rescan()
-		}
-		incomingLinks.take(linkRouting.openIncomingLink)
-
-		shortcuts.ready()
-		telemetry.record(launchUsage(state()))
-		yield* forEachEvent(
-			engine.processesGone,
-			(gone) =>
-				Effect.logWarning(`A ${gone.process} process went: ${gone.reason}`).pipe(
-					Effect.andThen(
-						Effect.sync(() => telemetry.record(processGoneUsage(gone.process, gone.reason))),
-					),
-				),
-			"A process going",
-		).pipe(Effect.forkScoped)
-
+		yield* startMaintenance()
+		yield* acceptRequests(flush)
+		yield* recordLaunch()
 		return {
 			runUserAction: (id: ActionId, from: ActionSource) => runUserAction(id, from, true),
-			runAgentAction: (id: ActionId) => runUserAction(id, "Ui", false),
+			...agentAccess,
 			requestQuit: () => void runFork(requestQuit),
 			showToast: (kind: ToastKind) => toasts.show(kind),
 			run,
 			state,
-			agentState,
-			privateOnScreen: () => current().private,
-			isPrivateTab: (id: TabId) => tabs.get(id)?.profile.private === true,
-			hasAgentGroup: (id: GroupId) => {
-				const group = groups.all().find((each) => each.id === id)
-				return (
-					group !== undefined && !group.tabs.some((tab) => tabs.get(tab)?.profile.private === true)
-				)
-			},
 			window,
 			activateExtension,
 			extensionPopupBounds: extensionPopups.bounds,
 			onPopup: extensionPopups.onPopup,
 			session: () => current().session,
-			sessionOf: (id: TabId | undefined) => {
-				const owner = (id === undefined ? undefined : tabs.get(id)?.profile) ?? current()
-				return (owner.private ? publicProfile() : owner).session
-			},
-			contentsOf: (id: TabId) => (tabs.get(id)?.profile.private === true ? undefined : contentsOf(id)),
 			hasTabs: () => tabs.size > 0,
-			activeTabId: () => (current().private ? null : current().activeTabId),
 			openTab: (url: string, activate: boolean, zone: TabZone) =>
 				openTab(current(), url, activate, zone).id,
 			select,
@@ -586,15 +633,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			installExtension: (id: string) => publicProfile().session.extensions.install(id),
 			uninstallExtension: (id: string) => current().session.extensions.uninstall(id),
 			extensionLogs: (id: string, since: number) => current().session.extensions.logs(id, since),
-			onDownload: downloadBucket.admitWith,
-			setAgent,
 			createGroup: groups.createGroup,
 			addToGroup: groups.addToGroup,
 			ungroup: groups.ungroup,
 			closeGroup: (id: GroupId) => groups.closeGroup(id, false),
 			groupOf: groups.groupOf,
 			onChange: runtime.onChange,
-			onStopAgents: agentControl.onStopAgents,
 		}
 	}),
 }) {

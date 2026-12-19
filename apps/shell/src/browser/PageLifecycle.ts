@@ -6,7 +6,6 @@
  */
 import { withoutTab } from "@bark/browser-state/tabs"
 import {
-	type ContextMenuRequest,
 	type DeviceRequest,
 	type DisplayRequest,
 	type EngineName,
@@ -15,12 +14,11 @@ import {
 	type Page,
 	PageEvent,
 	type PageMenu,
-	type PageMenuContext,
 	type PressKeys,
 	type StorageTransfer,
 	type View,
 } from "@bark/engine"
-import { Desktop, MenuItem } from "@bark/engine/desktop"
+import { Desktop } from "@bark/engine/desktop"
 import {
 	type BrowserState,
 	DEFAULT_PROFILE_ID,
@@ -36,9 +34,9 @@ import { tintOfIcon } from "../favicon-tint.ts"
 import { isWebLink, opensFromPage, sameSite } from "../link-sites.ts"
 import { edgeColorOf, PAGE_EDGE_HEIGHT } from "../page-color.ts"
 import { pinOnPage, previousTab, samePage } from "../pinned-page.ts"
+import { nextEngine, toggledEngine } from "../site-engines.ts"
 import { keepsSnapshot, SNAPSHOT_DIR, SNAPSHOT_MAX_WIDTH, snapshotName } from "../snapshots.ts"
 import { Storage } from "../storage.ts"
-import { nextEngine, toggledEngine } from "../site-engines.ts"
 import { switchedHistory, webAddress } from "../web-address.ts"
 import { AgentControl } from "./AgentControl.ts"
 import { BrowserPrefs } from "./BrowserPrefs.ts"
@@ -46,6 +44,7 @@ import { BrowserRuntime } from "./BrowserRuntime.ts"
 import { makeEngineAsks } from "./engine-asks.ts"
 import { makeHangQuestions } from "./hang-questions.ts"
 import { makePageClosing } from "./page-closing.ts"
+import { makePageContextMenu } from "./page-context-menu.ts"
 import { ProfileRegistry } from "./ProfileRegistry.ts"
 import { TabStore } from "./TabStore.ts"
 import { WindowChrome } from "./WindowChrome.ts"
@@ -58,15 +57,6 @@ const EDGE_SAMPLE_DELAY_MS = 120
 const PAGE_BACKGROUND = "#ffffff"
 const CLEAR_BACKGROUND = "#00000000"
 const CARRY_STORAGE_TIMEOUT = "2 seconds"
-
-const shownAt = (context: PageMenuContext, params: ContextMenuRequest) =>
-	Match.value(context).pipe(
-		Match.when("page", () => true),
-		Match.when("link", () => params.linkUrl !== ""),
-		Match.when("image", () => params.image),
-		Match.when("selection", () => params.selection !== ""),
-		Match.exhaustive,
-	)
 
 interface PageLifecycleHooks {
 	readonly remember?: (
@@ -170,7 +160,7 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			departing,
 			openers,
 			windowOpeners,
-			backingTo,
+			cancelBack,
 			tabPersistence,
 			views,
 			floatingSidebar,
@@ -649,102 +639,18 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			leaveClosing,
 			close,
 			stayed: (id) => {
-				backingTo.delete(id)
+				cancelBack(id)
 				engineAsks.stayed(id)
 			},
 		})
 		const { closeAsking, letPagesGoForQuit, isClosing, askingToLeave } = closing
 
-		const contextMenu = (contents: Page, params: ContextMenuRequest, pageOwner?: Profile) => {
-			const contentsTab = tabIdOf(contents)
-			const owner =
-				pageOwner ??
-				(contentsTab === undefined ? undefined : tabs.get(contentsTab)?.profile) ??
-				current()
-			const items: Array<MenuItem> = []
-			if (params.linkUrl !== "") {
-				items.push(
-					MenuItem.Action({
-						label: "Open Link in New Tab",
-						run: () => void openLink(owner, params.linkUrl, false),
-					}),
-					MenuItem.Separator(),
-				)
-			}
-			if (params.image) {
-				items.push(
-					MenuItem.Action({
-						label: "Copy Image",
-						run: () => contents.copyImageAt(params.x, params.y),
-					}),
-					MenuItem.Action({
-						label: "Copy Image Address",
-						run: () => desktop.writeText(params.sourceUrl),
-					}),
-					MenuItem.Separator(),
-				)
-			}
-			if (params.editable && params.misspelledWord !== "") {
-				const guesses = params.suggestions.slice(0, 5)
-				items.push(
-					...(guesses.length === 0
-						? [
-								MenuItem.Action({
-									label: "No Guesses Found",
-									enabled: false,
-									run: () => undefined,
-								}),
-							]
-						: guesses.map((guess) =>
-								MenuItem.Action({
-									label: guess,
-									run: () => contents.replaceMisspelling(guess),
-								}),
-							)),
-					MenuItem.Action({
-						label: "Learn Spelling",
-						run: () => contents.learnSpelling(params.misspelledWord),
-					}),
-					MenuItem.Separator(),
-				)
-			}
-			if (params.editable) {
-				items.push(
-					MenuItem.Edit({ role: "Cut" }),
-					MenuItem.Edit({ role: "Copy" }),
-					MenuItem.Edit({ role: "Paste" }),
-					MenuItem.Separator(),
-				)
-			} else if (params.selection !== "") {
-				items.push(MenuItem.Edit({ role: "Copy" }), MenuItem.Separator())
-			}
-			items.push(
-				MenuItem.Action({ label: "Back", enabled: contents.canGoBack(), run: contents.goBack }),
-				MenuItem.Action({
-					label: "Forward",
-					enabled: contents.canGoForward(),
-					run: contents.goForward,
-				}),
-				MenuItem.Action({ label: "Reload", run: contents.reload }),
-			)
-			const modItems = hooks
-				.modMenuOf(owner)
-				.items.flatMap(({ label, context, run }) =>
-					shownAt(context, params) ? [MenuItem.Action({ label, run })] : [],
-				)
-			if (modItems.length)
-				items.push(MenuItem.Separator(), MenuItem.Submenu({ label: MOD_MENU, items: modItems }))
-			const fromExtensions = owner.session.extensions.menuItems(contents, params)
-			if (fromExtensions.length > 0) items.push(MenuItem.Separator(), ...fromExtensions)
-			items.push(
-				MenuItem.Separator(),
-				MenuItem.Action({
-					label: "Inspect Element",
-					run: () => contents.inspectElement(params.x, params.y),
-				}),
-			)
-			desktop.popup(items)
-		}
+		const contextMenu = makePageContextMenu({
+			desktop,
+			ownerOf: tabStore.ownerOf,
+			openLink,
+			modMenuOf: (owner) => hooks.modMenuOf(owner),
+		})
 
 		const chooseDevice = ({ kind, asker, devices }: DeviceRequest) =>
 			desktop.choose(window, [
@@ -1106,6 +1012,21 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			else leave()
 		}
 
+		const navigate = (open: OpenTab, url: string) => {
+			const destination = tabEngines.forAddress(open.profile, url)
+			if (routes && open.engine !== destination) return switchPage(open, url, destination)
+			if (open.view === null) {
+				open.url = url
+				tabPersistence.changed(open.profile)
+				open.history = null
+				wake(open).page.focus()
+			} else {
+				open.homing = open.pin !== null && samePage(url, open.pin.url)
+				open.view.page.load(url)
+				open.view.page.focus()
+			}
+		}
+
 		const loosePage = (owner: Profile) => {
 			const view = tabEngines.createView(owner.session, engine.name)
 			view.setBorderRadius(10)
@@ -1181,7 +1102,7 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			peeks,
 			attach,
 			wake,
-			switchPage,
+			navigate,
 			loosePage,
 			closeLoosePage,
 		}

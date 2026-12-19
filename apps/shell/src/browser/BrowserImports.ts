@@ -131,9 +131,14 @@ export class BrowserImports extends Context.Service<BrowserImports>()("bark/brow
 		>
 		const { openArcImport, openChromiumImport, playIntro } = importRuns
 		return {
-			arcImport,
-			chromiumImport,
-			shownArcImport,
+			state: () => ({
+				arcImport: shownArcImport(arcImport.progress()),
+				chromiumImport: chromiumImport.progress(),
+			}),
+			rescan: () => {
+				arcImport.rescan()
+				chromiumImport.rescan()
+			},
 			openArcImport,
 			openChromiumImport,
 			playIntro,

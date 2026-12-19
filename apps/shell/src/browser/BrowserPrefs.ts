@@ -23,6 +23,7 @@ import { join } from "node:path"
 import { appDirectory } from "../app-directory.ts"
 import { DOCK_ICONS_DIR, dockIconFile } from "../app-icon.ts"
 import { agentControlOf } from "../env.ts"
+import { squarePage, windowButtonsOf } from "../layout.ts"
 import { readableProfiles, readProfiles } from "../profiles.ts"
 import {
 	savedAgent,
@@ -35,7 +36,7 @@ import {
 import { noSiteEngines, savedSiteEngines, type SiteEngines } from "../site-engines.ts"
 import { Storage } from "../storage.ts"
 import { Updater } from "../updater.ts"
-import { launchedAs } from "../updates.ts"
+import { launchedAs, updatedCardOf } from "../updates.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
 import type { CommandHandlers } from "./commands.ts"
 
@@ -215,7 +216,37 @@ export class BrowserPrefs extends Context.Service<BrowserPrefs>()("bark/browser/
 			},
 			introduces,
 			initialAgentEnabled,
-			drawnButtons,
+			settings: (fullScreen: boolean) => {
+				const layout = prefs()
+				return {
+					sidebarVisible: layout.sidebarVisible,
+					sidebarFloats: desktop.floatsSidebar,
+					pageSquare: squarePage(fullScreen, layout.sidebarVisible),
+					sidebarWidth: layout.sidebarWidth,
+					addressBar: layout.addressBar,
+					appearance: appearance(),
+					defaultBrowserRoute: desktop.defaultBrowserRoute,
+					update: updater.state(),
+					updatedCard: updatedCardOf(layout),
+					betaUpdates: layout.betaUpdates,
+					windowOpacity: layout.windowOpacity,
+					confirmQuit: layout.confirmQuit,
+					shareFavorites: layout.shareFavorites,
+					memorySaver: layout.memorySaver,
+					searchEngine: layout.searchEngine,
+					siteSearches: layout.siteSearches,
+					searchSuggestions: layout.searchSuggestions,
+					appIcon: layout.appIcon,
+					darkenInDarkAppearance: layout.darkenInDarkAppearance,
+					platform: desktop.platform,
+					revealLabel: desktop.revealLabel,
+					windowButtons: windowButtonsOf({
+						drawn: drawnButtons,
+						shown: layout.windowButtonsShown,
+						fullScreen: fullScreen,
+					}),
+				}
+			},
 			allowUnified,
 			layoutPrefs,
 			prefs,

@@ -21,23 +21,22 @@ import {
 	zoomed,
 } from "@bark/protocol"
 import { Context, Effect, Layer, Match, Option } from "effect"
-import { join } from "node:path"
 import { blockingHostOf, ContentBlocking } from "../blocking/content-blocking.ts"
 import { darkSitesFile, live, sitePermissionsFile, titleOf, urlOf } from "../browser-model.ts"
 import { framesMedia, nowPlayingOf, playingTabs } from "../now-playing.ts"
 import { encodeDecisions, originOf, permissionsFor } from "../permissions.ts"
 import { savedDarkSites } from "../saved.ts"
 import { makeSignIns } from "../sign-ins.ts"
-import { Storage } from "../storage.ts"
 import { BrowserPrefs } from "./BrowserPrefs.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
-import type { CommandHandlers } from "./commands.ts"
+import type { FeatureCommands } from "./commands.ts"
 import { makeDownloadBucket } from "./download-bucket.ts"
 import { makeFind } from "./find.ts"
 import { makeMediaControls } from "./media-controls.ts"
 import { takesNoKeyboard } from "./overlay.ts"
 import { PageLifecycle } from "./PageLifecycle.ts"
 import { ProfileRegistry } from "./ProfileRegistry.ts"
+import { makeScreenshotWriter } from "./screenshot-writer.ts"
 import { SecondaryWindows } from "./SecondaryWindows.ts"
 import { makeSiteDarkMode } from "./site-dark-mode.ts"
 import { makeSitePermissions } from "./site-permissions.ts"
@@ -54,7 +53,7 @@ export class SiteControls extends Context.Service<SiteControls>()("bark/browser/
 		const pageLifecycle = yield* PageLifecycle
 		const secondaryWindows = yield* SecondaryWindows
 		const desktop = yield* Desktop
-		const storage = yield* Storage
+		const saveScreenshot = yield* makeScreenshotWriter()
 		const blocking = yield* ContentBlocking
 
 		const { engine, tabEngines, runFork, write, tearingDown, publish } = runtime
@@ -313,20 +312,9 @@ export class SiteControls extends Context.Service<SiteControls>()("bark/browser/
 					)
 					if (Option.isNone(image)) return report("ScreenshotFailed")
 					const png = image.value
-					const copied = yield* Effect.isSuccess(desktop.writePng(png))
-					const taken = new Date().toLocaleString("sv-SE").replaceAll(":", ".").replace(" ", " at ")
-					const file = join(desktop.path("downloads"), `Bark Screenshot ${taken}.png`)
-					const saved = yield* storage.write(file, png)
-					if (saved) downloads.addFile(file, priv)
-					report(
-						copied
-							? saved
-								? "CopiedScreenshot"
-								: "ScreenshotClipboardOnly"
-							: saved
-								? "ScreenshotFileOnly"
-								: "ScreenshotFailed",
-					)
+					const { savedFile, result } = yield* saveScreenshot(png)
+					if (savedFile !== undefined) downloads.addFile(savedFile, priv)
+					report(result)
 				}).pipe(Effect.withSpan("Browser.captureSite")),
 			)
 		}
@@ -398,31 +386,51 @@ export class SiteControls extends Context.Service<SiteControls>()("bark/browser/
 		return {
 			siteDarkMode,
 			sitePermissions,
-			signIns,
-			signInShown,
-			syncPrompt,
-			activeSite,
-			openSiteControls,
-			find,
+			state: () => ({
+				site: activeSite(),
+				prompt: sitePermissions.shown(),
+				signIn: signInShown(),
+				nowPlaying: nowPlaying(),
+				contentBlocking: blocking.state(),
+				downloads: downloads.list(),
+			}),
 			zoomSite,
-			zoomShown,
 			setSiteMuted,
-			blockingCommands: {
+			actions: {
+				PauseAllMedia: mediaControls.pauseAll,
+				FindInPage: find.open,
+				FindNext: () => find.again(true),
+				FindPrevious: () => find.again(false),
+				ZoomIn: () => zoomShown("In"),
+				ZoomOut: () => zoomShown("Out"),
+				ActualSize: () => zoomShown("Reset"),
+				TakeScreenshot: captureSite,
+			},
+			commands: {
+				...downloadBucket.commands,
+				OpenSiteControls: ({ anchor }) => openSiteControls(anchor),
+				FindInPage: ({ text, forward }) => find.search(text, forward),
+				ShareSite: ({ x, y }) => shareSite(x, y),
+				CaptureSite: captureSite,
+				...sitePermissions.commands,
+				AnswerEnginePrompt: ({ id, answer }) => engineAsks.answer(id, answer),
+				AnswerSignIn: ({ id, credentials }) => {
+					signIns.answer(id, credentials)
+					syncPrompt()
+				},
+				ToggleSiteMuted: toggleSiteMuted,
+				...siteDarkMode.commands,
+				...mediaControls.commands,
+				ZoomSite: ({ direction }) => zoomSite(direction),
+
 				SetContentBlocking: ({ enabled }) => void runFork(blocking.setEnabled(enabled)),
 				SetBlockingList: ({ id, enabled }) => void runFork(blocking.setList(id, enabled)),
 				UpdateBlockingLists: () => void runFork(blocking.update),
 				ToggleSiteBlocking: toggleSiteBlocking,
-			} satisfies CommandHandlers<
-				"SetContentBlocking" | "SetBlockingList" | "UpdateBlockingLists" | "ToggleSiteBlocking"
-			>,
-			toggleSiteMuted,
-			mediaControls,
-			nowPlaying,
+			} satisfies FeatureCommands,
 			downloadBucket,
 			downloads,
 			clearSiteData,
-			shareSite,
-			captureSite,
 		}
 	}),
 }) {
