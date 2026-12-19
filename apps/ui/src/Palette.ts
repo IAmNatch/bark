@@ -42,6 +42,7 @@ import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
 import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
 import { Clock, Effect, Layer, Match, Option, Schema, Stream } from "effect"
+import { focusField, selectField } from "./tessera/commands.ts"
 import type { Glyph as GlyphName } from "./Icon.ts"
 import { isMac, shortcutText } from "./keys.ts"
 import { selectionStep } from "./palette-keys.ts"
@@ -447,7 +448,7 @@ const changedBrowserState = PaletteDef.update("ChangedBrowserState", ($, { state
 			previous.overlay.mod &&
 			hasOverlay(state, "Palette") &&
 			!state.overlay.mod
-			? next.run(TesseraCommand.focus(Query, silent))
+			? next.run(focusField(Query))
 			: next
 	}
 	// Opened, or switched between Cmd+T and Cmd+L: start over, with the active tab's URL selected for Cmd+L.
@@ -463,7 +464,7 @@ const changedBrowserState = PaletteDef.update("ChangedBrowserState", ($, { state
 		typedBeforeScope: "",
 		completing: false,
 		highlighted: 0,
-	}).run(TesseraCommand.select(Query, { start: 0, end: text.length }, silent))
+	}).run(selectField(Query, text.length))
 })
 
 /**

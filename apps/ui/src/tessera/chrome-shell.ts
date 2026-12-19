@@ -430,9 +430,9 @@ const trackPlaced = <N>(kit: Kit<N>, parent: N) => {
 	}
 }
 
-export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
+export const chromeShellExtensions: ReadonlyArray<readonly [UI.AnyExtension, Drawn]> = [
 	[
-		BrowserWindow.name,
+		BrowserWindow,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: NativeClass.app })
@@ -466,7 +466,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		SidebarResizeEdge.name,
+		SidebarResizeEdge,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: NativeClass.sidebarEdge, "aria-hidden": "true" })
@@ -476,7 +476,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		PageStage.name,
+		PageStage,
 		{
 			create: (kit) => ({
 				node: kit.el("main", { class: NativeClass.content }),
@@ -485,7 +485,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		EdgeTriggerZone.name,
+		EdgeTriggerZone,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { "aria-hidden": "true" })
@@ -505,7 +505,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		SidebarShell.name,
+		SidebarShell,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("aside", { class: NativeClass.sidebar })
@@ -540,7 +540,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		SidebarTitlebar.name,
+		SidebarTitlebar,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: "titlebar" })
@@ -637,7 +637,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		ProfileCarousel.name,
+		ProfileCarousel,
 		{
 			create: (kit, fire) => {
 				const viewport = kit.el("div", { class: NativeClass.profileViewport })
@@ -710,7 +710,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		ProfilePaneView.name,
+		ProfilePaneView,
 		{
 			create: (kit) => {
 				const node = kit.el("div", { class: "profile-pane" })
@@ -732,7 +732,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		ProfileHeaderBar.name,
+		ProfileHeaderBar,
 		{
 			create: (kit, fire, initialArgs) => {
 				const isPrivate = initialBool(initialArgs, "private")
@@ -885,7 +885,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		TabScrollList.name,
+		TabScrollList,
 		{
 			create: (kit) => ({
 				node: kit.el("div", { class: NativeClass.tabScroll }),
@@ -894,7 +894,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		ZoneDivider.name,
+		ZoneDivider,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: "divider" })
@@ -924,7 +924,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		NewTabRow.name,
+		NewTabRow,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", { type: "button", class: "new-tab" })
@@ -944,7 +944,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		SidebarFooter.name,
+		SidebarFooter,
 		{
 			create: (kit) => ({
 				node: kit.el("footer", { class: "bottom-bar" }),
@@ -953,7 +953,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		FooterStartGroup.name,
+		FooterStartGroup,
 		{
 			create: (kit) => ({
 				node: kit.el("div", { class: "bottom-start" }),
@@ -962,7 +962,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		ProfileSpacesNav.name,
+		ProfileSpacesNav,
 		{
 			create: (kit) => ({
 				node: kit.el("nav", { class: "spaces", "aria-label": "Profiles" }),
@@ -971,7 +971,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		DownloadsBucketButton.name,
+		DownloadsBucketButton,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", {
@@ -1008,7 +1008,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		FeedbackTrigger.name,
+		FeedbackTrigger,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", {
@@ -1037,7 +1037,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		ProfileSpaceButton.name,
+		ProfileSpaceButton,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", { type: "button", class: "space" })
@@ -1098,7 +1098,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		NewMenuTrigger.name,
+		NewMenuTrigger,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", {
@@ -1130,7 +1130,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		AgentStatusBar.name,
+		AgentStatusBar,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: "agent-bar", role: "status" })
@@ -1160,7 +1160,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		UpdateStatusBanner.name,
+		UpdateStatusBanner,
 		{
 			create: (kit, fire, initialArgs) => {
 				const ready = initialKind(initialArgs) === "Ready"
@@ -1261,7 +1261,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		UpdatedNoticeCard.name,
+		UpdatedNoticeCard,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: "update-card updated", role: "group" })

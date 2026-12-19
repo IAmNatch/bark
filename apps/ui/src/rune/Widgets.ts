@@ -665,6 +665,9 @@ export function attachWidget(from: string | Launch, owner: Node, browser: Browse
 	/** The names the draw in progress has placed. The rest are removed when it ends. */
 	const used = new Set<string>()
 	let parts: ReadonlyArray<Part> = []
+	// The helper and host count complete trees on their ordered pipe. Only an
+	// accepted tree advances the sequence that accompanies the source part ID.
+	let observed = 0
 	let helper: Helper | undefined
 	let closed = false
 	let expanded = false
@@ -705,7 +708,7 @@ export function attachWidget(from: string | Launch, owner: Node, browser: Browse
 			: event.kind !== "click"
 				? event.kind
 				: (raises ?? (p.events.includes("change") ? "change" : "click"))
-		send({ _tag: "event", id: p.id, kind, value: event.value })
+		send({ _tag: "event", id: p.id, observed, kind, value: event.value })
 		if (event.kind === "click" && expanded) toggleActions()
 		return true
 	}
@@ -755,8 +758,11 @@ export function attachWidget(from: string | Launch, owner: Node, browser: Browse
 		drawn.children = []
 		drawn.text = text
 		// A press can arrive after the tree that drew its target was replaced: it reaches nothing.
-		const input = (event: typeof Input.Type) =>
-			part !== undefined && nodes.get(name) === drawn && dispatch(part, event, raises)
+		const input = (event: typeof Input.Type): boolean =>
+			part !== undefined &&
+			nodes.get(name) === drawn &&
+			drawn.widget?.input === input &&
+			dispatch(part, event, raises)
 		drawn.widget = { attrs, input }
 		nodes.set(name, drawn)
 		used.add(name)
@@ -848,6 +854,7 @@ export function attachWidget(from: string | Launch, owner: Node, browser: Browse
 			depth.set(part.id, level + 1)
 		}
 		clearTimeout(startup)
+		observed++
 		parts = next
 		if (!menu()) expanded = false
 		draw()
@@ -910,6 +917,7 @@ export function attachWidget(from: string | Launch, owner: Node, browser: Browse
 	function start() {
 		if (closed) return
 		started = epoch = performance.now()
+		observed = 0
 		messages = 0
 		sent = undefined
 		// A stale helper's last lines and exit must never end its replacement.

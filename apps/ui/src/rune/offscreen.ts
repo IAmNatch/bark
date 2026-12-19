@@ -24,7 +24,7 @@ const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Input))
 // Keep only live nodes, so even long playtests don't have to replay the patch history.
 export const offscreenInput = (binary: string) => {
 	const nodes = new Map<number, Patch["put"][number]>()
-	const runFixture = (id: number, { width, height }: Size, gesture?: "tap" | "wheel") => {
+	const runFixture = (id: number, { width, height }: Size, gesture?: "tap" | "wheel" | "field") => {
 		const dir = mkdtempSync(join(tmpdir(), "bark-hit-"))
 		try {
 			const script = join(dir, "input.json")
@@ -34,7 +34,7 @@ export const offscreenInput = (binary: string) => {
 				key: String(id),
 				dy: gesture === "wheel" ? 30 : undefined,
 			}
-			writeFileSync(script, JSON.stringify(gesture ? [action] : []))
+			writeFileSync(script, JSON.stringify(gesture && gesture !== "field" ? [action] : []))
 			const run = spawnSync(
 				binary,
 				[
@@ -90,15 +90,19 @@ export const offscreenInput = (binary: string) => {
 			rmSync(dir, { recursive: true, force: true })
 		}
 	}
-	const play = (id: number, size: Size, gesture: "tap" | "wheel") => {
+	const play = (id: number, size: Size, gesture: "tap" | "wheel" | "field") => {
 		const { stdout } = runFixture(id, size, gesture)
 		const events = stdout
 			.split("\n")
 			.filter((l) => l.startsWith("event "))
 			.map((l) => decode(l.slice(6)))
-		const hit = events.find(
-			(e) =>
-				e.kind === "input" || (gesture === "tap" && (e.kind === "click" || e.kind === "pointerdown")),
+		// Give the editor a frame to take the keyboard and another to report it.
+		// No tap here. It would change the very selection we're checking.
+		const hit = events.find((e) =>
+			gesture === "field"
+				? e.kind === "fieldReply" && e.id === id
+				: e.kind === "input" ||
+					(gesture === "tap" && (e.kind === "click" || e.kind === "pointerdown")),
 		)
 		if (!hit || hit.id !== id) throw new Error("Rune missed " + id + ": " + stdout)
 		return hit
@@ -113,6 +117,7 @@ export const offscreenInput = (binary: string) => {
 		},
 		/** Where node `id` is laid out in a window of `size`: left, top, width and height. */
 		rect: (id: number, size: Size) => runFixture(id, size).rect,
+		field: (id: number, size: Size) => play(id, size, "field"),
 		click: (id: number, size: Size) => play(id, size, "tap"),
 		step: (id: number, size: Size) => play(id, size, "wheel"),
 	}

@@ -12,9 +12,10 @@
 import { BrowserState, hasOverlay, ShellCommand, type SignInPrompt, SignInId } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
+import { TextField, UI } from "@mapletechlabs/tessera"
 import { Layer, Schema, Stream } from "effect"
-import { finishExit, silent, SITE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
+import { focusField } from "./tessera/commands.ts"
+import { finishExit, SITE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 
@@ -115,7 +116,7 @@ const SignInNoDeps = SignInDef.make({
 								username: TextField.set($.model.username, ""),
 								password: TextField.set($.model.password, ""),
 							})
-							.run(TesseraCommand.focus(UsernameField, silent))
+							.run(focusField(UsernameField))
 			}
 			return signInOf($.model.browser) === null
 				? $.evolve({ browser: state })

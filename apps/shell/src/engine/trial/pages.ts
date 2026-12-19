@@ -1,6 +1,6 @@
 import { inflateSync } from "node:zlib"
 import { type Duration, Effect, Option, Schedule } from "effect"
-import { Engine, type Page } from "@bark/engine"
+import { Engine, type ExtensionAction, type Page } from "@bark/engine"
 import {
 	type AddressBarPlace,
 	CONTENT_INSET,
@@ -10,8 +10,9 @@ import {
 } from "@bark/protocol"
 import { Browser } from "../../browser.ts"
 import { headless } from "../../env.ts"
-import { POPUP_GAP } from "../../extension-popup.ts"
-import { POPUP_CHECK_EXTENSION, POPUP_CHECK_SIZE } from "./extension-fixture.ts"
+import { POPUP_GAP, popupBounds } from "../../extension-popup.ts"
+import { extensionPopup, POPUP_MAX, POPUP_MIN } from "../extension-popup.ts"
+import { POPUP_CHECK_EXTENSION, POPUP_CHECK_PAGE, POPUP_CHECK_SIZE } from "./extension-fixture.ts"
 import {
 	BLOCKING_PAGE_RESULTS,
 	CHECK_BLOCKING,
@@ -1325,6 +1326,73 @@ export const checkScrolledDraw = Effect.fn("Trial.checkScrolledDraw")(function* 
 	console.log("A page made behind, pictured twice at once and scrolled, was drawn scrolled")
 })
 
+const checkPlacement = (
+	place: AddressBarPlace,
+	anchor: Rect,
+	bounds: Rect,
+	content: { width: number; height: number },
+) => {
+	if (anchor.width <= 0 || anchor.height <= 0)
+		throw new Error(`The ${place} button was not measured: its popup hung from the window's corner`)
+	if (Math.abs(bounds.y - (anchor.y + anchor.height + POPUP_GAP)) > 0.5)
+		throw new Error(`The ${place} button's popup is not just below it`)
+	if (bounds.x > anchor.x + anchor.width || bounds.x + bounds.width < anchor.x)
+		throw new Error(`The ${place} button's popup is not under it`)
+	if (
+		bounds.x < CONTENT_INSET ||
+		bounds.y < CONTENT_INSET ||
+		bounds.x + bounds.width > content.width - CONTENT_INSET ||
+		bounds.y + bounds.height > content.height - CONTENT_INSET
+	)
+		throw new Error(`The ${place} button's popup runs out of the window`)
+	if (
+		content.width - 2 * CONTENT_INSET >= POPUP_CHECK_SIZE.width &&
+		bounds.width !== POPUP_CHECK_SIZE.width
+	)
+		throw new Error(`The ${place} button's popup is not as wide as its page asks`)
+}
+
+// Some test profiles have no extension runtime, or do not allow unpacked
+// packages. Keep checking placement with the same page in a real engine view.
+// Replay only the pinned button in Rune. No extension is enabled or run here.
+type PopupButtons = Effect.Effect<ReadonlyArray<{ place: AddressBarPlace; action: ExtensionAction }>, unknown>
+const replayPopup = (anchors: PopupButtons) =>
+	Effect.gen(function* () {
+		const engine = yield* Engine
+		const browser = yield* Browser
+		const content = browser.window.contentSize()
+		const buttons = yield* anchors
+		for (const { place, action } of buttons) {
+			const view = engine.createPageView(browser.session())
+			try {
+				yield* view.ready
+				view.setBounds({ x: 0, y: 0, width: POPUP_MAX.width, height: POPUP_MIN })
+				yield* view.page.loadAndWait("data:text/html," + encodeURIComponent(POPUP_CHECK_PAGE))
+				const popup = yield* extensionPopup(view, action, () => view.page.close())
+				if (!popup.shown) return yield* Effect.die("Missing popup view")
+				const { anchor, alignment, size } = popup.shown
+				const bounds = popupBounds({ anchor, alignment, size, content })
+				checkPlacement(place, anchor, bounds, content)
+				view.setBounds(bounds)
+				yield* view.page
+					.run(`innerWidth === ${bounds.width} && innerHeight === ${bounds.height}`)
+					.pipe(
+						Effect.repeat({
+							schedule: Schedule.spaced(40),
+							until: (matches) => matches === true,
+						}),
+						Effect.timeout("5 seconds"),
+					)
+				console.log(
+					`Offscreen ${place} popup placement in ${engine.name} with a fixture page`,
+					bounds,
+				)
+			} finally {
+				view.page.close()
+			}
+		}
+	}).pipe(Effect.timeout("25 seconds"))
+
 /**
  * The extension's popup hangs just below its pinned button, in each address bar that has the button, and
  * stays in the window (`extension-fixture.ts`). `button` is the button's part in the shell's document as it
@@ -1332,13 +1400,14 @@ export const checkScrolledDraw = Effect.fn("Trial.checkScrolledDraw")(function* 
  * as it does for a person's click: a button Rune had no box for put the popup in the window's corner.
  */
 export const checkExtensionPopup = Effect.fn("Trial.checkExtensionPopup")(function* (
+	anchorsOffscreen: PopupButtons,
 	button: () => number,
 	press: (part: number) => void,
 ) {
 	const engine = yield* Engine
 	if (!engine.capabilities.extensions) {
-		console.log("Extension popup placement skipped: the browser's engine runs no extensions")
-		return
+		console.log("No extension runtime in this profile. Replaying popup placement offscreen.")
+		return yield* replayPopup(anchorsOffscreen)
 	}
 	const browser = yield* Browser
 	const until = (what: string, ready: () => boolean, timeout: Duration.Input = "10 seconds") =>
@@ -1361,10 +1430,10 @@ export const checkExtensionPopup = Effect.fn("Trial.checkExtensionPopup")(functi
 		const fixture = browser.state().extensions.find((each) => each.name === POPUP_CHECK_EXTENSION)
 		if (!fixture) return yield* Effect.die("The profile catalog lost the popup fixture")
 		console.log(
-			"Extension popup placement skipped because the fixture has no active runtime",
+			"No active extension runtime for the fixture. Replaying popup placement offscreen.",
 			fixture.runtimes,
 		)
-		return
+		return yield* replayPopup(anchorsOffscreen)
 	}
 	if (extension()?.pinned !== true) browser.run(ShellCommand.cases.ToggleExtensionPinned.make({ id }))
 	yield* until("the extension's button", () => extension()?.pinned === true && button() !== 0)
@@ -1404,26 +1473,7 @@ export const checkExtensionPopup = Effect.fn("Trial.checkExtensionPopup")(functi
 		)
 		if (bounds === undefined || anchor === undefined)
 			return yield* Effect.die(`The ${place} button's popup did not say where it hangs from`)
-		if (anchor.width <= 0 || anchor.height <= 0)
-			return yield* Effect.die(
-				`The ${place} button was not measured: its popup hung from the window's corner`,
-			)
-		if (Math.abs(bounds.y - (anchor.y + anchor.height + POPUP_GAP)) > 0.5)
-			return yield* Effect.die(`The ${place} button's popup is not just below it`)
-		if (bounds.x > anchor.x + anchor.width || bounds.x + bounds.width < anchor.x)
-			return yield* Effect.die(`The ${place} button's popup is not under it`)
-		if (
-			bounds.x < CONTENT_INSET ||
-			bounds.y < CONTENT_INSET ||
-			bounds.x + bounds.width > content.width - CONTENT_INSET ||
-			bounds.y + bounds.height > content.height - CONTENT_INSET
-		)
-			return yield* Effect.die(`The ${place} button's popup runs out of the window`)
-		if (
-			content.width - 2 * CONTENT_INSET >= POPUP_CHECK_SIZE.width &&
-			bounds.width !== POPUP_CHECK_SIZE.width
-		)
-			return yield* Effect.die(`The ${place} button's popup is not as wide as its page asks`)
+		checkPlacement(place, anchor, bounds, content)
 		// Its button again closes it.
 		press(button())
 		yield* until(`the ${place} popup to close`, () => browser.extensionPopupBounds() === undefined)

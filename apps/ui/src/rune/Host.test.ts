@@ -1,8 +1,10 @@
 import { Renderer, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Effect, Schema } from "effect"
+import { UI } from "@mapletechlabs/tessera"
+import { Effect, Fiber, Queue, Schema } from "effect"
+import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
-import { runeHost, type Patch } from "./Host.ts"
+import { runeHost, type Node, type Patch } from "./Host.ts"
 import type { Item } from "./Wire.ts"
 
 const IdsMessage = UiSchema.TaggedEnum({ Set: { shown: Schema.Boolean, id: Schema.String } })
@@ -138,3 +140,105 @@ it("re-emits ARIA referrers without stale labelledBy when a label, its subtree, 
 		yield* Effect.yieldNow
 		expect(input()?.attrs.labelledBy).toBe(String(label()?.id))
 	}).pipe(Effect.scoped, Effect.runPromise))
+
+it("names the active option in the first patch and tracks replacements while the list is parked", () =>
+	Effect.gen(function* () {
+		const rune = runeHost(
+			() => null,
+			() => {},
+			() => {},
+		)
+		const host: Renderer.Host<Node> = (yield* Renderer.Renderer.pipe(Effect.provide(rune.layer))).host
+		const field = host.createElement("ts:searchField", {})
+		const list = host.createElement("ts:list", {})
+		host.setProp(list, "role", "listbox")
+		host.insertBefore(rune.root, field, undefined)
+		host.insertBefore(rune.root, list, undefined)
+		const addRow = () => {
+			const row = host.createElement("ts:item", {})
+			host.setProp(row, "current", true)
+			host.insertBefore(list, row, undefined)
+			return row
+		}
+		const first = addRow()
+		host.commit?.()
+		const editor = field.children.flatMap((n) => n.children).find((n) => n.tag === "input")!
+		expect(editor.item?.attrs.active).toBe(String(first.children[0]!.id))
+		host.insertBefore(host.createContainer!(), list, undefined)
+		host.commit?.()
+		expect(editor.item?.attrs.active).toBeUndefined()
+		host.remove(first)
+		const next = addRow()
+		host.insertBefore(rune.root, list, undefined)
+		host.commit?.()
+		expect(editor.item?.attrs.active).toBe(String(next.children[0]!.id))
+	}).pipe(Effect.runPromise))
+
+it("checks focus and selection against the matching live Rune editor and cancels stale requests", () =>
+	Effect.gen(function* () {
+		const controls = yield* Queue.unbounded<string>()
+		const rune = runeHost(
+			() => null,
+			() => {},
+			() => {},
+			{
+				size: () => ({ width: 800, height: 600 }),
+				control: (_, data) => Queue.offerUnsafe(controls, data),
+			},
+		)
+		yield* Effect.gen(function* () {
+			const host: Renderer.Host<Node> = (yield* Renderer.Renderer).host
+			const commands = yield* UI.Host
+			const field = host.createElement("ts:textField", {})
+			host.setProp(field, "value", { text: "a🌲bc", rev: 0, edit: 1 })
+			host.setProp(field, "secret", true)
+			host.insertBefore(rune.root, field, undefined)
+			host.commit?.()
+			const editor = field.children.find((n) => n.tag === "input")!
+			expect(editor.item?.attrs.type).toBe("password")
+			const id = editor.id
+			const select = commands.selectChecked!(field, { start: 1, end: 3 })
+			const focus = commands.focusChecked!(field, true)
+			const answer = (request: string, end: number) =>
+				rune.input({ id, kind: "fieldReply", request, focused: true, start: 1, end })
+			expect((yield* commands.selectChecked!(field, { start: -1, end: 3 })).kind).toBe("refused")
+			expect((yield* commands.selectChecked!(field, { start: 1, end: 6 })).kind).toBe("refused")
+			const first = yield* Effect.forkChild(select)
+			const [source, request, start, end] = (yield* Queue.take(controls)).split(" ")
+			expect([source, start, end]).toEqual([String(id), "1", "3"])
+			expect(rune.input({ id: field.id, kind: "fieldReply", request, focused: true })).toBe(false)
+			expect(answer(request!, 5)).toBe(true)
+			expect((yield* Fiber.join(first)).kind).toBe("refused")
+			const second = yield* Effect.forkChild(select)
+			const next = (yield* Queue.take(controls)).split(" ")[1]!
+			expect(answer(request!, 3)).toBe(false)
+			expect(answer(next, 3)).toBe(true)
+			expect(yield* Fiber.join(second)).toEqual({
+				kind: "applied",
+				observed: { focused: true, start: 1, end: 3 },
+			})
+			expect(answer(next, 3)).toBe(false)
+
+			const waiting = yield* Effect.forkChild(focus)
+			yield* Queue.take(controls)
+			const latest = yield* Effect.forkChild(focus)
+			const token = (yield* Queue.take(controls)).split(" ")[1]!
+			expect((yield* Fiber.join(waiting)).kind).toBe("cancelled")
+			host.insertBefore(host.createContainer!(), field, undefined)
+			host.commit?.()
+			expect((yield* Fiber.join(latest)).kind).toBe("cancelled")
+			expect((yield* focus).kind).toBe("refused")
+			host.insertBefore(rune.root, field, undefined)
+			host.commit?.()
+			expect(answer(token, 3)).toBe(false)
+			const restored = yield* Effect.forkChild(focus)
+			yield* Queue.take(controls)
+			yield* TestClock.adjust(2500)
+			expect((yield* Fiber.join(restored)).kind).toBe("timedOut")
+			const closing = yield* Effect.forkChild(focus)
+			yield* Queue.take(controls)
+			rune.dispose()
+			expect((yield* Fiber.join(closing)).kind).toBe("cancelled")
+			expect((yield* focus).kind).toBe("cancelled")
+		}).pipe(Effect.provide(rune.layer))
+	}).pipe(Effect.provide(TestClock.layer()), Effect.runPromise))

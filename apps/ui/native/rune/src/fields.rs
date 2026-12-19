@@ -647,6 +647,55 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_sidebar_selection_gets_a_reply_without_presenting_a_frame() {
+        let attrs = json!({"value":"Reading 🌲","width":"200","height":"24"});
+        let mut rt = planted("input", attrs, (0.9, 0.5));
+        rt.poll = Some(crate::motion::poll);
+        for token in ["r1", "r2"] {
+            rt.update(|tree, _| {
+                tree.receive(crate::Patch {
+                    put: vec![
+                        serde_json::from_value(json!({
+                            "id":1, "tag":"input", "children":[],
+                            "attrs":{"value":"Reading 🌲","width":"200","height":"24",
+                                "takeFocus":token, "takeSelection":format!("{token} 0 10")}
+                        }))
+                        .unwrap(),
+                    ],
+                    drop: vec![],
+                });
+            });
+            rt.frame(1. / 60.);
+            assert!(rt.state.field_request.is_some());
+            rt.frame(1. / 60.);
+            assert!(rt.state.field_request.is_none());
+            let edit = &rt.state.edits[&1];
+            assert!(edit.focused);
+            assert_eq!((utf16_start(edit), utf16_end(edit)), (0, 10));
+        }
+    }
+
+    #[test]
+    fn checked_selection_uses_utf16_and_does_not_split_a_surrogate_pair() {
+        let attrs = json!({"value":"a🌲bc","width":"200","height":"24"});
+        let mut rt = planted("input", attrs, (0.9, 0.5));
+        rt.update(|tree, tx| tree.control(tx, "select", "1 r23 1 3"));
+        settle(&mut rt);
+        let edit = &rt.state.edits[&1];
+        assert!(edit.focused);
+        assert_eq!((utf16_start(edit), utf16_end(edit)), (1, 3));
+        assert_eq!(rt.state.field_request.take(), Some((1, "r23".into())));
+        rt.update(|tree, tx| tree.control(tx, "select", "1 r24 2 4"));
+        settle(&mut rt);
+        let edit = &rt.state.edits[&1];
+        assert_eq!((utf16_start(edit), utf16_end(edit)), (1, 3));
+        rt.update(|tree, tx| tree.control(tx, "select", "1"));
+        settle(&mut rt);
+        let edit = &rt.state.edits[&1];
+        assert_eq!((utf16_start(edit), utf16_end(edit)), (0, 5));
+    }
+
+    #[test]
     fn text_collapses_as_html_does_unless_its_rule_keeps_it() {
         assert_eq!(collapsed("one  two\n\tthree ", None), "one two three ");
         assert_eq!(collapsed(" a b", None), " a b");

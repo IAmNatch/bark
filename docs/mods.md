@@ -461,9 +461,9 @@ remote scripts, popups and form submissions. Bundle dependencies inline and keep
 
 Bark owns navigation, window creation and the command header. Each frame has a dedicated message port
 that can send a shared value or request Back from a command. It has no shell command API.
-The SDK ships with this repository. The isolated widget runtime pins the Effect UI build
-used by Tessera independently of the browser UI. The runtime includes Tessera under
-[its own license](https://github.com/MapleTechLabs/tessera/blob/v0.3.0/LICENSE).
+The SDK ships with this repository. The widget runtime and the browser UI share the
+catalog pins for Effect UI and Tessera. The runtime includes Tessera under
+[its own license](https://github.com/MapleTechLabs/tessera/blob/3bf1a46f0915d9e7a4c0c1176aac6e0848d69234/LICENSE).
 
 ## Live data
 

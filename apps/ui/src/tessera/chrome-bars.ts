@@ -183,9 +183,9 @@ const initialKind = (args: unknown) =>
 		? (args as { kind: string }).kind
 		: ""
 
-export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
+export const chromeBarExtensions: ReadonlyArray<readonly [UI.AnyExtension, Drawn]> = [
 	[
-		TopChromeBar.name,
+		TopChromeBar,
 		{
 			create: (kit) => ({
 				node: kit.el("header", { class: NativeClass.topBar }),
@@ -194,7 +194,7 @@ export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		UnifiedChromeBar.name,
+		UnifiedChromeBar,
 		{
 			create: (kit) => ({
 				node: kit.el("header", { class: NativeClass.unifiedBar }),
@@ -203,7 +203,7 @@ export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		ChromeBarGroup.name,
+		ChromeBarGroup,
 		{
 			create: (kit, _fire, initialArgs) => {
 				const kind = initialKind(initialArgs)
@@ -231,7 +231,7 @@ export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		WindowCaptionGroup.name,
+		WindowCaptionGroup,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div")
@@ -308,7 +308,7 @@ export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		NavigationButton.name,
+		NavigationButton,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", { type: "button", class: "icon-button" })
@@ -379,7 +379,7 @@ export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		AppMenuTrigger.name,
+		AppMenuTrigger,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", { type: "button", "aria-haspopup": "menu" })
@@ -416,7 +416,7 @@ export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		AddressBox.name,
+		AddressBox,
 		{
 			create: (kit) => {
 				const node = kit.el("div", { class: NativeClass.address })
@@ -454,7 +454,7 @@ export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		AddressDisplay.name,
+		AddressDisplay,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", {
@@ -570,7 +570,7 @@ export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		CopyLinkTrigger.name,
+		CopyLinkTrigger,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", {
@@ -609,7 +609,7 @@ export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		SiteControlsTrigger.name,
+		SiteControlsTrigger,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", {
@@ -641,7 +641,7 @@ export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		PinnedExtensionTrigger.name,
+		PinnedExtensionTrigger,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", { type: "button", class: "extension-action" })

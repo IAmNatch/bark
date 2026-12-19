@@ -161,12 +161,16 @@ it("sends a press to the part that was drawn and keeps each part's native elemen
 	last().say(tree(...button(1, "Log"), ...button(3, "Reset")))
 	const log = find("Log")
 	const reset = find("Reset")
+	const old = reset?.widget
 	expect(press("Reset")).toBe(true)
-	expect(JSON.parse(events()[0] ?? "")).toEqual({ _tag: "event", id: 3, kind: "click" })
+	expect(JSON.parse(events()[0] ?? "")).toEqual({ _tag: "event", id: 3, observed: 1, kind: "click" })
 	// The same parts in a new order: each keeps its element, so a press in flight still lands.
 	last().say(tree(...button(3, "Reset"), ...button(1, "Log again")))
 	expect(find("Log again")).toBe(log)
 	expect(find("Reset")).toBe(reset)
+	expect(old?.input({ id: reset!.id, kind: "click" })).toBe(false)
+	expect(press("Reset")).toBe(true)
+	expect(JSON.parse(events()[1] ?? "")).toMatchObject({ id: 3, observed: 2 })
 	expect(removed).toEqual([])
 })
 

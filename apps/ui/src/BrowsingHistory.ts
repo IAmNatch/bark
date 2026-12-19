@@ -17,18 +17,12 @@ import {
 } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
+import { TextField, UI } from "@mapletechlabs/tessera"
 import { Effect, Layer, Schema, Stream } from "effect"
+import { focusField } from "./tessera/commands.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
-import {
-	closeOverlay,
-	finishExit,
-	PALETTE_EXIT_MS,
-	silent,
-	WaitForExit,
-	waitForExit,
-} from "./overlay-exit.ts"
+import { closeOverlay, finishExit, PALETTE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { Favicon, Glyph } from "./tessera/extensions.ts"
 
 const BrowsingHistoryMessage = UiSchema.TaggedEnum({
@@ -262,9 +256,7 @@ export const BrowsingHistory = HistoryDef.make({
 			}
 			if (wasOpen && browser.activeProfileId === $.model.browser?.activeProfileId)
 				return $.evolve({ browser })
-			return load($, { ...resetFields($.model), browser, leaving: null }).run(
-				TesseraCommand.focus(Query, silent),
-			)
+			return load($, { ...resetFields($.model), browser, leaving: null }).run(focusField(Query))
 		},
 		ReceivedPage: ($, { page }) => {
 			if (page.profile !== $.model.browser?.activeProfileId || page.request !== $.model.request)
@@ -294,9 +286,9 @@ export const BrowsingHistory = HistoryDef.make({
 			return load($, patch)
 		},
 		ToggledHidden: ($) => load($, { hidden: !$.model.hidden }),
-		ClickedReset: ($) => load($, resetFields($.model)).run(TesseraCommand.focus(Query, silent)),
-		ClickedRetry: ($) => load($, {}).run(TesseraCommand.focus(Query, silent)),
-		ClickedPage: ($, { offset }) => load($, {}, offset).run(TesseraCommand.focus(Query, silent)),
+		ClickedReset: ($) => load($, resetFields($.model)).run(focusField(Query)),
+		ClickedRetry: ($) => load($, {}).run(focusField(Query)),
+		ClickedPage: ($, { offset }) => load($, {}, offset).run(focusField(Query)),
 		ClickedRemove: ($, { id }) =>
 			currentVisit($.model, id) ? load($, {}, $.model.page?.offset, id) : $.model,
 		HoveredRow: ($, { index }) => $.evolve({ highlighted: index }),

@@ -10,20 +10,14 @@
 import { BrowserState, hasOverlay } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
+import { TextField, UI } from "@mapletechlabs/tessera"
 import { Layer, Schema, Stream } from "effect"
+import { focusField } from "./tessera/commands.ts"
 import { displayKeys, isMac } from "./keys.ts"
 import { SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { type ShortcutRow, type ShortcutSection, shortcutMatches } from "./shortcut-list.ts"
-import {
-	closeOverlay,
-	finishExit,
-	PALETTE_EXIT_MS,
-	silent,
-	WaitForExit,
-	waitForExit,
-} from "./overlay-exit.ts"
+import { closeOverlay, finishExit, PALETTE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 
 const ShortcutsMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -79,7 +73,7 @@ const ShortcutsNoDeps = ShortcutsDef.make({
 							browser: state,
 							leaving: null,
 							query: TextField.set($.model.query, ""),
-						}).run(TesseraCommand.focus(Query, silent))
+						}).run(focusField(Query))
 			return wasOpen
 				? $.evolve({ browser: state, leaving: $.model.browser }).run(
 						waitForExit(PALETTE_EXIT_MS, ShortcutsMessage.CompletedWaitForExit()),

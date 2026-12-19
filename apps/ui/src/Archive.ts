@@ -19,21 +19,15 @@ import {
 } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
+import { TextField, UI } from "@mapletechlabs/tessera"
 import { Clock, Effect, Layer, Schema, Stream } from "effect"
+import { focusField } from "./tessera/commands.ts"
 import { ago } from "./download-text.ts"
 import { archiveMatches } from "./results.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress, titleOf } from "./tabs.ts"
-import {
-	closeOverlay,
-	finishExit,
-	PALETTE_EXIT_MS,
-	silent,
-	WaitForExit,
-	waitForExit,
-} from "./overlay-exit.ts"
+import { closeOverlay, finishExit, PALETTE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { Favicon, Glyph } from "./tessera/extensions.ts"
 
 const ArchiveMessage = UiSchema.TaggedEnum({
@@ -147,7 +141,7 @@ export const ArchiveNoDeps = ArchiveDef.make({
 					query: TextField.set($.model.query, ""),
 					highlighted: 0,
 					now,
-				}).run(TesseraCommand.focus(Query, silent))
+				}).run(focusField(Query))
 			}
 			return wasOpen
 				? $.evolve({ browser: state, leaving: $.model.browser, now }).run(

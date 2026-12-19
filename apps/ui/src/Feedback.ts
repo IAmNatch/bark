@@ -21,20 +21,14 @@ import {
 } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
+import { TextField, UI } from "@mapletechlabs/tessera"
 import { Layer, Match, Schema, Stream } from "effect"
+import { focusField } from "./tessera/commands.ts"
 import { isMac } from "./keys.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab } from "./tabs.ts"
-import {
-	closeOverlay,
-	finishExit,
-	PALETTE_EXIT_MS,
-	silent,
-	WaitForExit,
-	waitForExit,
-} from "./overlay-exit.ts"
+import { closeOverlay, finishExit, PALETTE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 
 const FeedbackMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -136,14 +130,14 @@ const FeedbackNoDeps = FeedbackDef.make({
 							details: TextField.set($.model.details, ""),
 							screenshot: true,
 							diagnostics: true,
-						}).run(TesseraCommand.focus(TitleInput, silent))
+						}).run(focusField(TitleInput))
 			return wasOpen
 				? $.evolve({ browser: state, leaving: $.model.browser }).run(
 						waitForExit(PALETTE_EXIT_MS, FeedbackMessage.CompletedWaitForExit()),
 					)
 				: $.evolve({ browser: state })
 		},
-		PickedKind: ($, { kind }) => $.evolve({ kind }).run(TesseraCommand.focus(TitleInput, silent)),
+		PickedKind: ($, { kind }) => $.evolve({ kind }).run(focusField(TitleInput)),
 		ChangedTitle: ($, edit) => {
 			if (isSending($.model.browser)) return $.model
 			let title = TextField.changed($.model.title, edit)

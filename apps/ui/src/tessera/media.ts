@@ -59,9 +59,9 @@ export const MediaStackView = UI.extension({
 
 const decodeMedia = Schema.decodeUnknownOption(MediaStackView.props)
 
-export const mediaExtensions: ReadonlyArray<readonly [string, Drawn]> = [
+export const mediaExtensions: ReadonlyArray<readonly [UI.AnyExtension, Drawn]> = [
 	[
-		MediaStackView.name,
+		MediaStackView,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", {

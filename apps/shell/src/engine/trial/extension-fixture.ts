@@ -14,6 +14,8 @@ export const POPUP_CHECK_EXTENSION = "Bark Popup Check"
 /** The size its popup's page asks for. */
 export const POPUP_CHECK_SIZE = { width: 600, height: 450 } as const
 
+export const POPUP_CHECK_PAGE = `<!doctype html><html><body style="margin:0"><div style="width:${POPUP_CHECK_SIZE.width}px;height:${POPUP_CHECK_SIZE.height}px;background:#246">${POPUP_CHECK_EXTENSION}</div></body></html>`
+
 /** Chrome's id for a public key: its SHA-256's first 32 hex digits, each written `a` to `p`. */
 const idOf = (publicKey: Buffer) =>
 	[...createHash("sha256").update(publicKey).digest("hex").slice(0, 32)]
@@ -43,9 +45,6 @@ export const writeExtensionFixture = (profile: string) => {
 			action: { default_popup: "popup.html", default_title: POPUP_CHECK_EXTENSION },
 		}),
 	)
-	writeFileSync(
-		join(folder, "popup.html"),
-		`<!doctype html><html><body style="margin:0"><div style="width:${POPUP_CHECK_SIZE.width}px;height:${POPUP_CHECK_SIZE.height}px;background:#246">${POPUP_CHECK_EXTENSION}</div></body></html>`,
-	)
+	writeFileSync(join(folder, "popup.html"), POPUP_CHECK_PAGE)
 	return id
 }

@@ -135,9 +135,9 @@ const decodeSidebarMod = Schema.decodeUnknownOption(SidebarModCard.props)
 const decodeModProvider = Schema.decodeUnknownOption(ModProviderButton.props)
 const decodeModCompact = Schema.decodeUnknownOption(ModCompactSlot.props)
 
-export const chromePageExtensions: ReadonlyArray<readonly [string, Drawn]> = [
+export const chromePageExtensions: ReadonlyArray<readonly [UI.AnyExtension, Drawn]> = [
 	[
-		SplitPagePanes.name,
+		SplitPagePanes,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: NativeClass.splitPanes })
@@ -268,7 +268,7 @@ export const chromePageExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		EmptyStartPage.name,
+		EmptyStartPage,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: "empty-page" })
@@ -338,7 +338,7 @@ export const chromePageExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		SidePanelFrame.name,
+		SidePanelFrame,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("aside")
@@ -384,7 +384,7 @@ export const chromePageExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		SidebarModCard.name,
+		SidebarModCard,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("section", {
@@ -503,7 +503,7 @@ export const chromePageExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		ModProviderButton.name,
+		ModProviderButton,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", { type: "button", class: "mod-provider" })
@@ -532,7 +532,7 @@ export const chromePageExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		ModToolbarStrip.name,
+		ModToolbarStrip,
 		{
 			create: (kit) => ({
 				node: kit.el("div", { class: "mod-strip", "aria-label": "Bark mods" }),
@@ -541,7 +541,7 @@ export const chromePageExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		ModCompactSlot.name,
+		ModCompactSlot,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", {

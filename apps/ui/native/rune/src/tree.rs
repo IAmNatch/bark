@@ -51,6 +51,8 @@ pub(crate) struct Tree {
     pub(crate) values: RefCell<Vec<String>>,
     pub(crate) removal: Option<(&'static str, usize)>,
     pub(crate) focused: std::cell::Cell<Option<Id>>,
+    pub(crate) field_request: Option<(Id, String)>,
+    pub(crate) field_polled: Option<std::time::Instant>,
     // A surface's keys pressed after the document moved focus (`focus`, `select`, `blur`) and
     // before a frame applied the move: they go where focus went, as a DOM's `focus()` is at once.
     pub(crate) refocusing: bool,
@@ -160,6 +162,13 @@ impl Tree {
             if self.pointed_row == Some(id) {
                 self.pointed_row = None;
             }
+            if self
+                .field_request
+                .as_ref()
+                .is_some_and(|(node, _)| *node == id)
+            {
+                self.field_request = None;
+            }
             self.nodes.remove(&id);
             self.pictures.remove(&id);
             self.sources.remove(&id);
@@ -267,9 +276,15 @@ impl Tree {
                 };
                 if asked("takeFocus") {
                     edit.focused = true;
+                    if let Some(token) = item.attrs.get("takeFocus").filter(|s| s.starts_with('r'))
+                    {
+                        self.field_request = Some((item.id, token.clone()));
+                        self.field_polled = None;
+                    }
                 }
                 if asked("takeSelection") {
-                    edit.set_selection(0, edit.text.len());
+                    let range = item.attrs["takeSelection"].split_once(' ').map(|(_, v)| v);
+                    crate::input::select_range(edit, range);
                 }
             }
             if item.attrs.contains_key("anchor")
@@ -439,7 +454,12 @@ impl Tree {
                     .then(|| self.options(at).first().copied())?
             })
         });
-        if let Some(next) = next {
+        if self.surface == 0
+            && self.field_polled.is_none()
+            && let Some((id, _)) = &self.field_request
+        {
+            tx.focus(id.to_string(), tx.focus_visible());
+        } else if let Some(next) = next {
             tx.focus(next.to_string(), tx.focus_visible());
         }
         // The next frame's `poll` brings a new open row into view from this patch's layout.

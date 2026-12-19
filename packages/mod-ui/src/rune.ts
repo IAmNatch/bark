@@ -24,19 +24,23 @@ const post = <T>(payload: T) => __post(JSON.stringify(payload))
 const ref = Effect.runSync(SubscriptionRef.make<Snapshot>({ rows: [], status: "Loading", shared: null }))
 let current: Route = { surface: "sidebar", command: "" }
 let serial = 0
+let sequence = 0
 class Part {
 	readonly id = ++serial
 	parent?: Part
 	children: Part[] = []
 	attrs = new Map<string, string>()
 	events?: Renderer.Events
+	// First tree with this parent, and the last tree that added or removed each listener.
+	attached = 0
+	readonly changed = new Map<string, number>()
 	constructor(
 		readonly tag: string,
 		public text?: string,
 	) {}
 }
 const root = new Part("root")
-const live = new Map<number, Part>()
+let live = new Map<number, Part>()
 const remove = (node: Part) => {
 	if (!node.parent) return
 	const siblings = node.parent.children
@@ -50,10 +54,10 @@ function prop(node: Part, name: string, value: unknown) {
 }
 const renderTree = () => {
 	const parts: object[] = []
-	live.clear()
+	const next = new Map<number, Part>()
 	const visit = (node: Part, parent: number) => {
 		if (parts.length >= 512) throw new Error("Too many widget elements")
-		live.set(node.id, node)
+		next.set(node.id, node)
 		parts.push({
 			id: node.id,
 			tag: node.tag,
@@ -66,6 +70,8 @@ const renderTree = () => {
 	}
 	for (const child of root.children) visit(child, 0)
 	post({ type: "tree", parts })
+	live = next
+	sequence++
 }
 const host: Renderer.Host<Part> = {
 	elements: ["html", "tessera"],
@@ -89,6 +95,7 @@ const host: Renderer.Host<Part> = {
 	},
 	insertBefore(parent, node, before) {
 		if (node === before) return
+		if (node.parent !== parent) node.attached = sequence + 1
 		remove(node)
 		node.parent = parent
 		parent.children.splice(before ? parent.children.indexOf(before) : parent.children.length, 0, node)
@@ -97,6 +104,11 @@ const host: Renderer.Host<Part> = {
 	parentOf: (node) => node.parent,
 	nextOf: (node) => node.parent?.children[node.parent.children.indexOf(node) + 1],
 	setEvents(node, handlers, dispatch, options) {
+		const previous = node.events?.handlers ?? {}
+		for (const name of Object.keys(previous))
+			if (!Object.hasOwn(handlers, name)) node.changed.set(name, sequence + 1)
+		for (const name of Object.keys(handlers))
+			if (!Object.hasOwn(previous, name)) node.changed.set(name, sequence + 1)
 		node.events = { handlers, dispatch, options }
 	},
 	commit: renderTree,
@@ -227,7 +239,12 @@ const decode = Schema.decodeUnknownSync(
 		Schema.TaggedUnion({
 			start: { route: Route, source: Schema.String, data },
 			update: { data },
-			event: { id: Schema.Int, kind: Schema.String, value: Schema.optional(Schema.String) },
+			event: {
+				id: Schema.Int,
+				observed: Schema.Int,
+				kind: Schema.String,
+				value: Schema.optional(Schema.String),
+			},
 		}),
 	),
 )
@@ -244,13 +261,32 @@ function receive(line: string) {
 		Effect.runSync(SubscriptionRef.set(ref, event.data))
 		return
 	}
+	if (event.observed < 1 || event.observed > sequence) return
 	const target = live.get(event.id)
+	// A move anywhere above the source invalidates the route, even for a direct listener.
 	for (let n = target; n; n = n.parent) {
+		if (event.observed < n.attached || n.attrs.has("disabled") || n.attrs.get("loading") === "true")
+			return
+	}
+	for (let n = target; n; n = n.parent) {
+		if (event.observed < (n.changed.get(event.kind) ?? 0)) return
+		if (event.kind === "click" && event.observed < (n.changed.get("press") ?? 0)) return
 		const events = n.events
 		if (!events) continue
 		const kind = event.kind === "click" && events.handlers.press ? "press" : event.kind
+		if (!Object.hasOwn(events.handlers, kind)) continue
 		const handler = events.handlers[kind]
 		if (handler === undefined) continue
+		if (n.tag.startsWith("ts:")) {
+			// Only the button and toggle in the widget subset raise events.
+			if (kind === "change" && n.tag === "ts:toggle")
+				events.dispatch(kind, handler, {
+					checked: n.attrs.get("indeterminate") === "true" || n.attrs.get("checked") !== "true",
+				})
+			else if (n.tag === "ts:button" && (kind === "press" || kind === "remove"))
+				events.dispatch(kind, handler, {})
+			return
+		}
 		const checked = target?.attrs.get("checked") !== "true"
 		events.dispatch(kind, handler, {
 			checked,

@@ -7,8 +7,8 @@ import { isImportPart } from "./Imports.ts"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { UI } from "@mapletechlabs/tessera"
 import { tesseraPart, tesseraStates } from "./TesseraStyles.ts"
-import { wrapHost } from "../tessera/host.ts"
-import { Equal, Layer, Schema } from "effect"
+import { type FieldCommand, type FieldObservation, wrapHost } from "../tessera/host.ts"
+import { Effect, Equal, Layer, Schema } from "effect"
 import { grainOpacity } from "../theme.ts"
 import {
 	backdropPaint,
@@ -34,7 +34,10 @@ export const Input = Schema.Struct({
 	alt: Schema.optional(Schema.Boolean),
 	start: Schema.optional(Schema.Int),
 	end: Schema.optional(Schema.Int),
+	request: Schema.optional(Schema.String),
+	focused: Schema.optional(Schema.Boolean),
 	kind: Schema.Literals([
+		"fieldReply",
 		"pointerdown",
 		"change",
 		"padStart",
@@ -221,6 +224,8 @@ function project(
 		const limit = node.attrs.get("maxlength")
 		if (limit !== undefined) attrs.maxlength = limit
 		if (isReadOnly(node.attrs)) attrs.readonly = "1"
+		// Protected entry must survive a change of surface or style.
+		if (node.attrs.get("type") === "password") attrs.type = "password"
 	}
 	if (node.tag === "img") {
 		const src = node.attrs.get("src")
@@ -261,6 +266,9 @@ const same = (a: Item, b: Item) => {
 	return aCount === bCount
 }
 
+// A remount can reuse a surface and its element IDs. Keep requests unique across hosts.
+let fieldSerial = 0
+
 /** Keep the renderer's keyed identity and handlers here. Only changed native elements cross the pipe. */
 export const runeHost = (
 	browser: () => BrowserState | null,
@@ -292,6 +300,14 @@ export const runeHost = (
 	const schemeDependent = new Set<Node>()
 	let width: number | undefined
 	const live = new Map<number, Node>()
+	let disposed = false
+	let pending:
+		| {
+				node: Node
+				request: string
+				finish: (result: UI.Outcome<FieldObservation>) => void
+		  }
+		| undefined
 	// The parts ARIA names by DOM id (`aria-labelledby`, `aria-activedescendant`), and those that
 	// reference each id: when an id or its referenced subtree changes, only its referrers are dirtied.
 	const ids = new Map<string, Node>()
@@ -375,6 +391,8 @@ export const runeHost = (
 		return false
 	}
 	const revive = (node: Node) => {
+		// A child inserted while parked may still be queued for removal in this commit.
+		detached.delete(node)
 		node.item = undefined
 		node.style = undefined
 		dirty.add(node)
@@ -458,6 +476,8 @@ export const runeHost = (
 		}
 		const drop: number[] = []
 		const forget = (node: Node) => {
+			if (pending?.node === node) pending.finish({ kind: "cancelled" })
+			node.asks = undefined
 			dirty.delete(node)
 			geometry.delete(node)
 			tabLists.delete(node)
@@ -776,6 +796,8 @@ export const runeHost = (
 		alt = false,
 		start,
 		end,
+		request,
+		focused,
 		x = 0,
 		y = 0,
 		rect,
@@ -784,6 +806,15 @@ export const runeHost = (
 	}: Input): boolean => {
 		const target = live.get(id)
 		if (!target) return false
+		if (kind === "fieldReply") {
+			if (pending?.node !== target || request !== pending.request) return false
+			pending.finish(
+				typeof focused === "boolean"
+					? { kind: "applied", observed: { focused, start, end } }
+					: { kind: "refused", reason: "invalid field reply" },
+			)
+			return true
+		}
 		// A queued press can outlive the pane that produced it. Finish any interaction
 		// already in flight, but never activate a hidden or inactive profile.
 		if (kind !== "blur" && kind !== "dragend" && kind !== "pointerleave") {
@@ -958,8 +989,52 @@ export const runeHost = (
 		requestSubmit: () => false,
 		showPicker: () => false,
 	})
+	// Only Rune's next frame knows which editor took focus and its UTF-16 selection.
+	// One keyboard per document. A later request supersedes one still awaiting a frame.
+	const fieldCommand: FieldCommand<Node> = (node, focused, range) =>
+		Effect.callback<UI.Outcome<FieldObservation>>((resume) => {
+			if (disposed) return resume(Effect.succeed({ kind: "cancelled" }))
+			if (
+				live.get(node.id) !== node ||
+				(node.tag !== "input" && node.tag !== "textarea") ||
+				node.item?.attrs.range !== undefined ||
+				node.item?.attrs.toggle !== undefined ||
+				(!surface && !focused) ||
+				(range && range.end > (node.attrs.get("value")?.length ?? 0))
+			)
+				return resume(Effect.succeed({ kind: "refused", reason: "unsupported field request" }))
+			for (let at: Node | undefined = node; at; at = at.parent) {
+				if (at.item?.attrs.hidden || at.attrs.has("disabled") || at.attrs.has("inert"))
+					return resume(Effect.succeed({ kind: "refused", reason: "inactive field" }))
+			}
+			pending?.finish({ kind: "cancelled" })
+			const request = "r" + ++fieldSerial
+			pending = {
+				node,
+				request,
+				finish: (result) => {
+					pending = undefined
+					resume(Effect.succeed(result))
+				},
+			}
+			const data = range ? `${request} ${range.start} ${range.end}` : request
+			if (surface) surface.control(range ? "select" : focused ? "focus" : "blur", `${node.id} ${data}`)
+			else {
+				node.asks = range ? { takeFocus: request, takeSelection: data } : { takeFocus: request }
+				dirty.add(node)
+				commit()
+			}
+			return Effect.sync(() => {
+				if (pending?.request === request) pending = undefined
+			})
+		}).pipe(
+			Effect.timeoutOrElse({
+				duration: "2500 millis",
+				orElse: () => Effect.succeed({ kind: "timedOut" as const }),
+			}),
+		)
 	// Tessera screens (`ts:*`) on this host: their primitives build the parts it draws (`tessera/`).
-	const tessera = wrapHost(host, html)
+	const tessera = wrapHost(host, html, fieldCommand)
 	const dividerIndex = (id: number) => {
 		const n = live.get(id)
 		return n?.parent ? n.parent.children.filter((c) => c.has(NativeClass.splitDivider)).indexOf(n) : -1
@@ -989,6 +1064,8 @@ export const runeHost = (
 			commit()
 		},
 		dispose: () => {
+			disposed = true
+			pending?.finish({ kind: "cancelled" })
 			for (const session of widgets.values()) session?.close()
 			widgets.clear()
 		},

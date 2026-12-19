@@ -14,10 +14,11 @@
 import { BrowserState, hasOverlay, type Overlay, ShellCommand } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
+import { TextField, UI } from "@mapletechlabs/tessera"
 import { Layer, Schema, Stream } from "effect"
+import { focusField, selectField } from "./tessera/commands.ts"
 import { findCount } from "./find-text.ts"
-import { closeOverlay, FIND_EXIT_MS, finishExit, silent, WaitForExit, waitForExit } from "./overlay-exit.ts"
+import { closeOverlay, FIND_EXIT_MS, finishExit, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 
@@ -69,9 +70,7 @@ const changedBrowserState = FindBarDef.update("ChangedBrowserState", ($, { state
 	// state, so a new `request` may be a new bar). Opened again mid-fade, the fade turns around.
 	if (before === null || after.request !== before.request) {
 		const text = $.model.query.text
-		const focused = $.evolve({ browser: state, leaving: null }).run(
-			TesseraCommand.select(FindField, { start: 0, end: text.length }, silent),
-		)
+		const focused = $.evolve({ browser: state, leaving: null }).run(selectField(FindField, text.length))
 		return !after.searched && text !== "" ? focused.run(find(text, true)) : focused
 	}
 	return $.evolve({ browser: state })
@@ -81,7 +80,7 @@ const changedBrowserState = FindBarDef.update("ChangedBrowserState", ($, { state
 const step = (query: string, forward: boolean) => (query === "" ? undefined : find(query, forward))
 
 /** A click on an arrow hands the keyboard back to the field, so Enter and ⇧Enter step again. */
-const refocus = TesseraCommand.focus(FindField, silent)
+const refocus = focusField(FindField)
 
 const FindBarNoDeps = FindBarDef.make({
 	init: () => ({ browser: null, leaving: null, query: TextField.empty }),

@@ -117,9 +117,9 @@ export const OnboardingView = UI.extension({
 const decodeOb = Schema.decodeUnknownOption(OnboardingView.props)
 const decodeKey = Schema.decodeUnknownOption(Schema.Struct({ key: Schema.String }))
 
-export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
+export const welcomeExtensions: ReadonlyArray<readonly [UI.AnyExtension, Drawn]> = [
 	[
-		OnboardingView.name,
+		OnboardingView,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: NativeClass.obLayer })
@@ -485,7 +485,9 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 						if (v.focusRev !== lastFocusRev) {
 							lastFocusRev = v.focusRev
 							const target = obBox
-							kit.later(() => kit.html.focus(kit.element(target), { preventScroll: false }))
+							kit.later(target, () =>
+								kit.html.focus(kit.element(target), { preventScroll: false }),
+							)
 						}
 					},
 				}

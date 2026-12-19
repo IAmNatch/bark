@@ -11,7 +11,8 @@
  */
 import type { Page } from "@bark/engine"
 import { ModManifest, ShellCommand } from "@bark/protocol"
-import type { Patch } from "@bark/ui/rune/Host"
+import type { Input, Patch } from "@bark/ui/rune/Host"
+import { extensionAnchors } from "@bark/ui/rune/extension-anchors"
 import { offscreenInput } from "@bark/ui/rune/offscreen"
 import { Done, Heard, nameOf, reading, type Reading } from "@bark/ui/rune/Reader"
 import { replayInput } from "@bark/ui/rune/replay"
@@ -21,6 +22,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { appDirectory } from "../app-directory.ts"
 import { Browser } from "../browser.ts"
+import { headless } from "../env.ts"
 import { checkAgent } from "../engine/trial/agent.ts"
 import { checkDownloads } from "../engine/trial/downloads.ts"
 import { checkFileUpload, checkLeavePage, checkPermissionPrompts } from "../engine/trial/features.ts"
@@ -117,6 +119,8 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 	const hovered: Array<string> = []
 	/** What the native process read of a window for a reader, by the request's number (`Reader.swift`). */
 	const axAnswers = new Map<number, string>()
+	let fieldReply: typeof Input.Type | undefined
+	let tabNameField: Patch["put"][number] | undefined
 	/** Frames of the sidebar's slide heard. */
 	let sidebarFrames = 0
 	/** The views each window last stacked, back to front. */
@@ -132,6 +136,7 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		layout.update(patch)
 		for (const id of patch.drop) if (engineRows.includes(id)) engineRows.splice(engineRows.indexOf(id), 1)
 		for (const item of patch.put) {
+			if (hasClass(item, "tab-name-input")) tabNameField = item
 			if (hasClass(item, "new-button")) plus = item.id
 			if (hasClass(item, "new-tab")) newTab = item.id
 			if (hasClass(item, "site-controls-button")) siteControls = item.id
@@ -380,6 +385,40 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		const second = browser.openTab("about:blank", true, "Today")
 		yield* until(() => browser.activeTabId() === second && rows === 2)
 		yield* drawn(browser.contentsOf(second))
+		// The sidebar's inline editor receives its selection in a patch, unlike the Find overlay.
+		const position = browser.state().tabs.findIndex((tab) => tab.id === second)
+		browser.run({ _tag: "MoveTab", id: second, zone: "Pinned", index: 0 })
+		yield* until(() => browser.state().tabs.some((tab) => tab.id === second && tab.zone === "Pinned"))
+		const pinnedName = "Reading 🌲"
+		browser.run({ _tag: "RenameTab", id: second, name: pinnedName })
+		browser.run({ _tag: "EditTabName", id: second })
+		yield* until(() => tabNameField?.attrs.value === pinnedName, "the pinned tab name editor")
+		yield* until(() => tabNameField?.attrs.takeFocus !== undefined, "the sidebar selection request")
+		const editor = tabNameField
+		if (!editor?.attrs.takeFocus) return yield* Effect.die("Missing sidebar editor")
+		const matches = (reply: typeof Input.Type | undefined) =>
+			reply?.surface === 0 && reply.id === editor.id && reply.request === editor.attrs.takeFocus
+		// A covered main window can poll without laying out its keyboard. Check
+		// the same committed tree in Rune's offscreen runtime in that case.
+		const replay = headless || process.env.BARK_WINDOW === "hidden"
+		if (!replay) yield* until(() => matches(fieldReply), "the reply to the sidebar selection request")
+		const selection = replay ? layout.field(editor.id, browser.window.contentSize()) : fieldReply
+		if (
+			!matches(selection) ||
+			!selection?.focused ||
+			selection.start !== 0 ||
+			selection.end !== pinnedName.length
+		)
+			return yield* Effect.die(
+				`Expected the full pinned name, got focus=${selection?.focused} range=${selection?.start}..${selection?.end}`,
+			)
+		browser.run({ _tag: "RenameTab", id: second, name: "" })
+		yield* until(() => browser.state().renamingTab === null)
+		browser.run({ _tag: "MoveTab", id: second, zone: "Today", index: position })
+		yield* until(
+			() => rows === 2 && browser.state().tabs.some((tab) => tab.id === second && tab.zone === "Today"),
+		)
+		console.log("Rune confirmed the pinned tab name selection", replay ? "offscreen" : "in the window")
 		/** Presses a part of the shell's own tree. */
 		const click = (node: number) => {
 			if (!offscreen) return write(encodeLine({ _tag: "Click", id: node }))
@@ -479,6 +518,24 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			if (!now.shell.some((part) => part.role === "AXButton") || now.pages.length === 0)
 				throw new Error("The find bar hid the window from a reader")
 		})
+		const findField = overlay.find("Find in page")
+		const query = "test🌲"
+		yield* act(findField, "value", query)
+		yield* until(() => overlay.find(query) === findField)
+		const previousRequest = fieldReply?.request
+		shortcut("f", 3)
+		yield* until(
+			() =>
+				fieldReply?.surface === surface &&
+				fieldReply.id === findField &&
+				fieldReply.request !== undefined &&
+				fieldReply.request !== previousRequest &&
+				fieldReply.focused === true &&
+				fieldReply.start === 0 &&
+				fieldReply.end === query.length,
+			"Rune's focused Find field and selected UTF-16 range",
+		)
+		console.log("Rune confirmed the Find field's focus and UTF-16 selection")
 		yield* dismiss()
 		shortcut("s", 1)
 		yield* until(() => !browser.state().sidebarVisible)
@@ -604,7 +661,11 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		yield* until(() => browser.state().overlay === null)
 		yield* meets((now) => now.closed(surface))
 		console.log("Nested menu, site controls and Settings passed, for a screen reader too")
-		yield* checkExtensionPopup(() => extensionButton, click)
+		yield* checkExtensionPopup(
+			extensionAnchors(launch.binary, browser.window.contentSize()),
+			() => extensionButton,
+			click,
+		)
 		browser.runUserAction("EditTheme", "Ui")
 		yield* check("te-popover")
 		const previous = grain
@@ -897,7 +958,9 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 				Appearance: () => {},
 				QuitAsked: () => {},
 				Quit: () => {},
-				Event: () => {},
+				Event: ({ input }) => {
+					if (input.kind === "fieldReply") fieldReply = input
+				},
 			})
 			notify()
 		},

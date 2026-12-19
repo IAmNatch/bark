@@ -13,7 +13,83 @@ pub(crate) fn utf16_end(edit: &TextEdit) -> usize {
         .count()
 }
 
+// AppKit and Tessera index UTF-16 code units. Rune uses UTF-8 byte offsets.
+pub(super) fn byte_at_utf16(text: &str, units: usize) -> usize {
+    let mut consumed = 0;
+    for (offset, ch) in text.char_indices() {
+        consumed += ch.len_utf16();
+        if consumed > units {
+            return offset;
+        }
+    }
+    text.len()
+}
+
+// Checked controls append a request token and, for selection, two UTF-16 offsets.
+// Plain IDs from HTML commands and widgets retain their select-all behavior.
+pub(super) fn select_range(edit: &mut TextEdit, range: Option<&str>) {
+    let Some(range) = range else {
+        edit.set_selection(0, edit.text.len());
+        return;
+    };
+    let Some((start, end)) = range.split_once(' ') else {
+        return;
+    };
+    let (Ok(start), Ok(end)) = (start.parse::<usize>(), end.parse::<usize>()) else {
+        return;
+    };
+    let a = byte_at_utf16(&edit.text, start);
+    let b = byte_at_utf16(&edit.text, end);
+    if a <= b && fields::units(&edit.text[..a]) == start && fields::units(&edit.text[..b]) == end {
+        edit.set_selection(a, b);
+    }
+}
+
 impl Tree {
+    // A focus change can leave the window looking exactly as it did. In that case
+    // there is no frame-drawn callback. Read Rune's keyboard on the next poll,
+    // after it has reconciled the request with the controls still on screen.
+    pub(crate) fn poll_field(&mut self, tx: &mut rune::Tx) {
+        // Embedded AppKit surfaces read their editor immediately after stepping.
+        let Some((id, _)) = &self.field_request else {
+            return;
+        };
+        if cfg!(target_os = "macos") && self.surface != 0 {
+            return;
+        }
+        let focused = tx.focused().and_then(|key| key.parse().ok());
+        // A covered window can poll without laying out the pending editor. Wait
+        // for its model and the runtime to agree, without asking for focus again.
+        let unsettled = self
+            .edits
+            .get(id)
+            .is_some_and(|e| e.focused != (focused == Some(*id)));
+        if self.field_polled.is_none_or(|since| {
+            unsettled && since.elapsed() < std::time::Duration::from_millis(2500)
+        }) {
+            self.field_polled
+                .get_or_insert_with(std::time::Instant::now);
+            tx.wake_after(std::time::Duration::ZERO);
+            return;
+        }
+        self.report_field(focused);
+    }
+
+    // Reply only after Rune has stepped. Never echo the editor's contents.
+    pub(crate) fn report_field(&mut self, focused: Option<Id>) {
+        let Some((id, request)) = self.field_request.take() else {
+            return;
+        };
+        let Some(edit) = self.edits.get(&id) else {
+            return;
+        };
+        write_line(&format!(
+            "event {}",
+            json!({"surface":self.surface, "id":id, "kind":"fieldReply", "request":request,
+                "focused":focused == Some(id), "start":utf16_start(edit), "end":utf16_end(edit)})
+        ));
+    }
+
     // Report a field's new text, and remember it to tell its echo from a real change.
     pub(crate) fn edited(&mut self, id: Id) {
         let Some(edit) = self.edits.get(&id) else {
@@ -47,6 +123,23 @@ impl Tree {
     // What a component asks of one of its parts: focus, select, reveal or blur it.
     // A part reached while the keyboard is driving keeps its ring, as :focus-visible does.
     pub(crate) fn control(&mut self, tx: &mut rune::Tx, op: &str, key: &str) {
+        let (key, range) = if let Some((key, data)) = key.split_once(' ') {
+            let Ok(id) = key.parse::<Id>() else { return };
+            let (request, range) = data
+                .split_once(' ')
+                .map_or((data, None), |(token, range)| (token, Some(range)));
+            if !self.edits.contains_key(&id) || !request.starts_with('r') {
+                return;
+            }
+            self.field_request = Some((id, request.to_owned()));
+            self.field_polled = None;
+            if op == "blur" && tx.focused() != Some(key) {
+                return;
+            }
+            (key, range)
+        } else {
+            (key, None)
+        };
         match op {
             "scroll" => tx.scroll_into_view(key),
             "blur" => tx.blur(),
@@ -55,7 +148,7 @@ impl Tree {
                     && let Ok(node) = key.parse::<Id>()
                     && let Some(edit) = self.edits.get_mut(&node)
                 {
-                    edit.set_selection(0, edit.text.len())
+                    select_range(edit, range);
                 }
                 tx.focus(key, tx.focus_visible());
             }

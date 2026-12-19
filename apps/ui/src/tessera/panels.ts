@@ -175,9 +175,9 @@ const THEME_MODES = [
 	{ mode: "Dark" as const, glyph: "moon", label: "Dark" },
 ]
 
-export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
+export const panelExtensions: ReadonlyArray<readonly [UI.AnyExtension, Drawn]> = [
 	[
-		ThemeEditorOverlay.name,
+		ThemeEditorOverlay,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div")
@@ -540,7 +540,7 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		SiteControlsOverlay.name,
+		SiteControlsOverlay,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: "site-layer" })

@@ -1,6 +1,7 @@
 // One Rune runtime per native document. AppKit owns the layers and calls the driver only
 // on its main thread. The image loader can ask for a new frame from a worker.
 use super::contract::cls;
+use super::input::byte_at_utf16;
 use super::{AppSpec, HashMap, ImageCache, RefCell, Tree, backdrop, c_char, c_void, view};
 use rune::{Cursor, GesturePhase, Key, KeyEvent, Mods, WheelEvent, embed::LayerHost};
 use std::ffi::{CStr, CString};
@@ -240,18 +241,6 @@ fn copied(rt: &mut rune::Runtime<Tree>) -> Option<CString> {
     CString::new(&*copy as &str).ok()
 }
 
-// AppKit indexes UTF-16 code units. Rune uses UTF-8 byte offsets.
-fn byte_at_utf16(text: &str, units: usize) -> usize {
-    let mut consumed = 0;
-    for (offset, ch) in text.char_indices() {
-        consumed += ch.len_utf16();
-        if consumed > units {
-            return offset;
-        }
-    }
-    text.len()
-}
-
 // What AppKit asks of a surface (`SurfaceOp` in `Surface.swift`), passed as a numeric opcode.
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -447,6 +436,9 @@ pub unsafe extern "C" fn drive(
                 rt.state.edits.iter().find_map(|(&k, e)| {
                     (e.focused && rt.find(&k.to_string()).is_some()).then_some(k)
                 });
+            if stepped {
+                rt.state.report_field(focused);
+            }
             let previous = rt.state.focused.replace(focused);
             if let Some(last) = previous
                 && Some(last) != focused
@@ -575,7 +567,7 @@ fn control(rt: &mut rune::Runtime<Tree>, op: &str, data: &str) {
 }
 
 // Steps a surface that got no drawable (its window covered, or the screen locked: wgpu hands none
-// out then) while keys wait for a move of the keyboard. Rune lays out and moves the keyboard without
+// out then) while a checked request or keys wait for focus. Rune lays out and moves the keyboard without
 // drawing, so they go where it went: released on a frame that moved nothing, Escape in a palette
 // just opened went to the document instead of its field, and the palette stayed open. Says whether
 // the runtime stepped.
@@ -583,7 +575,7 @@ fn step_covered(rt: &mut rune::Runtime<Tree>, drew: bool) -> bool {
     if drew {
         return true;
     }
-    if rt.state.held.is_empty() {
+    if rt.state.held.is_empty() && rt.state.field_request.is_none() {
         return false;
     }
     rt.frame(MISSED_RETRY);
@@ -719,8 +711,7 @@ mod tests {
         assert_eq!(*rt.state.values.borrow(), ["keydown 1 Escape"]);
     }
 
-    // A surface with no drawable steps for the keys waiting on a move of the keyboard, and only
-    // for them: the field asked for has it, and Escape goes there.
+    // A surface with no drawable steps for keys and checked requests waiting for focus.
     #[test]
     fn a_covered_surface_steps_for_the_keys_held() {
         use rune::{Env, Runtime};
@@ -747,6 +738,10 @@ mod tests {
         release(&mut rt);
         rt.frame(1. / 60.);
         assert_eq!(*rt.state.values.borrow(), ["keydown 1 Escape"]);
+        control(&mut rt, "focus", "1 r23");
+        assert!(step_covered(&mut rt, false));
+        rt.state.report_field(Some(1));
+        assert!(!step_covered(&mut rt, false));
     }
 
     #[test]

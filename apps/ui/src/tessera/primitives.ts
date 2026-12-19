@@ -34,6 +34,7 @@ export interface Primitive<N> {
 	readonly content: N
 	readonly set: (name: string, value: unknown) => void
 	readonly annotations?: (value: unknown) => void
+	readonly extensionEvents?: UI.AnyExtension["events"]
 	events: Events | undefined
 	/** The slot it is, for the primitive it goes in (`ts:slot`'s `name`). */
 	readonly slot?: string
@@ -74,7 +75,7 @@ export interface Kit<N> {
 		onMessage?: (options: View.EventOptions) => void,
 	) => boolean
 	/** Runs once the patch is committed: a command on a part the patch made (scrolling a row into view). */
-	readonly later: (run: () => void) => void
+	readonly later: (node: N, run: () => void) => void
 	readonly html: Html.Host["Service"]
 	readonly element: (node: N) => globalThis.Element
 	/** Whether the pointer is somewhere new: a row moving under a still pointer is not hovered. */
@@ -543,7 +544,9 @@ const item: Make = (kit, key) => {
 			} else if (name === "current") {
 				const next = value === true
 				if (next && !current)
-					kit.later(() => kit.html.scrollIntoView(kit.element(control), { block: "nearest" }))
+					kit.later(control, () => {
+						if (current) kit.html.scrollIntoView(kit.element(control), { block: "nearest" })
+					})
 				current = next
 				flag(kit, outer, "current", next)
 				if (isOption) kit.attr(control, "aria-selected", current ? "true" : "false")
@@ -959,14 +962,13 @@ const slot: Make = (kit, key, props) => {
  */
 const ext: Make = <N>(kit: Kit<N>, key: string, props: Readonly<Record<string, unknown>>) => {
 	let self: Primitive<N> | undefined
-	const drawing = extensions
-		.get(textOf(props.ext))
-		?.create(
-			kit,
-			(event, payload, onMessage) =>
-				self === undefined ? false : kit.fire(self, event, payload, onMessage),
-			props.args,
-		)
+	const provider = extensions.get(textOf(props.ext))
+	const drawing = provider?.create(
+		kit,
+		(event, payload, onMessage) =>
+			self === undefined ? false : kit.fire(self, event, payload, onMessage),
+		props.args,
+	)
 	const outer = drawing?.node ?? kit.el("div", { "data-ts": key })
 	const extName = textOf(props.ext)
 	if (extName !== "") kit.attr(outer, "data-ext", extName)
@@ -977,6 +979,7 @@ const ext: Make = <N>(kit: Kit<N>, key: string, props: Readonly<Record<string, u
 		outer,
 		content,
 		focus: drawing?.focus,
+		extensionEvents: provider?.events,
 		events: undefined,
 		set: (name, value) => {
 			if (name === "args") drawing?.set(value)
@@ -1206,15 +1209,21 @@ const toggle: Make = (kit, key, props) => {
 		kit.append(outer, label)
 	}
 	let checked = false
+	let mixed = false
 	let disabled = false
 	const syncCheck = () => {
+		kit.attr(outer, "aria-checked", checkbox && mixed ? "mixed" : String(checked))
+		flag(kit, outer, "checked", checked || (checkbox && mixed))
 		if (!checkbox) return
-		if (checked && check === undefined) {
-			check = glyph(kit, "check", "check")
-			kit.append(indicator, check)
-		} else if (!checked && check !== undefined) {
+		if (!checked && !mixed && check !== undefined) {
 			kit.remove(check)
 			check = undefined
+		} else if (checked || mixed) {
+			const name = mixed ? "minus" : "check"
+			if (check === undefined) {
+				check = glyph(kit, name, "check")
+				kit.append(indicator, check)
+			} else kit.attr(check, "class", `icon icon-${name}`)
 		}
 	}
 	const self: Primitive<typeof outer> = {
@@ -1226,8 +1235,10 @@ const toggle: Make = (kit, key, props) => {
 		set: (name, value) => {
 			if (name === "checked") {
 				checked = value === true
-				kit.attr(outer, "aria-checked", checked ? "true" : "false")
-				flag(kit, outer, "checked", checked)
+				syncCheck()
+			} else if (name === "indeterminate") {
+				mixed = value === true
+				flag(kit, outer, name, mixed)
 				syncCheck()
 			} else if (name === "disabled") {
 				disabled = value === true
@@ -1249,7 +1260,7 @@ const toggle: Make = (kit, key, props) => {
 	}
 	kit.on(outer, {
 		click: (_payload, onMessage) =>
-			disabled ? false : kit.fire(self, "change", { checked: !checked }, onMessage),
+			disabled ? false : kit.fire(self, "change", { checked: mixed || !checked }, onMessage),
 	})
 	return self
 }
@@ -1628,7 +1639,7 @@ const tabBar: Make = (kit, key, props) => {
 											onMessage({ ...eventOptions, preventDefault: true })
 							const nextNode = drawn[nextIndex]?.node
 							if (nextNode !== undefined)
-								kit.later(() =>
+								kit.later(nextNode, () =>
 									kit.html.focus(kit.element(nextNode), { preventScroll: false }),
 								)
 							return kit.fire(self, "change", { id: next.id }, taken)

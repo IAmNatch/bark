@@ -50,8 +50,8 @@ import { Command, Component, Subscription } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
 import { TesseraCommand } from "@mapletechlabs/tessera"
 import { Effect, Layer, Match, Option, Schema, Stream } from "effect"
+import { selectField } from "./tessera/commands.ts"
 import { CHECK_MS } from "./motion.ts"
-import { silent } from "./overlay-exit.ts"
 import {
 	Dragged,
 	DropSlot,
@@ -1272,8 +1272,7 @@ const AppNoDeps = AppDef.make({
 						const end = tab === undefined ? 0 : titleOf(tab).length
 						return arranged
 							.evolve({ renamingTab: id, tabName: null, renamedTab: null })
-							.run(TesseraCommand.focus(TabNameInput, silent))
-							.run(TesseraCommand.select(TabNameInput, { start: 0, end }, silent))
+							.run(selectField(TabNameInput, end))
 					},
 				}),
 			)
@@ -1286,8 +1285,7 @@ const AppNoDeps = AppDef.make({
 						const end = folder?.name.length ?? 0
 						return renamedTab
 							.evolve({ renaming: id, folderName: null, renamed: null })
-							.run(TesseraCommand.focus(FolderNameInput, silent))
-							.run(TesseraCommand.select(FolderNameInput, { start: 0, end }, silent))
+							.run(selectField(FolderNameInput, end))
 					},
 				}),
 			)

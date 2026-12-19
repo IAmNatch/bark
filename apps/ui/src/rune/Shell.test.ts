@@ -609,13 +609,15 @@ it("keeps the dragged row's element when the drag adds the empty zones", () =>
 		expect(shell.sent).toContainEqual({ _tag: "EndedTabDrag" })
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
 
-it("asks the main window to focus and select a name field in the patch that shows it", () =>
+it("selects the whole pinned name in UTF-16 units with a fresh request for each editor", () =>
 	Effect.gen(function* () {
 		const shell = yield* TestShell
 		const patches = yield* Queue.unbounded<Patch>()
-		yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+		const input = yield* mountShell((p) => Queue.offerUnsafe(patches, p))
 		yield* Queue.take(patches)
-		const state = sidebar(2)
+		const base = sidebar(2)
+		const tabs = base.tabs.map((tab) => ({ ...tab, name: "Reading 🌲", zone: "Pinned" as const }))
+		const state = withSelection({ ...base, tabs }, "0")
 		yield* shell.state(state)
 		yield* Queue.take(patches)
 		const field = (renaming: string) =>
@@ -628,14 +630,23 @@ it("asks the main window to focus and select a name field in the patch that show
 				let asked: Patch["put"][number] | undefined
 				while (asked?.attrs.takeSelection === undefined)
 					asked = (yield* Queue.take(patches)).put.find((item) => item.tag === "input") ?? asked
-				return asked.attrs
+				const { takeFocus, takeSelection } = asked.attrs
+				expect(takeFocus).toMatch(/^r\d+$/)
+				expect(takeSelection).toBe(`${takeFocus} 0 10`)
+				return {
+					id: asked.id,
+					kind: "fieldReply",
+					request: takeFocus,
+					focused: true,
+					start: 0,
+					end: 10,
+				} as const
 			})
 		const first = yield* field("0")
-		expect(first).toMatchObject({ takeFocus: expect.any(String), takeSelection: expect.any(String) })
 		const second = yield* field("1")
-		// Each request is new to Rune, even on a field with the same shape.
-		expect(second.takeFocus).not.toBe(first.takeFocus)
-		expect(second.takeSelection).not.toBe(first.takeSelection)
+		expect(second.request).not.toBe(first.request)
+		expect(input(first)).toBe(false)
+		expect(input(second)).toBe(true)
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
 
 it("falls back to a tab's first character whole, an emoji or a flag included", () =>

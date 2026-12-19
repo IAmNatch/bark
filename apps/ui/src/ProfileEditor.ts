@@ -20,18 +20,12 @@ import {
 } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
+import { TextField, UI } from "@mapletechlabs/tessera"
 import { Layer, Schema, Stream } from "effect"
+import { selectField } from "./tessera/commands.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import {
-	closeOverlay,
-	finishExit,
-	ICON_PICKER_EXIT_MS,
-	silent,
-	WaitForExit,
-	waitForExit,
-} from "./overlay-exit.ts"
+import { closeOverlay, finishExit, ICON_PICKER_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { ProfileMarkExt } from "./tessera/extensions.ts"
 
 const EditorMessage = UiSchema.TaggedEnum({
@@ -132,9 +126,7 @@ const EditorNoDeps = EditorDef.make({
 					leaving: null,
 					draft: null,
 					resetEdit: $.model.resetEdit + 1,
-				}).run(
-					TesseraCommand.select(NameField, { start: 0, end: nextOpen.profile.name.length }, silent),
-				)
+				}).run(selectField(NameField, nextOpen.profile.name.length))
 			if (nextOpen !== null) return $.evolve({ browser: state, leaving: null })
 			return openFor($.model.browser) === null
 				? $.evolve({ browser: state })

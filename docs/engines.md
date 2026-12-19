@@ -631,6 +631,22 @@ bun apps/ui/src/rune/gestures.ts
 The gesture replay runs native layout and hit testing offscreen. The default tests send events to
 Rune controls by ID. They do not measure display timing or verify macOS event delivery.
 
+#### Tessera commands on Rune
+
+Bark draws Tessera controls through [its own host](../apps/ui/src/tessera/host.ts). A checked
+field command runs after the render commits. On an overlay, the control line carries the editor ID,
+a request token and, for selection, the start and end in UTF-16 units. The main window carries the
+token in `takeFocus` and the token and range in `takeSelection`. After Rune applies the request,
+it returns `fieldReply` with the editor ID, token, focus state and offsets. It sends no field contents.
+The window reads focus on the next poll so an unchanged selection needs no new drawing. A covered
+overlay can also step its editor without a drawable.
+A new request or unmount cancels the outstanding one. Play tracks focus but cannot confirm a native
+selection. The palette uses a plain scroll to the start, since Rune has no measured row receipt.
+
+The widget helper uses a separate ordered pipe. Each accepted tree advances the sequence by one.
+Events carry the source part ID and the tree number the host observed. The helper drops events
+that predate the target's attachment or a change to the listener route.
+
 #### Tessera styles and motion on Rune
 
 Bark and the mod widgets link their [sheets](../apps/ui/src/rune/sheets) once. A binding maps a

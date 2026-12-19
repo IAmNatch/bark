@@ -400,6 +400,7 @@ impl Tree {
 // still everything in it, so the patches a frame draws decide together whether it moves. A
 // headless fixture schedules its later patches on the same clock, to show what a live one starts.
 pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
+    tree.poll_field(tx);
     // A new open row whose place this patch did not change is where it was laid out last.
     let revealed = tree.reveal_open_row(tx);
     while tree.replay.front().is_some_and(|(at, _)| *at <= now) {

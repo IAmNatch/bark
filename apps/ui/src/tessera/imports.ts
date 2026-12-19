@@ -141,9 +141,9 @@ export const ImportSheetOverlay = UI.extension({
 const decodeSheet = Schema.decodeUnknownOption(ImportSheetOverlay.props)
 const decodeKey = Schema.decodeUnknownOption(Schema.Struct({ key: Schema.String }))
 
-export const importExtensions: ReadonlyArray<readonly [string, Drawn]> = [
+export const importExtensions: ReadonlyArray<readonly [UI.AnyExtension, Drawn]> = [
 	[
-		ImportSheetOverlay.name,
+		ImportSheetOverlay,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: "arc-layer" })
@@ -632,7 +632,9 @@ export const importExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 						if (v.focusRev !== lastFocusRev) {
 							lastFocusRev = v.focusRev
 							const target = dialog
-							kit.later(() => kit.html.focus(kit.element(target), { preventScroll: false }))
+							kit.later(target, () =>
+								kit.html.focus(kit.element(target), { preventScroll: false }),
+							)
 						}
 					},
 				}

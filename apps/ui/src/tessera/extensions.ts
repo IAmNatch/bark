@@ -7,6 +7,7 @@
 import { ProfileIcon } from "@bark/protocol"
 import type { View } from "@effect/ui"
 import { UI } from "@mapletechlabs/tessera"
+import { linkExtensions } from "@mapletechlabs/tessera/native/capabilities"
 import { Schema } from "effect"
 import { NativeClass, DRAG_HANDLE, nativeAttributes } from "../native-contract.ts"
 import { firstGlyph } from "../tabs.ts"
@@ -206,7 +207,7 @@ const toastPill = Schema.decodeUnknownOption(ToastPill.props)
 const DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
 
 /** How Bark draws each extension it declares, by name. */
-export const extensions = new Map<string, Drawn>([
+const providers: ReadonlyArray<readonly [UI.AnyExtension, Drawn]> = [
 	...chromeShellExtensions,
 	...chromeBarExtensions,
 	...chromeTabExtensions,
@@ -217,7 +218,7 @@ export const extensions = new Map<string, Drawn>([
 	...welcomeExtensions,
 	...mediaExtensions,
 	[
-		Glyph.name,
+		Glyph,
 		{
 			create: (kit) => {
 				const node = kit.el("span", { "aria-hidden": "true" })
@@ -236,7 +237,7 @@ export const extensions = new Map<string, Drawn>([
 		},
 	],
 	[
-		Favicon.name,
+		Favicon,
 		{
 			// Its picture, which the host draws natively, or a tile with a letter: made anew when it changes.
 			create: (kit) => {
@@ -272,7 +273,7 @@ export const extensions = new Map<string, Drawn>([
 		},
 	],
 	[
-		ModFrame.name,
+		ModFrame,
 		{
 			create: (kit) => {
 				const node = kit.el("div")
@@ -295,7 +296,7 @@ export const extensions = new Map<string, Drawn>([
 		},
 	],
 	[
-		BarkMark.name,
+		BarkMark,
 		{
 			create: (kit) => {
 				const node = kit.el("span", { "data-ts-part": "barkMark", "aria-hidden": "true" })
@@ -316,7 +317,7 @@ export const extensions = new Map<string, Drawn>([
 		},
 	],
 	[
-		ProfileMarkExt.name,
+		ProfileMarkExt,
 		{
 			create: (kit) => {
 				const node = kit.el("span", { "data-ts-part": "profileMark", "aria-hidden": "true" })
@@ -358,7 +359,7 @@ export const extensions = new Map<string, Drawn>([
 		},
 	],
 	[
-		ThemeSwatch.name,
+		ThemeSwatch,
 		{
 			create: (kit) => {
 				const node = kit.el("span", { "data-ts-part": "themeSwatch", "aria-hidden": "true" })
@@ -377,7 +378,7 @@ export const extensions = new Map<string, Drawn>([
 		},
 	],
 	[
-		BarkTile.name,
+		BarkTile,
 		{
 			create: (kit) => {
 				const node = kit.el("span", { "data-ts-part": "barkTile", "aria-hidden": "true" })
@@ -410,7 +411,7 @@ export const extensions = new Map<string, Drawn>([
 		},
 	],
 	[
-		TabCardThumb.name,
+		TabCardThumb,
 		{
 			create: (kit) => {
 				const node = kit.el("span", { "data-ts-part": "thumb", "aria-hidden": "true" })
@@ -452,7 +453,7 @@ export const extensions = new Map<string, Drawn>([
 		},
 	],
 	[
-		LinkCapsule.name,
+		LinkCapsule,
 		{
 			create: (kit) => {
 				const node = kit.el("div", { class: "link-preview", "aria-hidden": "true" })
@@ -491,7 +492,7 @@ export const extensions = new Map<string, Drawn>([
 		},
 	],
 	[
-		ToastPill.name,
+		ToastPill,
 		{
 			create: (kit) => {
 				const node = kit.el("div")
@@ -560,7 +561,7 @@ export const extensions = new Map<string, Drawn>([
 		},
 	],
 	[
-		PeekOpenButton.name,
+		PeekOpenButton,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", {
@@ -586,7 +587,7 @@ export const extensions = new Map<string, Drawn>([
 		},
 	],
 	[
-		DownloadsBucket.name,
+		DownloadsBucket,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("button", {
@@ -606,7 +607,7 @@ export const extensions = new Map<string, Drawn>([
 		},
 	],
 	[
-		DownloadEntry.name,
+		DownloadEntry,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("li", { class: "dl-row", draggable: "true" })
@@ -727,4 +728,17 @@ export const extensions = new Map<string, Drawn>([
 			},
 		},
 	],
-])
+]
+
+// The installed drawing and the event validators travel together. Link before any
+// screen mounts so duplicate names and platform mismatches cannot shadow a provider.
+export const extensions = new Map(
+	providers.map(
+		([definition, drawing]) => [definition.name, { ...drawing, events: definition.events }] as const,
+	),
+)
+linkExtensions(
+	"web",
+	providers.map(([definition]) => definition),
+	Object.fromEntries([...extensions].map(([name, provider]) => [name, Object.keys(provider.events)])),
+)

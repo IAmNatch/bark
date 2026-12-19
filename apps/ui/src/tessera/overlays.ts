@@ -248,9 +248,9 @@ const clearChildren = <N>(kit: Kit<N>, list: Array<N>) => {
 	list.length = 0
 }
 
-export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
+export const overlayExtensions: ReadonlyArray<readonly [UI.AnyExtension, Drawn]> = [
 	[
-		SplitDropOverlay.name,
+		SplitDropOverlay,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: "split-drop" })
@@ -364,7 +364,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		BarkMenuOverlay.name,
+		BarkMenuOverlay,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: NativeClass.barkMenuLayer })
@@ -487,7 +487,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							lastRevealRev = v.reveal.rev
 							const target = rowNodes.get(`${v.reveal.level}:${v.reveal.index}`)
 							if (target !== undefined)
-								kit.later(() =>
+								kit.later(target, () =>
 									kit.html.scrollIntoView(kit.element(target), { block: "nearest" }),
 								)
 						}
@@ -497,7 +497,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		NewMenuOverlay.name,
+		NewMenuOverlay,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: NativeClass.newMenuLayer })
@@ -598,7 +598,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		LittleMoveCard.name,
+		LittleMoveCard,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: "little-move", role: "menu", "aria-label": "Open in" })
@@ -647,7 +647,9 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 						kit.prop(input, "value", v.search)
 						if (v.focusRev !== lastFocusRev) {
 							lastFocusRev = v.focusRev
-							kit.later(() => kit.html.focus(kit.element(input), { preventScroll: false }))
+							kit.later(input, () =>
+								kit.html.focus(kit.element(input), { preventScroll: false }),
+							)
 						}
 						if (body !== undefined) kit.remove(body)
 						if (v.rows.length === 0) {
@@ -687,7 +689,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		LittleArcChrome.name,
+		LittleArcChrome,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: NativeClass.littleArc })
@@ -914,7 +916,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		FolderPreviewOverlay.name,
+		FolderPreviewOverlay,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div")
@@ -1044,7 +1046,9 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							if (v.focusRev !== lastFocusRev) {
 								lastFocusRev = v.focusRev
 								const target = input
-								kit.later(() => kit.html.focus(kit.element(target), { preventScroll: false }))
+								kit.later(target, () =>
+									kit.html.focus(kit.element(target), { preventScroll: false }),
+								)
 							}
 						}
 						if (listArea !== undefined) {
@@ -1117,7 +1121,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							lastRevealRev = v.reveal.rev
 							const target = rowNodes[v.reveal.index]
 							if (target !== undefined)
-								kit.later(() =>
+								kit.later(target, () =>
 									kit.html.scrollIntoView(kit.element(target), { block: "nearest" }),
 								)
 						}

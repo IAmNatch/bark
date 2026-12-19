@@ -545,9 +545,9 @@ const trackPlaced = <N>(kit: Kit<N>, parent: N) => {
 	}
 }
 
-export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
+export const chromeTabExtensions: ReadonlyArray<readonly [UI.AnyExtension, Drawn]> = [
 	[
-		TabDropArea.name,
+		TabDropArea,
 		{
 			create: (kit, fire, initialArgs) => {
 				const zone = initialZone(initialArgs)
@@ -632,7 +632,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		TabList.name,
+		TabList,
 		{
 			create: (kit) => {
 				const node = kit.el("ul")
@@ -678,7 +678,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		FavoriteRenameRow.name,
+		FavoriteRenameRow,
 		{
 			create: (kit) => {
 				const node = kit.el("div", { class: "favorite-rename" })
@@ -707,7 +707,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		TabRenameSlot.name,
+		TabRenameSlot,
 		{
 			create: (kit) => {
 				const node = kit.el("span", { class: "tab-rename" })
@@ -737,7 +737,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		InlineNameField.name,
+		InlineNameField,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("input", {
@@ -780,7 +780,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		FavoriteTileItem.name,
+		FavoriteTileItem,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("li", { class: "favorite", draggable: "true" })
@@ -871,7 +871,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		FavoriteGapSlot.name,
+		FavoriteGapSlot,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("li", { class: NativeClass.favoriteGap, "aria-hidden": "true" })
@@ -889,7 +889,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		TabRowItem.name,
+		TabRowItem,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("li", { class: NativeClass.tab, draggable: "true" })
@@ -1121,7 +1121,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		SplitTabRowItem.name,
+		SplitTabRowItem,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("li", {
@@ -1244,7 +1244,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		PinnedFolderItem.name,
+		PinnedFolderItem,
 		{
 			create: (kit) => {
 				const node = kit.el("li", { class: "pinned-folder" })
@@ -1265,7 +1265,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		PinnedFolderHeader.name,
+		PinnedFolderHeader,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: "pinned-folder-header", draggable: "true" })
@@ -1349,7 +1349,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		PinnedFolderBody.name,
+		PinnedFolderBody,
 		{
 			create: (kit) => {
 				const node = kit.el("div", { class: NativeClass.pinnedFolderBody })
@@ -1378,7 +1378,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		TabGroupItem.name,
+		TabGroupItem,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("li", { class: "tab-group" })
@@ -1426,7 +1426,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		LiveFolderList.name,
+		LiveFolderList,
 		{
 			create: (kit) => ({
 				node: kit.el("div", { class: "live-folders" }),
@@ -1435,7 +1435,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		LiveFolderCard.name,
+		LiveFolderCard,
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: "live-folder" })
@@ -1555,7 +1555,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		},
 	],
 	[
-		DragGhostCard.name,
+		DragGhostCard,
 		{
 			create: (kit) => {
 				const node = kit.el("div", { class: NativeClass.dragGhost, "aria-hidden": "true" })
