@@ -136,15 +136,13 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 					return question().pipe(Effect.ensuring(Effect.sync(() => questions--)))
 				})
 			const held: Array<Effect.Effect<void>> = []
+			/** The quit under way has gone ahead, and the host was told. */
 			let quitting = false
-			/** The quit under way has gone ahead: what it held for is done, and the host was told. */
-			let gone = false
 			const went = yield* Deferred.make<void>()
 			const quit = () => {
 				const quits = host.quits
-				// Another quit while one is under way starts nothing again, and is answered as that one is:
-				// now, if it has gone, and otherwise when it goes, as the host holds one quit at a time.
-				if (quitting) return gone ? quits?.answered(true) : undefined
+				// Another quit while one is under way starts nothing again, and is answered as that one was.
+				if (quitting) return quits?.answered(true)
 				// Only a host that sends its quits here has anyone to ask: another's guard would stop
 				// every quit to ask a question nothing shows.
 				if (quits?.asked())
@@ -163,12 +161,12 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 				quitting = true
 				for (const listener of beforeQuit) listener()
 				for (const listener of willQuit) listener()
-				const end = () => {
-					gone = true
-					quits?.answered(true)
-					chrome.quit()
-					Deferred.doneUnsafe(went, Effect.void)
-				}
+				// The host goes now, its windows with it, as the quit is seen to happen at once: what the quit
+				// holds for (events and spans sent, writes finished) is the shell's alone, and needs no window.
+				// It goes on after, and what ends the shell waits for it (`quitGone`).
+				quits?.answered(true)
+				chrome.quit()
+				const end = () => Deferred.doneUnsafe(went, Effect.void)
 				if (held.length === 0) return end()
 				runFork(
 					Effect.all(held, { concurrency: "unbounded", discard: true }).pipe(

@@ -704,6 +704,7 @@ public func command(_ json: UnsafePointer<CChar>) {
     window.makeKeyAndOrderFront(nil)
     activateApp()
   case "focusWindow": window.makeKeyAndOrderFront(nil)
+  case "hide": window.orderOut(nil)
   case "translucent":
     if let shell = content.superview { Vibrancy.show(cmd["value"] as? Bool == true, in: shell) }
   case "scheme":

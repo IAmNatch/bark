@@ -2045,6 +2045,58 @@ describe("A portable host's quit", () => {
 		)
 	})
 
+	/** The window's own shows and hides the shell sent from `from` on, in order. */
+	const showsAndHides = (
+		memory: { readonly commands: ReadonlyArray<{ readonly op: string }> },
+		from: number,
+	) =>
+		memory.commands
+			.slice(from)
+			.map((cmd) => cmd.op)
+			.filter((op) => op === "hide" || op === "show")
+
+	// A quit is seen to happen at once: the window goes while the pages run their `unload`, not after.
+	it("takes the window off screen at once while its pages unload", () => {
+		const host = loggingOut(1)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					const from = memory.commands.length
+					host.quit(desktop)
+					expect(host.told).toEqual([])
+					expect(showsAndHides(memory, from)).toEqual(["hide"])
+					yield* settled(host.told)
+					expect(host.told).toEqual(["true"])
+				}),
+			{ desktop: host.desktop },
+		)
+	})
+
+	it("brings the window back to ask when a page asks to stay", () => {
+		const host = loggingOut(1)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					memory.asking.add(shownPage(browser))
+					const from = memory.commands.length
+					host.quit(desktop)
+					yield* until(() => host.asked.length > 0)
+					expect(showsAndHides(memory, from)).toEqual(["hide", "show"])
+				}),
+			{ desktop: host.desktop },
+		)
+	})
+
 	it("lets a held quit go before Leave this site?, and quits once it is answered Leave", () => {
 		const host = loggingOut(0)
 		return withBrowser(
@@ -2230,18 +2282,19 @@ describe("A portable host's quit", () => {
 					expect(told).toEqual(["guard", "false"])
 					allowed = true
 					desktop.quit()
-					yield* settled(told)
+					yield* until(() => told.includes("held"))
 					// Gone, a second quit starts nothing again, and is told so.
 					desktop.quit()
 					yield* Effect.sleep(5)
+					// The host is told to go before what the quit holds for is sent: its window goes at once.
 					expect(told).toEqual([
 						"guard",
 						"false",
 						"guard",
 						"before",
 						"will",
-						"held",
 						"true",
+						"held",
 						"true",
 					])
 				}),
@@ -2249,7 +2302,7 @@ describe("A portable host's quit", () => {
 		)
 	})
 
-	it("answers a quit that comes while the last one holds as that one goes", () => {
+	it("lets the host go at once while the quit holds, and answers a second quit so too", () => {
 		const { told, desktop: host } = routed()
 		return withBrowser(
 			(browser, _memory, _engine, _root, desktop) =>
@@ -2260,11 +2313,9 @@ describe("A portable host's quit", () => {
 					desktop.holdQuit(Deferred.await(release))
 					desktop.quit()
 					desktop.quit()
-					yield* Effect.sleep(5)
-					expect(told).toEqual(["before"])
+					// Told before what the quit holds for is done: the window does not wait on a flush.
+					expect(told).toEqual(["before", "true", "true"])
 					yield* Deferred.succeed(release, undefined)
-					yield* settled(told)
-					expect(told).toEqual(["before", "true"])
 				}),
 			{ desktop: host },
 		)
@@ -2289,7 +2340,7 @@ describe("A portable host's quit", () => {
 					expect(gone.pollUnsafe()).toBeUndefined()
 					yield* Deferred.succeed(release, undefined)
 					yield* Fiber.join(gone)
-					expect(told).toEqual(["sent", "true"])
+					expect(told).toEqual(["true", "sent"])
 				}),
 			{ desktop: host },
 		)

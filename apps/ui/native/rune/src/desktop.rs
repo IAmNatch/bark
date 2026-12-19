@@ -73,6 +73,7 @@ fn window_action(id: i32, cmd: &Value, app: &AppHandle<Tree>, window: &WindowHan
             window.focus()
         }
         Some("showInactive") => window.show(),
+        Some("hide") => window.hide(),
         Some("focusWindow" | "focusShell") => window.focus(),
         Some("frame") => {
             let rect = &cmd["rect"];
@@ -318,7 +319,7 @@ pub(super) fn command(line: &std::ffi::CStr, tx: &mut rune::Tx) {
             }
         }),
         "focus" => bark_desktop::focus(id.into()),
-        "focusWindow" | "focusShell" | "show" | "showInactive" | "frame" | "minimize"
+        "focusWindow" | "focusShell" | "show" | "showInactive" | "hide" | "frame" | "minimize"
         | "maximize" | "fullscreen" => {
             if MAIN.get() == Some(id) {
                 PRIMARY.with_borrow(|w| {
