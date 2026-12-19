@@ -471,6 +471,14 @@ impl Tree {
     fn moves(&self, patch: &Patch) -> bool {
         patch.put.iter().any(|next| {
             let prev = self.nodes.get(&next.id);
+            // The chosen row can change without moving the fallback indicator.
+            // Keep the tile springs in the ordinary motion decision.
+            #[cfg(feature = "settings-player")]
+            if prev.is_some_and(|old| old.tokens("aria")("selected") != next.tokens("aria")("selected"))
+                && self.settings.borrow().has_tile(next)
+            {
+                return true;
+            }
             next.attrs.contains_key("settle")
                 // A grid that takes another number of columns, as the Favorites do as the sidebar
                 // is sized, moves its tiles to their new rows rather than landing them there.
@@ -555,7 +563,7 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
         tx.wake_after(std::time::Duration::from_secs_f64((next - now).max(0.)));
     }
     #[cfg(feature = "settings-player")]
-    let redraw_settings = tree.settings.get_mut().poll(now, tree.hot, tx);
+    tree.settings.get_mut().poll(now, tx);
     let turns = due > 0 || ended;
     match tree.moving.take() {
         Some(Pace::Glides) => {
@@ -591,8 +599,6 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
             tx.color_motion(Spring::NONE)
         }
         None if keyed => tx.instant(),
-        #[cfg(feature = "settings-player")]
-        None if redraw_settings => return true,
         None => return revealed,
     }
     // What is left was drawn anew this frame, turned back: it goes round on the next.

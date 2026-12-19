@@ -13,8 +13,27 @@ import {
 	type Slot,
 } from "../node_modules/@mapletechlabs/tessera/prototype/app/skin.ts"
 
-// Each instance keeps its own clock across page changes. Rune supplies measured row
-// rectangles and resolves the palette roles against the current window at paint time.
+const output = process.argv[2]
+if (!output) throw new Error("Provide the Settings sheet output directory")
+
+const emit = (name: string, value: unknown) =>
+	writeFileSync(join(output, name + ".json"), JSON.stringify(value))
+
+// Extract the tile's fixed transform springs at link time. Tessera still selects
+// each pose, and Rune interpolates both properties on its own frame clock.
+function nativeTile(slot: Slot): Slot {
+	const [base, ...states] = slot.rules
+	if (!base || base.all.length || states.some((rule) => rule.set.motion))
+		throw new Error("Expected one unconditional tile motion")
+	const { motion, ...set } = base.set
+	const { scale, turn } = motion ?? {}
+	if (!scale || !turn || !("k" in scale) || !("k" in turn) || Object.keys(motion ?? {}).length !== 2)
+		throw new Error("Expected tile scale and turn springs")
+	emit("tile-springs", { scale, turn })
+	return { ...slot, rules: [{ ...base, set }, ...states] }
+}
+
+// Rune supplies measured row rectangles and resolves palette roles at paint time.
 function sheet(name: string, ...parts: Slot[]) {
 	const { version, slots } = link(parts, {})
 	const program = {
@@ -23,9 +42,7 @@ function sheet(name: string, ...parts: Slot[]) {
 		palettes: { settings: {} },
 		slots,
 	}
-	const output = process.argv[2]
-	if (!output) throw new Error("Provide the Settings sheet output directory")
-	writeFileSync(join(output, name + ".json"), JSON.stringify(program))
+	emit(name, program)
 }
 
 const glide = (ms: number) => time(ms, [0.32, 0.72, 0, 1])
@@ -36,14 +53,17 @@ sheet("nav", {
 
 const tilt = spring(420, 30)
 const raised = { scale: 1.06, turn: -4 }
-sheet("tile", {
-	id: "tile",
-	rules: style(
-		{ box: box(0, 0, 28, 28), radius: 8, motion: { scale: tilt, turn: tilt } },
-		when(["hover", "!reduce"], raised),
-		when("selected", raised),
-	),
-})
+sheet(
+	"tile",
+	nativeTile({
+		id: "tile",
+		rules: style(
+			{ box: box(0, 0, 28, 28), radius: 8, motion: { scale: tilt, turn: tilt } },
+			when(["hover", "!reduce"], raised),
+			when("selected", raised),
+		),
+	}),
+)
 
 const width = 36
 const height = 21

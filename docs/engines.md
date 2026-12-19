@@ -631,7 +631,14 @@ until the player and helpers have a common release.
 Bark still owns the screen, actions, accessibility and palette. The
 [Rune adapter](../apps/ui/native/rune/src/settings_player.rs) follows the selected row's measured bounds,
 springs the gradient tiles on hover and selection, and moves each switch knob inside its track. The
-indicator and knobs use Rune live bindings. A rotating tile still needs a view update per sample.
+indicator and knobs use Rune live bindings. Tessera picks the tile's target pose. The sheet linker
+passes the authored scale and rotation springs to Rune. On first use the adapter samples each unit
+response at 120 Hz and bounds its duration for the 28 pt tile. When the remaining displacement
+envelope is below 2% (under 0.03 pt at a corner per property), the curve lands on its exact target.
+Rune plays the cached curves between commits and adds overlapping changes on pointer reversal.
+This cutoff is specific to these small transforms. The measured indicator and knob keep their own
+timings. The linker rejects conditional motion or unsupported curves on the tile, so no property
+has two interpolators.
 The regular paint attributes stay in the document so the stock renderer can replay the same input.
 This is a test of the host boundary. It retains the original recipes, including their fallback geometry.
 
@@ -651,12 +658,26 @@ BARK_HEADLESS=1 apps/shell/dist/rune/release/bark-rune --fixture --size 1440x900
 
 For compact navigation, use `640x720` for both the size and the patch file, with a different output
 filename. To compare the stock host, rebuild with `BARK_SETTINGS_PLAYER=0` and replay the same file.
-For the native regression tests, run the following command.
+
+The native unit tests check interruption, reduced motion and that view commits stop during
+spring and glide playback. To include the full document regression, keep the same `out`
+directory from the recording step and run both sizes through the headless runtime.
 
 ```sh
-cargo test --locked --target-dir apps/shell/dist/rune --manifest-path apps/ui/native/rune/Cargo.toml \
-  --no-default-features --features settings-player settings_player
+BARK_SETTINGS_REPLAY="$out" cargo test --release --locked --target-dir apps/shell/dist/rune \
+  --manifest-path apps/ui/native/rune/Cargo.toml --no-default-features --features settings-player \
+  settings_player -- --include-ignored --nocapture
 ```
+
+The replay checks that the Profiles tile actually turns and reaches its selected pose. It also
+counts Rune view commits on frames where the document revision stayed the same. Expect zero
+such commits. For this fixture both sizes need five commits (initial view plus four timed updates).
+The first pilot rebuilt the view another 257 times. A frame that only paints a moving tile, knob or
+indicator is normal.
+
+The headless runner forces all 432 frames, including idle ones. For a CPU comparison, replace the video option
+with `--tree "$out/end.json"` and compare process CPU time across repeated release runs on the same
+machine. The virtual frame rate controls sampling and does not measure display throughput.
 
 #### Native integration
 

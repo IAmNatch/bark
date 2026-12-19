@@ -2,12 +2,60 @@
 //! gradients, shadows, text, focus, scrolling, hit testing and the window palette.
 //! The linked sheets own the indicator, tile poses and switches.
 use crate::{HashMap, Id, Item, Patch, Tree, paint::Corner};
-use rune::{Cx, El, Live, Tx};
+use rune::{Curve, Cx, Easing, El, Live, Spring, Tx};
+use std::sync::LazyLock;
 use tessera_slice::{Facts, Paint, Scene};
 
 const NAV: &str = include_str!(concat!(env!("OUT_DIR"), "/nav.json"));
 const TILE: &str = include_str!(concat!(env!("OUT_DIR"), "/tile.json"));
 const SWITCH: &str = include_str!(concat!(env!("OUT_DIR"), "/switch.json"));
+
+// These 28pt tiles move less than 1.5pt at a corner per property. Rune's
+// default 1e-5 transform tolerance keeps the window drawing long past that
+// movement's visible end. Bake one unit response per authored spring. The
+// 2% position envelope bounds the remaining travel to 0.03pt per property.
+struct TileCurve {
+    seconds: f32,
+    stops: Vec<[f32; 2]>,
+}
+
+impl TileCurve {
+    fn new(spring: Spring) -> Self {
+        let seconds = spring.settling_duration(0.02);
+        let steps = (seconds * 120.).ceil().max(1.) as usize;
+        let mut stops = Vec::with_capacity(steps + 1);
+        for i in 0..steps {
+            let t = i as f32 / steps as f32;
+            stops.push([t, spring.sample(0., 0., 1., t * seconds).0]);
+        }
+        stops.push([1., 1.]);
+        Self { seconds, stops }
+    }
+
+    fn animation(&'static self) -> Curve {
+        // Rune adds overlapping target deltas, preserving the previous
+        // response on a reversal. The tile scene itself has no second clock.
+        Curve::tween(self.seconds, Easing::Piecewise(&self.stops))
+    }
+}
+
+static SPRINGS: LazyLock<(TileCurve, TileCurve)> = LazyLock::new(|| {
+    #[derive(serde::Deserialize)]
+    struct Physics {
+        k: f32,
+        c: f32,
+    }
+    #[derive(serde::Deserialize)]
+    struct Motion {
+        scale: Physics,
+        turn: Physics,
+    }
+    let spec: Motion =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/tile-springs.json")))
+            .expect("linked tile springs");
+    let spring = |p: Physics| TileCurve::new(Spring::from_stiffness_damping(p.k, p.c, 1.));
+    (spring(spec.scale), spring(spec.turn))
+});
 
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
@@ -88,7 +136,11 @@ impl Binding {
         // Rune presents a newly committed motion one small step into its
         // trajectory. Prime only changed targets, at most one 120 Hz tick
         // back (Rune FrameClock's resume step), never the entire idle gap.
-        if self.last.is_some() && self.last != Some(next) && !next.reduce {
+        if !matches!(self.part, Part::Tile(_))
+            && self.last.is_some()
+            && self.last != Some(next)
+            && !next.reduce
+        {
             let start = (now - 1000. / 120.).max(self.scene.time());
             if start < now {
                 self.scene.advance(start, w, h, next.facts(), false);
@@ -109,12 +161,9 @@ impl Binding {
 
 #[derive(Default)]
 pub(super) struct Player {
-    #[cfg(test)]
-    views: usize,
     bindings: HashMap<Id, Binding>,
     knobs: HashMap<Id, Id>,
     now: f64,
-    hot: Option<Id>,
     dirty: bool,
     active: bool,
 }
@@ -129,8 +178,8 @@ impl Player {
             let id = item.id;
             let owner = item.attrs.get("settingsOwner").and_then(|v| v.parse().ok());
             self.knobs.remove(&id);
-            // Retire the corresponding Rune motion writers before they can
-            // interpolate the player's already sampled values a second time.
+            // The linked sheet replaces these fallback motion writers. A
+            // property must be interpolated exactly once.
             let (part, remove): (Option<Part>, &[&str]) =
                 match (item.attrs.get("settingsPlayer").map(String::as_str), owner) {
                     (Some("indicator"), Some(bar)) => (Some(Part::Indicator(bar)), &["shiftMs"]),
@@ -161,36 +210,35 @@ impl Player {
         patch
     }
 
-    pub(super) fn poll(&mut self, now: f64, hot: Option<Id>, tx: &mut Tx) -> bool {
+    pub(super) fn has_tile(&self, row: &Item) -> bool {
+        !self.bindings.is_empty()
+            && row.children.iter().any(|id| {
+                self.bindings
+                    .get(id)
+                    .is_some_and(|b| b.part == Part::Tile(row.id))
+            })
+    }
+
+    pub(super) fn poll(&mut self, now: f64, tx: &mut Tx) {
         self.now = now * 1000.;
-        let changed = !self.bindings.is_empty() && (self.dirty || self.hot != hot);
-        self.dirty = false;
-        self.hot = hot;
-        // Rune has no live rotation binding. Only a tile spring needs a new
-        // view on each sample. Re-read all targets when the document changes.
-        let mut rebuild = changed;
-        if self.active && !changed {
+        // The document already requests a view for a patch. Only an active
+        // live binding needs to be sampled between commits.
+        if self.active && !self.dirty {
             self.active = false;
             for binding in self.bindings.values_mut().filter(|b| b.active) {
-                if matches!(binding.part, Part::Tile(_)) {
-                    rebuild = true;
-                } else if let Some(input) = binding.last {
+                if let Some(input) = binding.last {
                     binding.advance(self.now, input);
                 }
                 self.active |= binding.active;
             }
         }
-        if rebuild || self.active {
+        if self.active || self.dirty {
             tx.wake_after(std::time::Duration::ZERO);
         }
-        rebuild
+        self.dirty = false;
     }
 
     pub(super) fn sample(&mut self, tree: &Tree, cx: &Cx<Tree>) {
-        #[cfg(test)]
-        {
-            self.views += 1;
-        }
         self.active = false;
         for (&id, binding) in &mut self.bindings {
             let mut input = Inputs {
@@ -266,13 +314,21 @@ impl Player {
         }
         let (w, h) = (n.w as f32, n.h as f32);
         el = Corner::of(n.radius as f32, Some(w.min(h)), false).on(el);
-        el = el.w(w).h(h).opacity(n.opacity as f32).instant_changes();
+        el = el.w(w).h(h).opacity(n.opacity as f32);
+        if matches!(binding.part, Part::Tile(_)) {
+            let (scale, turn) = &*SPRINGS;
+            return el
+                .animated_changes()
+                .rotate((n.turn as f32).to_radians())
+                .rotate_motion(turn.animation())
+                .scale(n.scale as f32)
+                .scale_motion(scale.animation());
+        }
+        el = el.instant_changes();
         match (&binding.rect, &binding.knob, slot) {
             (Some(rect), _, _) => el.offset(0., 0.).live_rect(rect),
             (_, Some(knob), 1) => el.live_offset(knob),
-            _ => el
-                .rotate((n.turn as f32).to_radians())
-                .scale(n.scale as f32),
+            _ => el,
         }
     }
 }
@@ -356,9 +412,9 @@ mod tests {
         advance(&mut rt, 4);
         let mid = get(&rt, "7").rect[0];
         assert!(x < mid && mid < x + 15.);
-        let views = rt.state.settings.borrow().views;
+        let commits = rt.stats.commits;
         advance(&mut rt, 60);
-        assert_eq!(views, rt.state.settings.borrow().views);
+        assert_eq!(commits, rt.stats.commits);
         assert_eq!(get(&rt, "7").rect[0], x + 15.);
         assert!(!rt.state.settings.borrow().active);
         assert!(rt.wake_deadline().is_none());
@@ -385,6 +441,8 @@ mod tests {
         change(&mut rt, true);
         rt.set_system_reduced_motion(true);
         advance(&mut rt, 2);
+        assert!((turn(&rt) + 4.).abs() < 0.001);
+        assert!(!rt.presented_pose("5").unwrap().moving());
         assert_eq!(get(&rt, "2").rect, get(&rt, "4").rect);
         assert_eq!(get(&rt, "7").rect[0], x + 15.);
         assert!(!rt.state.settings.borrow().active);
@@ -407,23 +465,154 @@ mod tests {
         let player = rt.state.settings.borrow();
         assert!(player.bindings.is_empty() && player.knobs.is_empty());
     }
+
+    fn turn(rt: &Runtime<Tree>) -> f32 {
+        rt.presented_pose("5").unwrap().rotation().to_degrees()
+    }
+
     #[test]
-    fn hover_is_local_and_respects_the_system_setting() {
+    fn bounded_spring_preserves_the_authored_overshoot_and_settles() {
+        let spring = Spring::from_stiffness_damping(420., 30., 1.);
+        let mut peak: f32 = 0.;
+        let curve = &SPRINGS.1;
+        let easing = Easing::Piecewise(&curve.stops);
+        for frame in 0..240 {
+            let t = frame as f32 / 240.;
+            let expected = spring.sample(0., 0., 1., t).0;
+            let actual = easing.eval((t / curve.seconds).min(1.));
+            peak = peak.max(actual);
+            assert!((expected - actual).abs() < 0.01, "response at {t}s");
+        }
+        assert!(peak > 1.03 && curve.seconds < 0.4);
+    }
+
+    #[test]
+    fn selection_runs_native_springs_and_measured_glide_without_rebuilding() {
+        let mut rt = fixture(false);
+        // Only change the rows. A simultaneous switch or fallback indicator
+        // change could otherwise mask a missing selection trigger.
+        let mut rows = patch(state(true));
+        rows.put.retain(|row| matches!(row.id, 3 | 4));
+        rt.update(move |tree, _| tree.receive(rows));
+        advance(&mut rt, 5);
+        let commits = rt.stats.commits;
+        let scale = get(&rt, "5").scale;
+        assert!(scale > 1. && scale < 1.06, "scale {scale}");
+        assert!((-4.0..0.).contains(&turn(&rt)), "turn {}", turn(&rt));
+        advance(&mut rt, 8);
+        assert!(get(&rt, "5").scale > scale);
+        advance(&mut rt, 35);
+        assert!(!rt.presented_pose("5").unwrap().moving());
+        assert!((turn(&rt) + 4.).abs() < 0.001);
+        assert_eq!(get(&rt, "2").rect, get(&rt, "4").rect);
+        assert_eq!(commits, rt.stats.commits);
+        assert!(rt.wake_deadline().is_none());
+    }
+
+    #[test]
+    fn pointer_hover_springs_locally_and_reverses_without_sampling_the_document() {
         for reduced in [true, false] {
             let mut rt = fixture(reduced);
-            rt.update(|tree, tx| {
-                tree.hot = Some(4);
-                tx.instant()
-            });
-            advance(&mut rt, 100);
-            let expected = if reduced { 1. } else { 1.06 };
-            assert!((get(&rt, "5").scale - expected).abs() < 0.001);
-            rt.update(|tree, tx| {
-                tree.hot = None;
-                tx.instant()
-            });
+            // Hover the row away from its tile, as on a Settings label.
+            let (x, y) = rt.find("4").unwrap();
+            rt.pointer_move(x + 24., y);
+            advance(&mut rt, 5);
+            assert_eq!(rt.state.hot, Some(4));
+            let commits = rt.stats.commits;
+            let angle = turn(&rt);
+            if reduced {
+                assert_eq!(angle, 0.);
+                assert_eq!(get(&rt, "5").scale, 1.);
+            } else {
+                assert!((-4.0..0.).contains(&angle), "turn {angle}");
+                assert!(get(&rt, "5").scale > 1.);
+            }
+            assert!(!rt.state.settings.borrow().active);
+            advance(&mut rt, 6);
+            assert_eq!(commits, rt.stats.commits);
+            let current = turn(&rt);
+            if !reduced {
+                assert!(current < angle);
+            }
+            rt.pointer_move(300., 200.);
+            advance(&mut rt, 1);
+            assert!((current - turn(&rt)).abs() < 1.);
+            let commits = rt.stats.commits;
             advance(&mut rt, 100);
             assert_eq!(get(&rt, "5").scale, 1.);
+            assert_eq!(turn(&rt), 0.);
+            assert_eq!(commits, rt.stats.commits);
+            assert!(rt.wake_deadline().is_none());
+        }
+    }
+
+    // The corresponding document test records the actual incremental overlay,
+    // including the Settings sheet's instant subtree and the application palette.
+    #[test]
+    #[ignore = "requires BARK_SETTINGS_REPLAY from the Settings document test"]
+    fn replay_settings_without_motion_only_commits() {
+        let dir = std::path::PathBuf::from(std::env::var_os("BARK_SETTINGS_REPLAY").unwrap());
+        for (width, height) in [(1440, 900), (640, 720)] {
+            let file = dir.join(format!("{width}x{height}.patch"));
+            let mut tree = Tree::default();
+            let mut gradients = crate::Gradients::default();
+            let mut at = None;
+            for line in std::fs::read_to_string(file).unwrap().lines() {
+                if let Some(t) = line.strip_prefix("at ") {
+                    at = Some(t.parse::<f64>().unwrap());
+                } else {
+                    let patch = gradients.decode(line).unwrap();
+                    if let Some(t) = at {
+                        tree.replay.push_back((t, patch));
+                    } else {
+                        tree.apply(patch);
+                    }
+                }
+            }
+            let tile = tree
+                .settings
+                .borrow()
+                .bindings
+                .iter()
+                .find_map(|(&id, b)| {
+                    let Part::Tile(row) = b.part else { return None };
+                    (tree.nodes[&row].attrs.get("label")? == "Profiles").then(|| id.to_string())
+                })
+                .expect("Profiles tile");
+            let mut rt = Runtime::new(
+                tree,
+                crate::view,
+                (width as f32, height as f32),
+                Env::new(false, 1.),
+            );
+            rt.poll = Some(crate::motion::poll);
+            rt.frame(0.);
+            let mut extra = 0;
+            let mut animating = usize::from(rt.animating);
+            let mut moving = false;
+            let mut selected = false;
+            for _ in 1..432 {
+                let revision = rt.state.revision;
+                let commits = rt.stats.commits;
+                rt.frame(1. / 120.);
+                animating += usize::from(rt.animating);
+                if rt.state.revision == revision {
+                    extra += rt.stats.commits - commits;
+                }
+                let angle = rt.presented_pose(&tile).unwrap().rotation().to_degrees();
+                moving |= (-3.9..-0.1).contains(&angle);
+                selected |= (angle + 4.).abs() < 0.001;
+            }
+            eprintln!(
+                "{width}x{height}: {} commits, {extra} between patches, {animating} animating frames",
+                rt.stats.commits
+            );
+            assert!(moving && selected && rt.state.replay.is_empty());
+            assert_eq!(extra, 0, "a motion sample rebuilt the Settings document");
+            assert!(
+                !rt.animating,
+                "the document should be at rest after the final patch"
+            );
         }
     }
 }
