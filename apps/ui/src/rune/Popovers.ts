@@ -9,6 +9,7 @@
 import type { BrowserState } from "@bark/protocol"
 import type { State } from "@mapletechlabs/tessera/style"
 import { MENU_MARGIN, MENU_ROW_HEIGHT, MENU_WIDTH } from "../menu-nav.ts"
+import { isMac } from "../keys.ts"
 import { addressAnchor } from "../top-bar.ts"
 import { FIND_BAR_HEIGHT, FIND_BAR_WIDTH, resolveForRune, resolveRole } from "./BarkDesign.ts"
 import type { Node } from "./Host.ts"
@@ -32,9 +33,9 @@ const FIND_BAR = { left: 16, top: 16, width: FIND_BAR_WIDTH, height: FIND_BAR_HE
  * the point but 8 from the window's sides, 3 under the arrow's tip, and no taller than leaves 12 at
  * the window's foot. `arrow` is where the tip is, along the panel's own top edge.
  */
-export const hungBox = (x: number, bottom: number, width: number, window: Size) => {
+export const hungBox = (x: number, bottom: number, width: number, window: Size, rise = ARROW_HEIGHT) => {
 	const left = Math.max(8, Math.min(x - width / 2, window.width - width - 8))
-	const top = bottom + ARROW_HEIGHT + 3
+	const top = bottom + rise + 3
 	return { left, top, maxHeight: Math.max(1, window.height - top - 12), arrow: x - left }
 }
 
@@ -72,6 +73,7 @@ export const FIELD_INKS = {
 // Class -> BarkDesign semantic role name for non-Tessera popovers (SiteControls, Boost, BarkMenu).
 const CLASS_ROLES = new Map<string, string>(
 	Object.entries({
+		"site-popover": "site.panel",
 		"site-actions": "site.actions",
 		"site-action": "site.action",
 		"site-scroll": "site.scroll",
@@ -105,6 +107,7 @@ const CLASS_ROLES = new Map<string, string>(
 		"boost-code-buttons": "boost.codeButtons",
 		"boost-text-button": "boost.textButton",
 		"boost-code-field": "boost.codeField",
+		"bark-menu": "menu.panel",
 		"bark-menu-row": "barkMenu.row",
 		"bark-menu-check": "barkMenu.check",
 		"bark-menu-label": "barkMenu.label",
@@ -112,6 +115,16 @@ const CLASS_ROLES = new Map<string, string>(
 		"bark-menu-rule": "barkMenu.rule",
 	}),
 )
+
+const MAC_SITE_ROLES = new Map([
+	...CLASS_ROLES,
+	["site-action", "site.macAction"],
+	["site-heading", "site.macHeading"],
+	["site-row-icon", "site.macIcon"],
+	["site-row-title", "site.macTitle"],
+	["site-row-state", "site.macState"],
+	["site-secure", "site.macSecure"],
+])
 
 // Non-Tessera HTML controls inside SiteControls / BarkMenu arrive with `Panels.ts` generic button/field attrs.
 const CONTROLS = new Set(["button", "input", "textarea", "hr"])
@@ -355,9 +368,11 @@ export function popoverStyle(
 	// 3. Non-Tessera HTML popovers (SiteControls, Boost, BarkMenu) — backed by `BarkDesign` roles
 	if (activeSurface !== undefined) return
 	const states: ReadonlyArray<State> | undefined = disabled ? ["disabled"] : undefined
+	const mac = isMac(state)
+	const roles = mac ? MAC_SITE_ROLES : CLASS_ROLES
 	let mine = false
 	for (const name of classes) {
-		const roleName = CLASS_ROLES.get(name)
+		const roleName = roles.get(name)
 		if (roleName === undefined) continue
 		if (!mine && CONTROLS.has(n.tag)) for (const key of BOX) delete a[key]
 		mine = true
@@ -368,7 +383,10 @@ export function popoverStyle(
 
 	if (has("site-popover") && state) {
 		const hang = hangOf(n, state, w)
-		const box = hungBox(hang.x, hang.bottom, SITE_WIDTH, { width: w, height: h })
+		// A solid SVG arrow cannot join the edge of AppKit glass. Keep the same
+		// anchor and bring the panel up to a six-point gap beneath the button.
+		const rise = mac ? 3 : ARROW_HEIGHT
+		const box = hungBox(hang.x, hang.bottom, SITE_WIDTH, { width: w, height: h }, rise)
 		style({ ...surface, width: SITE_WIDTH, radius: 18, inset: [14, 14, 12, 14] })
 		Object.assign(a, {
 			absolute: "1",
@@ -377,12 +395,12 @@ export function popoverStyle(
 			maxHeight: String(box.maxHeight),
 			panel: "1",
 			pivot: numberRow("pivot", [box.arrow / SITE_WIDTH, 0]),
-			rise: String(ARROW_HEIGHT),
+			rise: String(rise),
 		})
 	}
 	if (has("site-arrow") && parent && state) {
 		const hang = hangOf(parent, state, w)
-		if (hang.detached) a.hidden = "1"
+		if (mac || hang.detached) a.hidden = "1"
 		Object.assign(a, {
 			absolute: "1",
 			left: String(
@@ -397,6 +415,10 @@ export function popoverStyle(
 			inert: "1",
 		})
 	}
+	if (mac && has("site-row") && parent?.has("site-settings"))
+		Object.assign(a, resolveRole("site.macSetting"))
+	if (mac && has("site-row-text") && parent?.parent?.has("site-settings"))
+		Object.assign(a, resolveRole("site.macSettingText"))
 	if (has("site-action")) {
 		const tip = n.attrs.get("data-tip")
 		if (tip !== undefined) a.title = tip
@@ -416,8 +438,11 @@ export function popoverStyle(
 		const icon = has("site-row-icon")
 		if (line?.has("blocked")) {
 			a.color = "blocked"
-			if (icon) a.fill = "blocked@0.18"
-		} else if (icon && line?.has("on")) Object.assign(a, { fill: "on", color: "on-glyph" })
+			if (icon && !mac) a.fill = "blocked@0.18"
+		} else if (icon && line?.has("on")) {
+			if (mac) a.color = "ink-accent"
+			else Object.assign(a, { fill: "on", color: "on-glyph" })
+		}
 	}
 	if (has("site-secure") && has("insecure")) Object.assign(a, { fill: "blocked@0.14", color: "blocked" })
 
@@ -469,7 +494,10 @@ export function popoverStyle(
 
 	if (has("icon") && parent) {
 		if (parent.has("site-tile") && !parent.attrs.has("disabled")) a.hoverColor = "ink-text"
-		const side = GLYPHS.find(([part]) => parent.has(part))?.[1]
+		const side =
+			mac && (parent.has("site-action") || parent.has("site-row-icon"))
+				? "16"
+				: GLYPHS.find(([part]) => parent.has(part))?.[1]
 		if (side !== undefined) a.width = a.height = side
 		if (parent.has("site-pin")) a.turn = "35"
 	}

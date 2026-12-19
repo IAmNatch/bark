@@ -6,6 +6,7 @@
  */
 import type { BrowserState } from "@bark/protocol"
 import { PREVIEW, previewBox } from "../folder-preview.ts"
+import { resolveRole } from "./BarkDesign.ts"
 import type { Node } from "./Host.ts"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
 import { numberRow } from "./Wire.ts"
@@ -100,23 +101,28 @@ export function folderPreviewStyle(n: Node, a: Attrs, { height: h }: Size, state
 	if (has("folder-preview") && overlay !== undefined && state !== null) {
 		const rows = Number(n.attrs.get("data-rows") ?? 0)
 		const box = previewBox(overlay.anchor, state.sidebarWidth, rows, h)
-		Object.assign(a, nativeStyle({ width: box.width, height: box.height, radius: 12, gap: 0 }, false), {
-			absolute: "1",
-			left: String(box.left),
-			top: String(box.top),
-			panel: "1",
-			clip: "1",
-			fill: INK.surface,
-			ring: INK.ring,
-			ringWidth: "1",
-			shadow: "new-menu",
-			color: INK.text,
-			// It grows out of the header's side, at the header's height.
-			pivot: numberRow("pivot", [
-				0,
-				(overlay.anchor.y + overlay.anchor.height / 2 - box.top) / box.height,
-			]),
-		})
+		Object.assign(
+			a,
+			resolveRole("menu.darkPanel"),
+			nativeStyle({ width: box.width, height: box.height, radius: 12, gap: 0 }, false),
+			{
+				absolute: "1",
+				left: String(box.left),
+				top: String(box.top),
+				panel: "1",
+				clip: "1",
+				fill: INK.surface,
+				ring: INK.ring,
+				ringWidth: "1",
+				shadow: "new-menu",
+				color: INK.text,
+				// It grows out of the header's side, at the header's height.
+				pivot: numberRow("pivot", [
+					0,
+					(overlay.anchor.y + overlay.anchor.height / 2 - box.top) / box.height,
+				]),
+			},
+		)
 	}
 	if (n.tag === "input" && n.parent?.has("fp-search")) {
 		for (const key of [...BOX, "padding-right", "padding-left"]) delete a[key]

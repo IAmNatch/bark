@@ -2,7 +2,9 @@
 //! rounded tube of metal that reflects a conic sweep of that colour turning once every six
 //! seconds. Its two glints bloom, spilling light past the band onto the tile and the sidebar.
 //! The band is an effect slot (`pseudo.rs`, the `metal` attribute) this compositor paints with
-//! its own shader. A frame with no ring in it is Rune's own, drawn by `Frame::draw_ui`.
+//! its own shader. A second slot clears earlier paint under the floating sidebar and menu
+//! columns to reveal their glass backings. With neither slot on screen, Rune draws the
+//! entire frame with `Frame::draw_ui`.
 //!
 //! The sweep turns once in six seconds, 2° a frame at `PACE`, so the slot asks for frames at that
 //! pace (`turn`) rather than the display's: a 120 Hz window otherwise never rests while a
@@ -63,6 +65,8 @@ fn take_captures() -> Vec<(usize, CaptureCallback)> {
         .unwrap_or_default()
 }
 
+/// Destination-out inside a glass panel, before its controls.
+pub const GLASS: u32 = 0x676c_6173;
 /// The slot's `El::effect` mark.
 pub const RING: u32 = 0x6d65_7461;
 /// `animation: favorite-sheen 6s linear infinite`.
@@ -145,6 +149,14 @@ fn glint(t: f32) -> f32 {
     return exp(-a * a / 0.0018) + 0.55 * exp(-b * b / 0.0018);
 }
 
+@fragment fn glass(v: V) -> @location(0) vec4f {
+    let p = v.pos.xy + u.frame.xy;
+    let half = u.rect.zw * 0.5;
+    let d = sd_squircle(p - u.rect.xy - half, half, u.shape.x);
+    let coverage = clamp(0.5 - d, 0.0, 1.0) * clip_alpha(p, u.clip, u.fade);
+    return vec4f(0.0, 0.0, 0.0, coverage);
+}
+
 @fragment fn fs(v: V) -> @location(0) vec4f {
     let p = v.pos.xy + u.frame.xy;
     let half = u.rect.zw * 0.5;
@@ -211,10 +223,10 @@ fn glint(t: f32) -> f32 {
 struct Gpu {
     key: DeviceKey,
     layout: wgpu::BindGroupLayout,
-    pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    pipelines: Vec<((wgpu::TextureFormat, u32), wgpu::RenderPipeline)>,
     module: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
-    /// One `STRIDE` per ring a frame draws, and its binding.
+    /// One `STRIDE` per effect a frame draws, and its binding.
     buffer: Option<(u64, wgpu::Buffer, wgpu::BindGroup)>,
 }
 
@@ -252,16 +264,16 @@ impl Gpu {
         }
     }
 
-    /// Room for `rings` draws this frame.
-    fn reserve(&mut self, device: &wgpu::Device, rings: u64) {
+    /// Room for `slots` draws this frame.
+    fn reserve(&mut self, device: &wgpu::Device, slots: u64) {
         if self
             .buffer
             .as_ref()
-            .is_some_and(|(room, ..)| *room >= rings)
+            .is_some_and(|(room, ..)| *room >= slots)
         {
             return;
         }
-        let room = rings.next_power_of_two().max(4);
+        let room = slots.next_power_of_two().max(4);
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("metal ring"),
             size: room * STRIDE,
@@ -283,10 +295,21 @@ impl Gpu {
         self.buffer = Some((room, buffer, group));
     }
 
-    fn pipeline(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) -> usize {
-        if let Some(at) = self.pipelines.iter().position(|(f, _)| *f == format) {
+    fn pipeline(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat, mark: u32) -> usize {
+        let key = (format, mark);
+        if let Some(at) = self.pipelines.iter().position(|(k, _)| *k == key) {
             return at;
         }
+        let blend = if mark == GLASS {
+            let out = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            };
+            wgpu::BlendState { color: out, alpha: out }
+        } else {
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+        };
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("metal ring"),
             layout: Some(&self.pipeline_layout),
@@ -304,23 +327,23 @@ impl Gpu {
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &self.module,
-                entry_point: Some("fs"),
+                entry_point: Some(if mark == GLASS { "glass" } else { "fs" }),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    blend: Some(blend),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
             multiview_mask: None,
             cache: None,
         });
-        self.pipelines.push((format, pipeline));
+        self.pipelines.push((key, pipeline));
         self.pipelines.len() - 1
     }
 }
 
-/// The compositor that draws the rings, and whether the last frame had one.
+/// The compositor that draws the effect slots, and whether the last frame had one.
 #[derive(Default)]
 pub struct Metal {
     gpu: Option<Gpu>,
@@ -363,14 +386,14 @@ pub fn data(color: rune::Color, radius: f32, width: f32) -> [f32; 4] {
 
 impl<S: 'static> Compositor<S> for Metal {
     fn render(&mut self, f: &mut Frame<'_, S>) {
-        let rings =
+        let slots =
             f.rt.instances
                 .iter()
                 .filter(|i| i.params[1] == KIND_EFFECT)
                 .count() as u64;
-        self.drew = rings > 0;
+        self.drew = slots > 0;
         let clear = f.rt.clear_color();
-        if rings == 0 {
+        if slots == 0 {
             f.draw_ui();
         } else {
             let (device, queue, size) = (f.device, f.queue, f.size);
@@ -379,7 +402,7 @@ impl<S: 'static> Compositor<S> for Metal {
                 self.gpu = Some(Gpu::new(device, key));
             }
             let Some(gpu) = self.gpu.as_mut() else { return };
-            gpu.reserve(device, rings);
+            gpu.reserve(device, slots);
             let phase = if f.rt.reduced_motion {
                 STILL
             } else {
@@ -392,10 +415,10 @@ impl<S: 'static> Compositor<S> for Metal {
                 f.target,
                 clear,
                 &mut |pass, site: &EffectSite<'_>| {
-                    if site.mark != RING || next >= rings {
+                    if !matches!(site.mark, RING | GLASS) || next >= slots {
                         return;
                     }
-                    let at = gpu.pipeline(device, site.format);
+                    let at = gpu.pipeline(device, site.format, site.mark);
                     let Some((_, buffer, group)) = &gpu.buffer else {
                         return;
                     };
@@ -420,7 +443,7 @@ impl<S: 'static> Compositor<S> for Metal {
                             phase,
                             if site.srgb_blend { 1. } else { 0. },
                         ],
-                        [BLOOM * site.scale, 0., 0., 0.],
+                        [if site.mark == GLASS { 0. } else { BLOOM * site.scale }, 0., 0., 0.],
                     ];
                     let bytes: Vec<u8> = words
                         .iter()
@@ -441,7 +464,7 @@ impl<S: 'static> Compositor<S> for Metal {
         if self.captures {
             let waiters = take_captures();
             if !waiters.is_empty() {
-                let captured = self.capture_frame(f, rings, clear);
+                let captured = self.capture_frame(f, slots, clear);
                 let bgra = matches!(
                     f.format,
                     wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
@@ -470,7 +493,7 @@ impl Metal {
     fn capture_frame<S: 'static>(
         &mut self,
         f: &Frame<'_, S>,
-        rings: u64,
+        slots: u64,
         clear: [f32; 4],
     ) -> Option<(Vec<u8>, u32, u32)> {
         let (w, h) = f.size;
@@ -497,7 +520,7 @@ impl Metal {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("handoff capture"),
             });
-        if rings == 0 {
+        if slots == 0 {
             f.ui.draw(&mut encoder, &view, clear);
         } else if let Some(gpu) = self.gpu.as_mut() {
             let mut next = 0u64;
@@ -506,10 +529,10 @@ impl Metal {
                 &view,
                 clear,
                 &mut |pass, site: &EffectSite<'_>| {
-                    if site.mark != RING || next >= rings {
+                    if !matches!(site.mark, RING | GLASS) || next >= slots {
                         return;
                     }
-                    let at = gpu.pipeline(f.device, site.format);
+                    let at = gpu.pipeline(f.device, site.format, site.mark);
                     let Some((_, _, group)) = &gpu.buffer else {
                         return;
                     };
@@ -592,7 +615,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ring_shader_is_valid_wgsl() {
+    fn the_ring_and_glass_shader_is_valid_wgsl() {
         let source = format!("{}\n{}", super::CLIP_WGSL, super::SHADER);
         let module = wgpu::naga::front::wgsl::parse_str(&source).expect("the ring's WGSL parses");
         wgpu::naga::valid::Validator::new(

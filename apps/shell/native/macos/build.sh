@@ -23,7 +23,7 @@ compile() {
 compile host BarkHost "$mac"/{Host,Inspector,Commands,Icons,Dialogs,Headless,OwnApp,Handoff,Launcher,PictureInPicture}.swift
 compile pages BarkPages "$engine"/{Pages,PageEngine,Inspector,Agent,Popups,WebKitIdentity,Extensions,ExtensionPolicy}.swift
 compile desktop BarkDesktop "$mac"/{AppHost,Desktop,Windows,Menu,Sight}.swift
-compile renderer BarkRune "$renderer"/{Window,Intro,Toast,LinkPreview,Surface,Frames,Reader,Pointer}.swift
+compile renderer BarkRune "$renderer"/{Window,Intro,GlassPill,Toast,LinkPreview,Surface,Frames,Reader,Pointer}.swift
 objects=("$out"/{BarkHost,BarkDesktop,BarkPages,BarkRune}.o)
 flags=()
 if [ "$chromium" = chromium ]; then

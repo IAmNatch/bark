@@ -55,6 +55,8 @@ import {
 	baseDialog,
 } from "./sheets/Controls.ts"
 import {
+	barkLinkCapsuleExt,
+	barkToastPillExt,
 	barkMarkExt,
 	barkTileExt,
 	barkProfileMarkExt,
@@ -130,6 +132,8 @@ export const barkSystem = b.defineSystem({
 		formHeaderRole,
 		formFooterRole,
 		formStatusRole,
+		barkLinkCapsuleExt,
+		barkToastPillExt,
 		barkMarkExt,
 		barkTileExt,
 		barkProfileMarkExt,
@@ -284,6 +288,10 @@ export const resolveExtension = (
 		target: { kind: "extension", name } satisfies RecipeTarget,
 		...options,
 	})
+
+// AppKit draws these two extensions above the page, outside the embedded Rune document.
+export const usesGlassCapsule = (extension: "bark.linkCapsule" | "bark.toastPill") =>
+	resolveExtension(extension).glass === "capsule"
 
 /**
  * Evaluates every interned `ts-derived-*` colour against the current root palette table in one O(derived)

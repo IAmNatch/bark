@@ -961,7 +961,7 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							kit.append(scroll, sec)
 						}
 
-						const settingsSec = kit.el("section")
+						const settingsSec = kit.el("section", { class: "site-settings" })
 						const settingsHeading = kit.el("h2", { class: "site-heading" })
 						kit.append(settingsHeading, kit.text("Settings"))
 						kit.append(settingsSec, settingsHeading)

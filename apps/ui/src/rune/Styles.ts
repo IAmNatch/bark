@@ -39,7 +39,7 @@ import type { Part as FootPart } from "./Foot.ts"
 import { always, cascade, type Part, rule, type Rule, selector } from "./rules.ts"
 import { numberRow } from "./Wire.ts"
 import { PART, STATES, statesOf } from "../part.ts"
-import { evaluateDerivedPalette } from "./BarkDesign.ts"
+import { evaluateDerivedPalette, resolveRole } from "./BarkDesign.ts"
 
 type Insets = readonly [top: number, right: number, bottom: number, left: number]
 /**
@@ -738,6 +738,7 @@ const FINISHES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	// backdrop (`Host.ts`) with Arc's corners. Rune moves it while it slides (`floating` lines). It is over
 	// the page's card, and what it shows there (the start page, a waking tab's snapshot).
 	dress(".sidebar.floating", {
+		...resolveRole("sidebar.floating"),
 		floating: String(FLOATING_MARGIN),
 		radius: String(FLOATING_RADIUS),
 		clip: "1",

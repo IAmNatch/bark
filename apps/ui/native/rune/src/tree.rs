@@ -10,6 +10,10 @@ use std::cell::RefCell;
 #[derive(Default)]
 pub(crate) struct Tree {
     pub(crate) surface: i32,
+    // Opted in by AppKit only on a host able to put a material behind this frame.
+    pub(crate) glass_enabled: bool,
+    #[cfg(target_os = "macos")]
+    pub(crate) glass: RefCell<Vec<crate::surface::Glass>>,
     pub(crate) intro: Option<intro::Scene>,
     pub(crate) probe: Option<(String, bool)>,
     pub(crate) nodes: HashMap<Id, Item>,

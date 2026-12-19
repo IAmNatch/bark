@@ -60,12 +60,12 @@ type Id = u64;
 static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 #[cfg(target_os = "macos")]
-static CAPTURE_HANDLE: std::sync::OnceLock<rune::AppHandle<Tree>> = std::sync::OnceLock::new();
+static MAIN_HANDLE: std::sync::OnceLock<rune::AppHandle<Tree>> = std::sync::OnceLock::new();
 
 #[cfg(target_os = "macos")]
 extern "C" fn capture_main_ui(context: *mut c_void, done: metal::CaptureCallback) {
     metal::request_capture(context, done);
-    if let Some(handle) = CAPTURE_HANDLE.get() {
+    if let Some(handle) = MAIN_HANDLE.get() {
         handle.update(|_, _| {});
     } else {
         metal::fail_captures();
@@ -342,7 +342,7 @@ fn main() {
         });
     let handle = app.handle();
     #[cfg(target_os = "macos")]
-    let _ = CAPTURE_HANDLE.set(handle.clone());
+    let _ = MAIN_HANDLE.set(handle.clone());
     let bench = std::env::args().nth(1).as_deref() == Some("--bench");
     let mut drawn = 0;
     let timings = std::rc::Rc::new(std::cell::Cell::new((0., 0., 0.)));
@@ -418,6 +418,8 @@ fn main() {
     };
     app.on_frame_drawn(move |rt| {
         rate::window();
+        #[cfg(target_os = "macos")]
+        surface::present_glass(rt);
         #[cfg(not(target_os = "macos"))]
         desktop::frame(rt);
         let focused = rt

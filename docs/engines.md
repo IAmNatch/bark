@@ -271,6 +271,21 @@ from Rune's hit rectangles. WebKit draws website content including the live page
 or Peek window.
 [Native toasts](../apps/ui/native/rune/Toast.swift) sit above the page, pass clicks
 through, announce their text to assistive technology and respect Reduce Motion.
+On macOS 26 and later, toasts, the zoom readout and [link previews](../apps/ui/native/rune/LinkPreview.swift)
+share a [Liquid Glass pill](../apps/ui/native/rune/GlassPill.swift). The
+[Tessera extension recipes](../apps/ui/src/rune/sheets/Extensions.ts) and
+[popover recipes](../apps/ui/src/rune/sheets/Popovers.ts) select a panel or capsule with
+`host.rune.glass`. AppKit draws the material, edge and shadow. Rune leaves the background clear
+and reports the drawn bounds and opacity each frame so the glass moves with the controls.
+The command palette retains its outside-click target without darkening the glass. The Find bar
+follows the capsule shape. Site Controls opens just below its button, with a trailing column for
+permission states. The floating sidebar shows the window backdrop because Bark cuts the page away
+under it. The address field keeps its themed background in both sidebar layouts. Downloads, the
+profile icon picker, Little Arc’s Open in menu and each context menu column have independent
+backings. The plus menu and folder preview request dark glass to match their fixed light text.
+
+On earlier versions of macOS, or with Reduce Transparency or Increase Contrast enabled, Bark draws
+the themed backgrounds and shadows instead.
 
 - Press ⌃⌥⌘N on an HTTP or HTTPS page to open it in Little Arc. Choose Open in Bark, press ⌘O or use
   the green window button to move its page into the main window.

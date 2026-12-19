@@ -21,6 +21,8 @@ export interface BarkHost extends HostDeclarations {
 		readonly windowDrag?: "drag" | "none" | null
 		readonly drag?: "drag" | "none" | null
 		readonly vibrancy?: string | null
+		/** AppKit owns the material, including its edge and shadow. */
+		readonly glass?: "panel" | "darkPanel" | "capsule" | null
 		readonly grain?: number | null
 		readonly grainTile?: number | null
 		readonly shadowScheme?: string | null

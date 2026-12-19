@@ -48,6 +48,20 @@ impl Tree {
         let class = item.tokens("class");
         let handles = item.tokens("events");
         let number = |k: &str| attr(k).and_then(|v| v.parse::<f32>().ok());
+        let glass = self.glass_enabled && matches!(attr("glass"), Some("panel" | "darkPanel" | "capsule"));
+        #[cfg(target_os = "macos")]
+        if glass {
+            // AppKit takes points directly. The squircle conversion belongs to Rune only.
+            let radius = number("radius").filter(|_| attr("glass") != Some("capsule"));
+            let dark = attr("glass") == Some("darkPanel");
+            let panel = super::surface::Glass { id, radius, dark };
+            let mut panels = self.glass.borrow_mut();
+            if let Some(current) = panels.iter_mut().find(|p| p.id == id) {
+                *current = panel;
+            } else {
+                panels.push(panel);
+            }
+        }
         let ink = |k: &str| attr(k).map(|name| self.glyph_ink(name));
         let color = |k: &str| attr(k).and_then(|value| self.tint(value));
         // The grain over the theme, where this part draws it.
@@ -364,11 +378,19 @@ impl Tree {
             let at = self.follow_scroll.clone();
             el = el.on_scroll_offset(move |pos| at.set(pos));
         }
-        if let Some(image) = &item.gradient {
+        // Reveal AppKit through the window backdrop or any earlier menu rows
+        // underneath this column. The controls draw above the cutout.
+        if glass {
+            if self.surface == 0 || class(cls::BARK_MENU) {
+                let radius = number("radius").unwrap_or_default();
+                el = el.effect(super::metal::GLASS).effect_data([0., radius, 0., 0.]);
+            }
+        } else if let Some(image) = &item.gradient {
             if !class(cls::OB_WINDOW) && !class(cls::OB_SWATCH) && item.wash(1.).is_none() {
                 el = el.pixels(image.at(env.grain_scale))
             }
         } else if let Some(fill) = color("fill")
+            && !(self.glass_enabled && attr("plainFill").is_some())
             && !(picture.is_some() && class(cls::FAVICON))
         {
             // Under grain a flat colour is drawn as the theme's picture is.
@@ -533,7 +555,7 @@ impl Tree {
             el = paint::corners(el, radii, item.round());
         }
         el = item.outlined(self, el);
-        if let Some(token) = attr("shadow") {
+        if let Some(token) = attr("shadow").filter(|_| !glass) {
             // `shadowScheme`: the palette's scheme a part on a page's colour casts its shadow in.
             let scheme = attr("shadowScheme").unwrap_or("scheme");
             let dark = self.palette.get(scheme).is_some_and(|s| s == "dark");
@@ -543,7 +565,7 @@ impl Tree {
         if attr("fill").is_none() && item.gradient.is_none() && item.casts() {
             el = el.fill(paint::CLEAR);
         }
-        if let Some(c) = color("ring") {
+        if let Some(c) = color("ring").filter(|_| !glass) {
             el = paint::hairline(
                 el,
                 p.map_or_else(|| number("ringWidth").unwrap_or(0.5), |p| p.ring_width),
@@ -554,7 +576,7 @@ impl Tree {
             el = paint::lip(el, c);
         }
         if let (Some(at), Some(fill)) =
-            (rows::attr::<f32, 2>(contract::rows::ARROW, attr("arrow")), color("fill"))
+            (rows::attr::<f32, 2>(contract::rows::ARROW, attr("arrow").filter(|_| !glass)), color("fill"))
         {
             el = paint::arrow(el, at.all(), fill);
         }

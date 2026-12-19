@@ -80,7 +80,15 @@ private protocol SurfaceClock: AnyObject {
 @available(macOS 14.0, *)
 extension CAMetalDisplayLink: SurfaceClock {}
 
+// AppKit composites the glass under this transparent canvas. SurfaceView still owns
+// hit testing, the field editor, accessibility and the fade of the whole overlay.
+private final class CanvasView: NSView {
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 final class SurfaceView: NSView {
+  let glass = PanelGlass()
   /// A smoke run's (`smokeRun` in `Headless.swift`).
   private static let smoke = smokeRun
   let id: Int
@@ -121,8 +129,12 @@ final class SurfaceView: NSView {
     self.id = id
     super.init(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
     metal.isOpaque = false
-    layer = metal
     wantsLayer = true
+    let canvas = CanvasView(frame: bounds)
+    canvas.autoresizingMask = [.width, .height]
+    canvas.layer = metal
+    canvas.wantsLayer = true
+    addSubview(canvas)
     call(.create, 1, 1)
     _ = ask(.attach)
     updateMotion()
@@ -144,7 +156,7 @@ final class SurfaceView: NSView {
   }
   func updateMotion() {
     intro.reduceMotion(metal)
-    call(.motion, NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0)
+    call(.motion, NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0, PanelGlass.enabled ? 1 : 0)
   }
   func dispose() {
     WindowTree.changed(window)
@@ -265,15 +277,21 @@ final class SurfaceView: NSView {
       return
     }
     let start = timing == nil ? 0 : CACurrentMediaTime()
+    // Present the controls in the same transaction that moves their AppKit backing.
+    // Avoid waiting for Metal scheduling on surfaces that have no glass.
+    let syncGlass = glass.visible
+    if metal.presentsWithTransaction != syncGlass { metal.presentsWithTransaction = syncGlass }
+    if syncGlass { CATransaction.begin() }
     let delay = call(.frame, target > 0 ? target - CACurrentMediaTime() : 0)
+    if syncGlass { CATransaction.commit() }
     timing?.record(CACurrentMediaTime() - start, target: target, continuous: delay == 0)
     // What is under a still pointer can change with the frame: a menu opens there.
     show(cursor: call(.cursor), moved: false)
-    if !passThrough && metal.opacity == 0 {
+    if !passThrough, let layer, layer.opacity == 0 {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      metal.removeAnimation(forKey: "paletteExit")
-      metal.opacity = 1
+      layer.removeAnimation(forKey: "paletteExit")
+      layer.opacity = 1
       CATransaction.commit()
     }
     if delay != 0 { link?.isPaused = true }
@@ -576,20 +594,20 @@ final class SurfaceView: NSView {
 
 extension SurfaceView {
   private func fadePalette(_ duration: Double) {
-    guard !isHidden else { return }
+    guard !isHidden, let layer else { return }
     fadingPalette = true
     link?.isPaused = true
     timer?.cancel()
     let fade = CABasicAnimation(keyPath: "opacity")
-    fade.fromValue = metal.presentation()?.opacity ?? 1
+    fade.fromValue = layer.presentation()?.opacity ?? 1
     fade.toValue = 0
     fade.duration = duration
     fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
     fade.matchDisplay(window?.screen)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    metal.opacity = 0
-    metal.add(fade, forKey: "paletteExit")
+    layer.opacity = 0
+    layer.add(fade, forKey: "paletteExit")
     CATransaction.commit()
   }
 
@@ -652,7 +670,7 @@ extension SurfaceView {
         if !passThrough {
           let wasFading = fadingPalette
           fadingPalette = false
-          if wasFading || metal.opacity == 0 { invalidate() }
+          if wasFading || layer?.opacity == 0 { invalidate() }
         } else if let duration = cmd["duration"] as? Double {
           fadePalette(duration)
         }

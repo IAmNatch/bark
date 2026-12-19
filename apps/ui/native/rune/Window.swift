@@ -210,6 +210,26 @@ public typealias RuneCaptureCallback =
 public typealias RuneCapture =
   @convention(c) (UnsafeMutableRawPointer?, RuneCaptureCallback) -> Void
 
+private let sidebarGlass = PanelGlass()
+
+// Rune reports its presented rect in points, including the scale and offset during a transition.
+@_cdecl("bark_glass")
+public func presentGlass(
+  _ id: Int32, _ key: UInt64, _ x: Float, _ y: Float, _ width: Float, _ height: Float, _ radius: Float,
+  _ alpha: Float, _ dark: Bool
+) {
+  let surface = surfaces[Int(id)]
+  guard let parent = id == 0 ? content.superview : surface else { return }
+  let frame = NSRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
+  CATransaction.begin()
+  CATransaction.setDisableActions(true)
+  let glass = surface?.glass ?? sidebarGlass
+  glass.show(
+    in: parent, key: key, frame: frame, radius: CGFloat(radius), alpha: CGFloat(alpha), dark: dark, shell: id == 0
+  )
+  CATransaction.commit()
+}
+
 private let sidebarClock = SidebarClock()
 private var pointerRelay: PointerRelay?
 private var captureDriver: RuneCapture?
@@ -245,16 +265,18 @@ public func attach(
   // Rune's view hears the pointer whoever has the keyboard and whichever window is key (`Pointer.swift`).
   pointerRelay = PointerRelay.install(on: parent)
   content.publishAppearance()
-  func publishMotion() {
-    toast.updateMotion()
+  func publishDisplayOptions() {
+    _ = driver(0, nil, SurfaceOp.motion.rawValue, 0, PanelGlass.enabled ? 1 : 0, 0, nil)
+    toast.updateDisplayOptions()
+    linkPreview.updateDisplayOptions()
     surfaces.values.forEach { $0.updateMotion() }
     let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     writeLine("motion \(reduced ? "reduce" : "full")")
   }
-  publishMotion()
+  publishDisplayOptions()
   _ = NSWorkspace.shared.notificationCenter.addObserver(
     forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-  ) { _ in publishMotion() }
+  ) { _ in publishDisplayOptions() }
   return RuneRenderer()
 }
 

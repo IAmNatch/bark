@@ -279,7 +279,7 @@ it("tells an anchored panel the point it hangs from, in units of its own box", a
 		// The new menu's arrow tip, 4 above the plus's top middle (`.new-menu`'s `transform-origin`).
 		await waitFor(() => expect(doc.find("new-menu")).toBeDefined())
 		expect(hangs("new-menu")).toEqual([314, 596])
-		// The site controls' arrow tip, 3 under the sliders button's bottom middle (`.site-layer`).
+		// The site controls’ animation origin, 3 under the sliders button's bottom middle (`.site-layer`).
 		state({
 			...sidebar(1),
 			overlay: { _tag: "SiteControls", anchor },

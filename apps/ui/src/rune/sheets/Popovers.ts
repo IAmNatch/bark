@@ -4,6 +4,62 @@ import { FIND_BAR_HEIGHT, FIND_BAR_WIDTH, b } from "./Tokens.ts"
 import { paletteTextField, paletteButton, baseFrame } from "./Controls.ts"
 
 export const popoverRoles = [
+	b.skin("palette.command", { host: { rune: { glass: "panel" } } }),
+	b.skin("menu.panel", { host: { rune: { glass: "panel" } } }),
+	// The plus menu and folder preview keep light text in both schemes.
+	b.skin("menu.darkPanel", { host: { rune: { glass: "darkPanel" } } }),
+	b.skin("sidebar.floating", { host: { rune: { glass: "panel" } } }),
+	b.skin("site.panel", { host: { rune: { glass: "panel" } } }),
+	// On Mac the whole popover is one material. Use quiet controls within it and
+	// keep permission values in a trailing column, like a menu's key equivalents.
+	b.skin(
+		"site.macAction",
+		{
+			layout: "row",
+			align: "center",
+			justify: "center",
+			height: 32,
+			radius: px(16),
+			background: "fg-7",
+			host: { rune: { anchor: true } },
+		},
+		{
+			hover: { backgroundOverlay: "fg-11" },
+			pressed: { backgroundOverlay: "fg-20", scale: 0.97 },
+			focusVisible: { focusRing: focusRing("focus", 2, 2) },
+		},
+	),
+	b.skin("site.macHeading", {
+		fontSize: 11,
+		weight: "semibold",
+		color: "muted",
+		leading: 15,
+		marginTop: 14,
+		marginBottom: 5,
+	}),
+	b.skin("site.macIcon", {
+		layout: "row",
+		align: "center",
+		justify: "center",
+		size: 22,
+		color: "muted",
+	}),
+	b.skin("site.macTitle", { fontSize: 13, weight: "strong", leading: 17 }),
+	b.skin("site.macState", { fontSize: 12, leading: 16, color: "muted", numeric: true }),
+	b.skin("site.macSetting", { height: 32, gap: 8, radius: px(9) }),
+	b.skin("site.macSettingText", { layout: "row", align: "center", justify: "between", gap: 6, grow: true }),
+	b.skin("site.macSecure", {
+		layout: "row",
+		align: "center",
+		gap: 5,
+		height: 28,
+		paddingStart: 3,
+		paddingEnd: 6,
+		radius: px(7),
+		color: "muted",
+		fontSize: 12,
+		weight: "strong",
+	}),
 	b.skin("site.actions", { gap: 8, zIndex: 1, host: { rune: { columns: "4", enter: "0" } } }),
 	b.skin(
 		"site.action",
@@ -264,7 +320,7 @@ export const popoverRoles = [
 		background: "sheet",
 		shadow: "bar",
 		pin: pinAnchor("topStart", { offsetX: 16, offsetY: 16 }),
-		host: { rune: { fillEnd: "sheet-end" } },
+		host: { rune: { fillEnd: "sheet-end", glass: "capsule" } },
 	}),
 	b.skin("prompt.glyphs", { layout: "row", align: "center", gap: 6 }),
 	b.skin("prompt.fields", { layout: "column", gap: 8, marginTop: 14 }),

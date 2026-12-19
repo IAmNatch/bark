@@ -343,6 +343,7 @@ function profileEditorStyle(n: Node, a: Attrs, { width: w, height: h }: Size, st
 			),
 			{
 				absolute: "1",
+				...resolveRole("menu.panel"),
 				left: String(box.left),
 				top: String(box.top),
 				height: String(box.height),
@@ -606,7 +607,7 @@ function downloadsStyle(n: Node, a: Attrs, { width: w, height: h }: Size, state:
 			height: h,
 		})
 		style({ shadow: "palette", width: box.width, height: box.height, radius: 16, gap: 0 })
-		Object.assign(a, {
+		Object.assign(a, resolveRole("menu.panel"), {
 			absolute: "1",
 			left: String(box.left),
 			top: String(box.top),

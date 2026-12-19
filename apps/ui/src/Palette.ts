@@ -1068,6 +1068,7 @@ export const PaletteNoDeps = PaletteDef.make({
 		const sheet = h.sheet.annotate(UI.Presentation, "custom")
 		return (command ? sheet.annotate(CommandHeight, command.height) : sheet)
 			.styleSurface("palette")
+			.styleRole("palette.command")
 			.open(open)
 			.chrome("none")
 			.placement("top")
