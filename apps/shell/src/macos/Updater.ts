@@ -57,7 +57,7 @@ const HELD_FILE = "held"
 /** How long, in tenths of a second, the installer waits for what Bark started once Bark has gone. */
 const CHILDREN_WAIT = 100
 /** The longest Restart to Update waits for the stand-in's window before it quits anyway. */
-const STAND_IN_WAIT = "1500 millis"
+const STAND_IN_WAIT = "3000 millis"
 
 /** Why an update did not go through, in words for the user. */
 class UpdateFailed extends Data.TaggedError("UpdateFailed")<{ readonly message: string }> {}
@@ -84,7 +84,7 @@ hold=0
 if [ -n "$5" ] && [ -n "$6" ]; then hold="$6"; fi
 trap 'if [ "$hold" != 0 ]; then rm -rf "$5"; fi' EXIT
 children="$(pgrep -P "$1" | grep -vx "$$" | grep -vx "$hold")"
-while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+while kill -0 "$1" 2>/dev/null; do sleep 0.05; done
 waited=0
 for child in $children; do
   while kill -0 "$child" 2>/dev/null && [ "$waited" -lt ${CHILDREN_WAIT} ]; do sleep 0.1; waited=$((waited + 1)); done
@@ -94,11 +94,11 @@ while pgrep -f "$3/Contents/" | grep -vx "$hold" | grep -q . && [ "$helpers" -lt
 if pgrep -f "$3/Contents/" | grep -vx "$hold" | grep -q .; then exit 1; fi
 stage="$(dirname "$3")/.Bark-update-$$"
 mkdir "$stage" || exit 1
-if ! ditto "$2" "$stage/Bark.app" || ! mv "$3" "$stage/old.app"; then rm -rf "$stage"; exit 1; fi
+if ! (cp -ac "$2" "$stage/Bark.app" 2>/dev/null || { rm -rf "$stage/Bark.app"; ditto "$2" "$stage/Bark.app"; }) || ! mv "$3" "$stage/old.app"; then rm -rf "$stage"; exit 1; fi
 mv "$stage/Bark.app" "$3" || mv "$stage/old.app" "$3" || exit 1
-rm -rf "$stage" "$(dirname "$2")"
 if [ "$4" = 1 ] && [ "$hold" = 0 ]; then open "$3"; fi
 if [ "$4" = 1 ] && [ "$hold" != 0 ]; then trap - EXIT; open -n "$3" || rm -rf "$5"; fi
+rm -rf "$stage" "$(dirname "$2")"
 `
 
 export const MacUpdater = Layer.effect(
@@ -346,7 +346,7 @@ export const MacUpdater = Layer.effect(
 		/** Done once the stand-in is on screen, or has taken too long to be: Bark's window may go then. */
 		const standInShown = fs.exists(join(HANDOFF_DIR, HELD_FILE)).pipe(
 			Effect.orElseSucceed(() => false),
-			Effect.repeat({ schedule: Schedule.spaced("30 millis"), until: Boolean }),
+			Effect.repeat({ schedule: Schedule.spaced("20 millis"), until: Boolean }),
 			Effect.timeoutOrElse({ duration: STAND_IN_WAIT, orElse: () => Effect.succeed(false) }),
 			Effect.asVoid,
 		)
