@@ -46,6 +46,18 @@ const appWithStandIn = (root: string) => {
 	return { app, dir, pid: standIn.pid ?? 0 }
 }
 
+/**
+ * The installer looks for the old executable in process arguments. Keep it there until the test closes
+ * stdin, however long the installer takes to finish checking for exiting helpers.
+ */
+const reopen = (app: string) =>
+	spawn("/bin/sh", ["-c", "read -r line", join(app, "Contents", "MacOS", "Bark")], {
+		stdio: ["pipe", "ignore", "ignore"],
+	})
+
+// A reopened app forces all 20 process scans, which can take longer than Vitest's default five seconds.
+const reopenOptions = { timeout: 15_000 }
+
 /** Whether `pid` runs: a stand-in this test started, once it exits, is a zombie until the test reaps it. */
 const running = (pid: number) => {
 	const state = spawnSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim()
@@ -140,12 +152,10 @@ describe.runIf(process.platform === "darwin")("the update's installer", () => {
 		}
 	})
 
-	it("ends the stand-in when the update cannot install", () => {
+	it("ends the stand-in when the update cannot install", reopenOptions, () => {
 		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
 		const { app, dir, pid } = appWithStandIn(root)
-		const reopened = spawn("/bin/sh", ["-c", "sleep 5; true", join(app, "Contents", "MacOS", "Bark")], {
-			stdio: "ignore",
-		})
+		const reopened = reopen(app)
 		try {
 			const update = join(root, "Updates", "1", "Bark.app")
 			mkdirSync(update, { recursive: true })
@@ -156,19 +166,15 @@ describe.runIf(process.platform === "darwin")("the update's installer", () => {
 			expect(existsSync(dir)).toBe(false)
 			expect(goneSoon(pid)).toBe(true)
 		} finally {
-			reopened.kill()
+			reopened.stdin.end()
 			rmSync(root, { recursive: true, force: true })
 		}
 	})
 
-	it("leaves the app as it is when Bark was opened again from it", () => {
+	it("leaves the app as it is when Bark was opened again from it", reopenOptions, () => {
 		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
 		const app = join(root, "Applications", "Bark.app")
-		// A process of the reopened Bark: its arguments name an executable in the old app (a shell that stays,
-		// with more than one command to run).
-		const reopened = spawn("/bin/sh", ["-c", "sleep 5; true", join(app, "Contents", "MacOS", "Bark")], {
-			stdio: "ignore",
-		})
+		const reopened = reopen(app)
 		try {
 			const update = join(root, "Updates", "1", "Bark.app")
 			mkdirSync(app, { recursive: true })
@@ -182,7 +188,7 @@ describe.runIf(process.platform === "darwin")("the update's installer", () => {
 			expect(readFileSync(join(app, "version"), "utf8")).toBe("old")
 			expect(readFileSync(join(update, "version"), "utf8")).toBe("new")
 		} finally {
-			reopened.kill()
+			reopened.stdin.end()
 			rmSync(root, { recursive: true, force: true })
 		}
 	})
