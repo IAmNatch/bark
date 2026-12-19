@@ -41,7 +41,10 @@ export const SplitDropOverlay = UI.extension({
 		open: Schema.Boolean,
 		full: Schema.Boolean,
 		maxTabs: Schema.Int,
-		preview: Schema.NullOr(Schema.Literals(["insert", "replace"])),
+		card: Schema.NullOr(Schema.Struct({ title: Schema.String, snapshot: Schema.NullOr(Schema.String) })),
+		preview: Schema.NullOr(
+			Schema.Struct({ kind: Schema.Literals(["insert", "replace"]), label: Schema.String }),
+		),
 		accepts: Schema.String,
 	}),
 	events: {
@@ -251,8 +254,9 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: "split-drop" })
+				let card: { node: typeof node; title: typeof node; image: typeof node } | undefined
 				let fullNode: typeof node | undefined
-				let previewNode: typeof node | undefined
+				let preview: { node: typeof node; label: typeof node } | undefined
 				let surfaceNode: typeof node | undefined
 				let accepts = ""
 				return {
@@ -262,14 +266,35 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 						if (decoded._tag === "None") return
 						const v = decoded.value
 						kit.attr(node, "class", v.open ? "split-drop open" : "split-drop")
+						// Keep the same picture mounted across the free and snapped poses. Its title
+						// stays underneath while the snapshot loads, or when none is available.
+						if (v.open && v.card) {
+							if (!card) {
+								card = {
+									node: kit.el("div", {
+										class: NativeClass.splitDropCard,
+										"aria-hidden": "true",
+									}),
+									title: kit.text(v.card.title),
+									image: kit.el("img", { class: "split-drop-image", alt: "" }),
+								}
+								kit.append(card.node, card.title)
+								kit.append(card.node, card.image)
+								kit.append(node, card.node, preview?.node ?? surfaceNode)
+							} else kit.setText(card.title, v.card.title)
+							kit.attr(card.image, "src", v.card.snapshot ?? undefined)
+						} else if (card) {
+							kit.remove(card.node)
+							card = undefined
+						}
 						if (!v.open) {
 							if (fullNode !== undefined) {
 								kit.remove(fullNode)
 								fullNode = undefined
 							}
-							if (previewNode !== undefined) {
-								kit.remove(previewNode)
-								previewNode = undefined
+							if (preview !== undefined) {
+								kit.remove(preview.node)
+								preview = undefined
 							}
 							if (surfaceNode !== undefined) {
 								kit.remove(surfaceNode)
@@ -281,24 +306,28 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							if (fullNode === undefined) {
 								fullNode = kit.el("p", { class: "split-drop-full" })
 								kit.append(fullNode, kit.text(`Split View shows up to ${v.maxTabs} tabs`))
-								kit.append(node, fullNode, previewNode ?? surfaceNode)
+								kit.append(node, fullNode, preview?.node ?? surfaceNode)
 							}
 						} else if (fullNode !== undefined) {
 							kit.remove(fullNode)
 							fullNode = undefined
 						}
 						if (v.preview !== null) {
-							if (previewNode === undefined) {
-								previewNode = kit.el("div", {
-									class: `${NativeClass.splitDropPreview} ${v.preview}`,
-								})
-								kit.append(node, previewNode, surfaceNode)
+							const cls = `${NativeClass.splitDropPreview} ${v.preview.kind}`
+							if (preview === undefined) {
+								preview = {
+									node: kit.el("div", { class: cls, role: "status" }),
+									label: kit.text(v.preview.label),
+								}
+								kit.append(preview.node, preview.label)
+								kit.append(node, preview.node, surfaceNode)
 							} else {
-								kit.attr(previewNode, "class", `${NativeClass.splitDropPreview} ${v.preview}`)
+								kit.attr(preview.node, "class", cls)
+								kit.setText(preview.label, v.preview.label)
 							}
-						} else if (previewNode !== undefined) {
-							kit.remove(previewNode)
-							previewNode = undefined
+						} else if (preview !== undefined) {
+							kit.remove(preview.node)
+							preview = undefined
 						}
 						if (surfaceNode === undefined || accepts !== v.accepts) {
 							if (surfaceNode !== undefined) kit.remove(surfaceNode)

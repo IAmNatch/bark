@@ -2,7 +2,7 @@ import type { BrowserState } from "@bark/protocol"
 import { littlePromptHang, popoverStyle } from "./Popovers.ts"
 import { cardStyle } from "./Cards.ts"
 import { folderPreviewStyle } from "./FolderPreview.ts"
-import { splitDragStyle } from "./SplitDrag.ts"
+import { splitDragStyle, type SplitPointer } from "./SplitDrag.ts"
 import { welcomeStyle } from "./Welcome.ts"
 import { importStyle } from "./Imports.ts"
 import { peekLittleStyle } from "./PeekLittle.ts"
@@ -66,6 +66,7 @@ export function panelStyle(
 	size: Size,
 	state: BrowserState | null,
 	view?: string,
+	pointer: SplitPointer = null,
 ) {
 	if ((view === undefined || view === "overlay") && welcomeStyle(n, a, size.width, size.height, state))
 		return
@@ -78,7 +79,7 @@ export function panelStyle(
 		handed.set(k, a[k])
 		delete a[k]
 	}
-	partStyle(n, a, size, state)
+	partStyle(n, a, size, state, pointer)
 	if (view === "little") {
 		peekLittleStyle(n, a, size, state)
 	} else if (view === "little-menu") {
@@ -105,7 +106,7 @@ export function panelStyle(
 	}
 }
 
-function partStyle(n: Node, a: Attributes, size: Size, state: BrowserState | null) {
+function partStyle(n: Node, a: Attributes, size: Size, state: BrowserState | null, pointer: SplitPointer) {
 	const { width: w, height: h } = size
 	const classes = n.style?.classes ?? []
 	const has = (name: string) => classes.includes(name)
@@ -132,7 +133,7 @@ function partStyle(n: Node, a: Attributes, size: Size, state: BrowserState | nul
 		if (!n.children.length || has("leaving")) a.hidden = "1"
 		return
 	}
-	if (splitDragStyle(n, a, w, h, state)) return
+	if (splitDragStyle(n, a, w, h, state, pointer)) return
 	if (has("backdrop") || n.attrs.has("hidden")) {
 		a.hidden = "1"
 		return

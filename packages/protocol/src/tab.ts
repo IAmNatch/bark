@@ -80,7 +80,7 @@ export const Tab = Schema.Struct({
 	 * put to sleep while idle, or not opened since launch.
 	 */
 	asleep: Schema.Boolean,
-	/** While it wakes, a `bark-snapshot:` URL of what it last looked like, or `null` for none. */
+	/** While waking or being dragged into a new split, a `bark-snapshot:` URL of what it last looked like, or `null` for none. */
 	snapshot: Schema.NullOr(Schema.String),
 	/**
 	 * Whether its page's host sent a certificate that is not trusted and the user chose Visit Anyway, which

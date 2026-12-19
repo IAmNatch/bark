@@ -1,6 +1,7 @@
 import { type BrowserState, ProfileId, ShellCommand, TabId } from "@bark/protocol"
 import { Renderer } from "@effect/ui"
 import { attachWidget, type Launch, type WidgetNode } from "./Widgets.ts"
+import type { SplitPointer } from "./SplitDrag.ts"
 import { panelStyle, type Surface } from "./Panels.ts"
 import { isImportPart } from "./Imports.ts"
 import { Html, HtmlSubscription } from "@effect/ui/html"
@@ -277,6 +278,10 @@ export const runeHost = (
 	let floating: Node | undefined
 	let serial = 0
 	const root = new Node(serial++, "root")
+	let ghost: Node | undefined
+	let overPage = false
+	let splitCard: Node | undefined
+	let splitPointer: SplitPointer = null
 	let track: Node | undefined
 	let slide: { origin: number; position: number; settle: boolean } | undefined
 	const widgets = new Map<Node, ReturnType<typeof attachWidget>>()
@@ -457,6 +462,11 @@ export const runeHost = (
 			geometry.delete(node)
 			tabLists.delete(node)
 			schemeDependent.delete(node)
+			if (node === splitCard) splitCard = undefined
+			if (node === ghost) {
+				ghost = undefined
+				overPage = false
+			}
 			if (node === track) {
 				track = undefined
 				slide = undefined
@@ -517,6 +527,10 @@ export const runeHost = (
 				if (words && (!appeared || node.said?.role === "alert"))
 					surface.control(node.live?.assertive ? "alert" : "announce", words)
 			}
+			if (node.has(NativeClass.dragGhost)) {
+				ghost = node
+				if (overPage) Object.assign(item.attrs, { opacity: "0" })
+			}
 			if (node.has(NativeClass.profileTrack)) {
 				track = node
 				if (slide && width) {
@@ -545,7 +559,11 @@ export const runeHost = (
 				Object.assign(item.attrs, backdropPaint(colors.backdrop))
 				floating = node
 			} else if (node === floating) floating = undefined
-			if (surface && !node.widget) panelStyle(node, item.attrs, surface.size(), state, surface.view?.())
+			if (surface && !node.widget) {
+				const size = surface.size()
+				if (node.has(NativeClass.splitDropCard)) splitCard = node
+				panelStyle(node, item.attrs, size, state, surface.view?.(), splitPointer)
+			}
 			// A select is named for its setting and says its choice as its value, whatever its
 			// recipe draws from: the name a reader hears is this module's to give.
 			if (node.tag === "select" || node.tag === "option") Object.assign(item.attrs, node.said)
@@ -948,6 +966,22 @@ export const runeHost = (
 	}
 	return {
 		root,
+		// The row is behind the web view, but could still stick out over the sidebar.
+		overPage(next: boolean) {
+			if (!ghost || overPage === next) return
+			overPage = next
+			dirty.add(ghost)
+			commit()
+		},
+		// Follow the local pointer with one small patch. Browser state only changes on docking.
+		splitPointer(point: SplitPointer) {
+			if (!point && !splitPointer) return
+			splitPointer = point
+			const overlay = browser()?.overlay
+			if (!splitCard || overlay?._tag !== "SplitDrop" || overlay.target) return
+			dirty.add(splitCard)
+			commit()
+		},
 		slide(next?: typeof slide) {
 			if (!track) return
 			slide = next

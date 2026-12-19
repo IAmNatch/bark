@@ -484,6 +484,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			() => {
 				const cur = current()
 				const preview = hooks.linkHoverShown()
+				const overlay = overlays.current()
 				return {
 					shown: shownTabs(),
 					active: cur.activeTabId,
@@ -500,7 +501,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 							(overlays.fits() === "Toast" || (overlays.fits() === "LinkPreview" && preview))),
 					overlayFits: overlays.fits(),
 					linkPreview: hooks.linkPreviewShown,
-					splitDrop: Overlay.guards.SplitDrop(overlays.current()),
+					splitDrop: Overlay.guards.SplitDrop(overlay) ? overlay : undefined,
 					findTab: hooks.findTab(),
 					cornerToast: toasts.inCorner(),
 					left: sidebar.left(),

@@ -3,6 +3,7 @@ import { Channel } from "@bark/protocol/channels"
 import { Effect } from "effect"
 import { expect, it } from "vitest"
 import { runeFlow, waitForPatch } from "./flow.ts"
+import { splitDrag } from "./SplitDrag.ts"
 
 // Split View's Arc parity from end to end in both Rune surfaces, with a capture of the shell at its steps.
 // The drop preview is the overlay's, laid over the page, which a capture of the whole window misplaces, so
@@ -45,6 +46,96 @@ it("flips a split to stacked panes and expands the focused one", () =>
 			yield* waitForPatch(() => expect(treeOf(flow)).not.toBe(even))
 			capture("03-expanded")
 		}),
+	))
+
+it("clears the sidebar gap and previews the new pane over the original page until release", () =>
+	runeFlow((flow) =>
+		Effect.gen(function* () {
+			const { browser, shell, overlay, capture, memory } = flow
+			memory.answerThumbnail("cGFnZQ==")
+			browser.openTab("https://home.example/", true, "Favorite")
+			const notes = browser.openTab("https://notes.example/", true, "Today")
+			const guide = browser.openTab("https://guide.example/", true, "Today")
+			const find = (name: string) =>
+				[...shell.nodes.values()].find((n) => n.attrs.class?.split(" ").includes(name))
+			const button = yield* waitForPatch(() => {
+				const tab = [...shell.nodes.values()].find((n) => n.attrs.label === "notes.example")
+				if (!tab?.attrs.dragSource) throw new Error("Missing draggable notes tab")
+				return tab
+			})
+			const id = Number(button.attrs.dragSource)
+			shell.input({ kind: "click", id: button.id })
+			shell.input({ kind: "dragstart", id })
+			yield* waitForPatch(() => {
+				expect(browser.state().overlay?._tag).toBe("SplitDrop")
+				expect(browser.activeTabId()).toBe(guide)
+				expect(find("favorites-zone")).toBeDefined()
+			})
+			shell.input({ kind: "dragover", id: find("favorites-zone")!.id, x: 20, y: 10 })
+			yield* waitForPatch(() => expect(find("favorite-gap")).toBeDefined())
+
+			// Rune routes page drops to the browser before passing the same input to the shell.
+			const route = yield* splitDrag(
+				() => browser.state(),
+				(command) => browser.run(command),
+				(point) => {
+					shell.input.overPage(point !== null)
+					overlay.doc.splitPointer(point)
+				},
+			)
+			const point = {
+				id: find("split-panes")!.id,
+				value: "split-panes",
+				x: 1380,
+				y: 450,
+				rect: [260, 8, 1440, 900],
+			} as const
+			const card = () => [...overlay.nodes.values()].find((n) => n.attrs.class === "split-drop-card")
+			const image = () => [...overlay.nodes.values()].find((n) => n.attrs.class === "split-drop-image")
+			const page = browser.contentsOf(guide)!.id
+			const bounds = () => {
+				const cmd = memory.commands.findLast((c) => c.op === "bounds" && c.id === page)
+				return cmd?.op === "bounds" ? cmd.rect : undefined
+			}
+			const initial = bounds()!
+			const middle = { kind: "dragover" as const, ...point, x: 720 }
+			route(middle)
+			shell.input(middle)
+			yield* waitForPatch(() => {
+				expect(card()?.attrs).toMatchObject({ left: "513", top: "346", width: "440", height: "275" })
+				expect(card()?.attrs.hidden).toBeUndefined()
+				expect(image()?.attrs.src).toMatch(/^bark-snapshot:/)
+				expect(find("drag-ghost")?.attrs.opacity).toBe("0")
+				expect(find("favorite-gap")).toBeUndefined()
+			})
+			const picture = image()!.id
+			route({ kind: "dragover", ...point })
+			shell.input({ kind: "dragover", ...point })
+			yield* waitForPatch(() => {
+				expect(find("favorite-gap")).toBeUndefined()
+				const pane = [...overlay.nodes.values()].find(
+					(n) => n.attrs.class === "split-drop-preview insert",
+				)
+				expect(pane?.attrs).toMatchObject({ left: "724", width: "716", height: "900" })
+				expect(overlay.nodes.get(pane!.children[0]!)?.text).toBe("Split right")
+			})
+			expect(card()?.attrs).toMatchObject({ left: "724", width: "716", settle: "1" })
+			expect(image()?.id).toBe(picture)
+			expect(bounds()!.width).toBeLessThan(initial.width)
+			expect(browser.state().splits).toHaveLength(0)
+			route(middle)
+			yield* waitForPatch(() => expect(card()?.attrs.width).toBe("440"))
+			expect(bounds()).toEqual(initial)
+			route({ kind: "drop", ...point })
+			shell.input({ kind: "dragend", id })
+			yield* waitForPatch(() => {
+				expect(browser.state().splits[0]?.tabs).toEqual([guide, notes])
+				expect(panesIn(flow)).toHaveLength(2)
+				expect(browser.state().overlay).toBeNull()
+			})
+			expect(browser.state().tabs.find((t) => t.id === notes)?.snapshot).toBeNull()
+			capture("split-right")
+		}).pipe(Effect.scoped),
 	))
 
 it("shows where a dragged tab lands, between panes or in a pane's place", () =>

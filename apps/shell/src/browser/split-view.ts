@@ -267,13 +267,14 @@ export const makeSplitView = (options: SplitViewOptions) => {
 	 * the pane it was let go on, which goes back to the sidebar. Either way it is focused.
 	 */
 	const dropIn = (id: TabId, target: SplitDropTarget) => {
-		endDrag()
+		options.forgetDrag()
 		const profile = options.profile()
 		const done = SplitDropTarget.match(target, {
 			Insert: ({ index, orientation }) =>
 				profile.dispatch({ _tag: "SplitAt", id, index, orientation, splitId: newSplitId() }),
 			Replace: ({ index }) => profile.dispatch({ _tag: "Replace", id, index }),
 		})
+		endDrag()
 		if (done) select(id)
 	}
 
@@ -285,6 +286,7 @@ export const makeSplitView = (options: SplitViewOptions) => {
 			const current = overlays.current()
 			if (!Overlay.guards.SplitDrop(current) || Equal.equals(current.target, target)) return
 			overlays.replace(Overlay.cases.SplitDrop.make({ tab: current.tab, target }))
+			if (!shown()) layout()
 		},
 		DropInSplit: ({ id, target }) => dropIn(id, target),
 		SplitWithTab: ({ id, side }) => withTab(id, side),

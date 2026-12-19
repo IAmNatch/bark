@@ -1,6 +1,7 @@
 import type { HostWindow, View } from "@bark/engine"
 import {
 	type TabId,
+	type Overlay,
 	type Split,
 	CONTENT_INSET,
 	pageTopOf,
@@ -39,7 +40,7 @@ interface Scene {
 	readonly overlayFits: "Window" | "FindBar" | "Toast" | "LinkPreview"
 	/** The link preview the overlay's view is fitted around while it `overlayFits` it, read as it is placed. */
 	readonly linkPreview: () => LinkPreview | null
-	readonly splitDrop: boolean
+	readonly splitDrop: Extract<Overlay, { _tag: "SplitDrop" }> | undefined
 	readonly findTab: TabId | null
 	readonly cornerToast: boolean
 	readonly left: number
@@ -135,7 +136,14 @@ export const makeViewReconciler = (
 	const place = (scene: Scene, whole: boolean) => {
 		const { width, height } = window.contentSize()
 		const { page, panel } = geometry(scene, width, height)
-		const panes = scene.split ? splitBounds(page, scene.split.sizes, scene.split.orientation) : [page]
+		// Preview the real page in its eventual pane. The overlay and the drag hit target
+		// stay full size, and the profile is untouched until release.
+		const target = scene.splitDrop?.target
+		const panes = scene.split
+			? splitBounds(page, scene.split.sizes, scene.split.orientation)
+			: target?._tag === "Insert"
+				? splitBounds(page, [0.5, 0.5], target.orientation).filter((_, i) => i !== target.index)
+				: [page]
 		const pane = (id: TabId | null) => panes[scene.shown.findIndex((tab) => tab.id === id)] ?? page
 		const frame = { x: 0, y: 0, width, height }
 		if (whole) {

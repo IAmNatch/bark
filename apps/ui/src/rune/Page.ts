@@ -32,7 +32,18 @@ export const pageRecipes = {
 	"split-panes": { layout: "row", expand: true, align: "stretch" },
 	"split-pane": { expand: true, radius: 10 },
 	"split-divider": { width: SPLIT_GAP, align: "center", justify: "center" },
-	// `.split-drop-full`: it spans the page to put its words, which carry the pill, in the middle.
+	// The snapshot covers the centered title once the picture is ready.
+	"split-drop-card": {
+		layout: "row",
+		align: "center",
+		justify: "center",
+		radius: 10,
+		background: "palette",
+		foreground: "text",
+		weight: 600,
+		shadow: "palette",
+	},
+	"split-drop-preview": { layout: "row", justify: "center", align: "center", weight: 600 },
 	"split-drop-full": { layout: "row", justify: "center", align: "center" },
 	"empty-page": {
 		expand: true,
@@ -103,9 +114,13 @@ export const stylePage = ({ tag, has, inside, top }: Part, recipe: Recipe) => {
 export const dressPage = ({ tag, has, inside, ink }: Part, attrs: Attributes) => {
 	// `.split-divider::after`: a grip in the middle of the gap, shown under the pointer.
 	if (has("split-divider")) attrs.grip = inside("vertical") ? "36 2 ink-muted" : "2 36 ink-muted"
+	if (has("split-drop-image"))
+		Object.assign(attrs, { pin: numberRow("pin", [0, 0, 0, 0]), fit: "cover", radius: "10" })
+	if (tag === "text" && inside("split-drop-card"))
+		Object.assign(attrs, { "margin-left": "18", "margin-right": "18" })
 	if (has("split-drop-full")) attrs.pin = numberRow("pin", [0, 0, 0, 0])
 	// A pill round one line of the 13 point face at the root's 1.3, padded by 8 and 14.
-	if (tag === "text" && inside("split-drop-full"))
+	if (tag === "text" && (inside("split-drop-full") || inside("split-drop-preview")))
 		Object.assign(attrs, {
 			fill: "ink-palette",
 			color: "ink-text",

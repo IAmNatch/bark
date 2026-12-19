@@ -180,6 +180,7 @@ export function runeDocument(
 		/** Sends the whole tree again, for a native surface that lost a patch. */
 		resync: host.resync,
 		input: host.input,
+		splitPointer: host.splitPointer,
 		/** The document's size, as it was last told (`resize`). */
 		size: () => size,
 		resize(next: typeof size) {

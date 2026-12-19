@@ -87,6 +87,7 @@ export const NativeClass = {
 	sitePopover: "site-popover",
 	spark: "spark",
 	splitDivider: "split-divider",
+	splitDropCard: "split-drop-card",
 	splitDropPreview: "split-drop-preview",
 	splitPane: "split-pane",
 	splitPanes: "split-panes",

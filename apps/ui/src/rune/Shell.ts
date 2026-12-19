@@ -67,8 +67,8 @@ export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | L
 				else swipe(state, event.x ?? 0, event.y ?? 0)
 				return true
 			}
-			// A drag over no place that takes it (the page, or past the window) is the native side's id 0.
-			if (event.kind === "dragover" && event.id === 0) {
+			// The page handles split drops separately. Clear any sidebar insertion gap or held profile edge.
+			if (event.kind === "dragover" && (event.id === 0 || event.value === "split-panes")) {
 				root.send(AppMessage.DraggedOverNothing())
 				return true
 			}
@@ -103,5 +103,5 @@ export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | L
 			return true
 		}
 		// What the window takes in, and a way to send it the whole tree again when it lost a patch.
-		return Object.assign(input, { resync: host.resync })
+		return Object.assign(input, { resync: host.resync, overPage: host.overPage })
 	})
