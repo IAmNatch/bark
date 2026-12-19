@@ -9,7 +9,10 @@ import type { State } from "@mapletechlabs/tessera/style"
 import { grainOpacity, shownTheme } from "../theme.ts"
 import { resolveExtension, resolveForRune, resolveRole } from "./BarkDesign.ts"
 import type { Node } from "./Host.ts"
+import { tag, part, partOf, option, ownerOf, roleOf } from "./TesseraParts.ts"
 import { backdropPaint } from "./Styles.ts"
+import { settingsFrame, themeColumns, columnsOf, TILES } from "./sheets/Settings.ts"
+import { navRow } from "./sheets/Travel.ts"
 import { numberRow } from "./Wire.ts"
 
 type Size = { width: number; height: number }
@@ -25,59 +28,9 @@ function bindPlayer(a: Attributes, part: "indicator" | "tile" | "switch" | "knob
 	if (owner) a.settingsOwner = String(owner.id)
 }
 
-const between = (low: number, value: number, high: number) => Math.max(low, Math.min(value, high))
-
-/**
- * The Settings sheet's box in a window of `w` by `h`, and the measures its media queries give:
- * the gutter, header height, navigation width (icons alone in a narrow window), and content width.
- */
-export const settingsFrame = (w: number, h: number) => {
-	const width = Math.max(1, w <= 800 ? w - 24 : Math.min(884, w - 40))
-	const height = Math.max(1, h <= 540 ? h - 24 : Math.min(660, h - 48))
-	const gutter = w <= 800 ? 18 : between(20, w * 0.03, 32)
-	const compact = w <= 700
-	const nav = compact ? 68 : between(160, w * 0.23, 204)
-	return {
-		width,
-		height,
-		gutter,
-		header: h <= 540 ? 56 : 72,
-		compact,
-		nav,
-		content: width - nav - 2 * gutter,
-	}
-}
-
-const ROW_HEIGHT = 40
-const ROW_GAP = 2
+const { height: ROW_HEIGHT, gap: ROW_GAP } = navRow
 const DIVIDER = "ink-text@0.09"
 const SELECT_FACE = [12, 20, 6] as const
-
-const TILES = new Map<string, readonly [string, string]>([
-	["graphite", ["#9a9aa2", "#5c5c66"]],
-	["gray", ["#9a9aa2", "#5c5c66"]],
-	["pink", ["#ff7ab6", "#b65cf0"]],
-	["orange", ["#ffbb3d", "#ff6a2b"]],
-	["green", ["#4fe07a", "#17a34a"]],
-	["indigo", ["#8b7bff", "#3b5bfd"]],
-	["purple", ["#8b7bff", "#3b5bfd"]],
-	["cedar", ["#f2a541", "#c2542d"]],
-	["yellow", ["#f2a541", "#c2542d"]],
-	["blue", ["#5ac8ff", "#1a73e8"]],
-	["red", ["#ff7a6b", "#d92d20"]],
-	["cyan", ["#6ee7f0", "#0ea5b7"]],
-	["teal", ["#6ee7f0", "#0ea5b7"]],
-])
-
-const tag = (n: Node | undefined) => n?.attrs.get("data-ts")
-const part = (n: Node | undefined) => n?.attrs.get("data-ts-part")
-const option = (n: Node | undefined, name: string) => n?.attrs.get(`data-${name}`)
-const roleOf = (n: Node | undefined) => n?.attrs.get("data-ts-role")
-const partOf = (n: Node | undefined, name: string, owner: string) =>
-	n !== undefined && part(n) === name && tag(n.parent) === owner
-
-const themeColumns = (content: number) => Math.max(1, Math.floor((content + 14) / (96 + 14)))
-const columnsOf = (width: number, least: number) => Math.max(1, Math.floor((width + 8) / (least + 8)))
 
 const choicesOf = (select: Node) => {
 	const options = select.children.filter((child) => child.tag === "option")
@@ -499,7 +452,7 @@ export function tesseraSettingsStyle(
 		part(n.parent) === "words" ||
 		(t === "icon" && option(n.parent, "ts-slot") === "trailing")
 	) {
-		const owner = findItemOwner(n)
+		const owner = ownerOf(n.parent, "item", 4)
 		if (owner !== undefined) {
 			const itemStyle =
 				option(owner, "style") === "account"
@@ -562,7 +515,7 @@ export function tesseraSettingsStyle(
 		(n.has("icon") && part(n.parent) === "check") ||
 		(p === "name" && part(n.parent) === "choice")
 	) {
-		const group = findChoiceGroup(n)
+		const group = ownerOf(n, "choiceGroup", 5)
 		const style =
 			roleOf(group) === "settings.windowPreviewGroup"
 				? "previews"
@@ -944,18 +897,4 @@ export function tesseraSettingsStyle(
 	}
 
 	return false
-}
-
-const findItemOwner = (n: Node): Node | undefined => {
-	for (let up = n.parent, d = 0; up !== undefined && d < 5; up = up.parent, d++) {
-		if (tag(up) === "item") return up
-	}
-	return undefined
-}
-
-const findChoiceGroup = (n: Node): Node | undefined => {
-	for (let up: Node | undefined = n, d = 0; up !== undefined && d < 6; up = up.parent, d++) {
-		if (tag(up) === "choiceGroup") return up
-	}
-	return undefined
 }

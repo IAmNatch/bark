@@ -4,7 +4,7 @@ import { waitFor } from "./wait-for.ts"
 import { expect, it, vi } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import type { Patch } from "./Host.ts"
-import { settingsFrame } from "./TesseraSettings.ts"
+import { settingsFrame } from "./sheets/Settings.ts"
 import { documentFixture } from "./fixture.ts"
 
 type Item = Patch["put"][number]

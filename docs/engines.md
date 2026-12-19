@@ -620,14 +620,28 @@ bun apps/ui/src/rune/gestures.ts
 The gesture replay runs native layout and hit testing offscreen. The default tests send events to
 Rune controls by ID. They do not measure display timing or verify macOS event delivery.
 
+#### Tessera styles and motion on Rune
+
+Bark and the mod widgets link their [sheets](../apps/ui/src/rune/sheets) once. A binding maps a
+resolved slot to the attributes Rune reads. Application roles use `skin`. Controls with parts and
+states use the recipe input to the same linker. Keep colours symbolic so changing a palette or a
+page's top bar colour updates the root table without walking the tree. The Settings and palette
+modules also own their window measurements. The host supplies the viewport, current state and slots.
+
+Edit [Motion.ts](../apps/ui/src/rune/sheets/Motion.ts) for surface poses, springs, curves and sequences.
+The sheet shares close budgets with the overlay owner. Run `bun run contract:rune` to regenerate
+the Rust constants. The [adapter](../apps/ui/native/rune/src/motion.rs) projects anchors onto measured
+bounds and binds them to Rune. Rune plays the frames, handles interruption and honours Reduce Motion.
+The native code also handles gestures, snapshots and presentation lifetimes. No JS clock is needed.
+
 #### The Tessera player in Settings
 
 Settings uses the player by default in development and release builds. The launcher enables the Rust
 feature and document bindings together. Set `BARK_SETTINGS_PLAYER=0` at build time to compare
 stock Rune. Shipping builds omit the offscreen tools in either configuration. The linked
-[Settings sheets](../apps/ui/scripts/settings-player.ts) use the experimental helpers from the installed
-Tessera checkout. The Rust player is pinned separately in [Cargo.toml](../apps/ui/native/rune/Cargo.toml)
-until the player and helpers have a common release.
+[Settings sheets](../apps/ui/scripts/settings-player.ts) import `@mapletechlabs/tessera/sheets`.
+Keep the TypeScript package and [Rust player](../apps/ui/native/rune/Cargo.toml) at the same revision.
+The player and the fallback use [the same tile pose and row dimensions](../apps/ui/src/rune/sheets/Travel.ts).
 
 Bark still owns the screen, actions, accessibility and palette. The
 [Rune adapter](../apps/ui/native/rune/src/settings_player.rs) follows the selected row's measured bounds,

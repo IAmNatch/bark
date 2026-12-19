@@ -7,6 +7,8 @@ import type { BrowserState } from "@bark/protocol"
 import type { State } from "@mapletechlabs/tessera/style"
 import { resolveForRune, resolveRole } from "./BarkDesign.ts"
 import type { Node } from "./Host.ts"
+import { tag, part, partOf, option, ownerOf, roleOf } from "./TesseraParts.ts"
+import { panelFrame, rowTitleWidth } from "./sheets/Palette.ts"
 import { tesseraSettingsStyle, tesseraSettingsText } from "./TesseraSettings.ts"
 
 type Attributes = Record<string, string>
@@ -14,20 +16,6 @@ interface Size {
 	readonly width: number
 	readonly height: number
 }
-
-/** The Tessera tag `n` is (`ts:sheet` is `sheet`), if it is the outer node of one. */
-const tag = (n: Node | undefined) => n?.attrs.get("data-ts")
-/** The part of a Tessera tag `n` is (a field's `input`, a row's `title`). */
-const part = (n: Node | undefined) => n?.attrs.get("data-ts-part")
-/** Whether `n` is a part of a Tessera tag `owner` (or of a part of it, `via`). */
-const partOf = (n: Node, name: string, owner: string, via?: string) => {
-	if (part(n) !== name) return false
-	const up = n.parent
-	if (via === undefined) return tag(up) === owner
-	return part(up) === via && tag(up?.parent) === owner
-}
-const option = (n: Node | undefined, name: string) => n?.attrs.get(`data-${name}`)
-const roleOf = (n: Node | undefined) => n?.attrs.get("data-ts-role")
 
 /**
  * The name a test or the smoke run finds a Tessera node by, as it finds a part (`part.ts`): `ts-item` for a
@@ -318,23 +306,7 @@ export function tesseraStyle(n: Node, a: Attributes, size: Size, state: BrowserS
 		return
 	}
 	if (t === "text") {
-		const options: Record<string, string> = {}
-		const tone = option(n, "tone")
-		const textRole = option(n, "role")
-		if (tone !== undefined) options.tone = tone
-		if (textRole !== undefined) options.role = textRole
-		const flags: string[] = []
-		if (option(n, "strong") !== undefined) flags.push("strong")
-		if (option(n, "truncate") !== undefined) flags.push("truncate")
-		Object.assign(
-			a,
-			resolveForRune({
-				target: "text",
-				surface,
-				options,
-				flags: flags.length ? flags : undefined,
-			}),
-		)
+		assignText(n, a, surface)
 		if (role !== undefined) Object.assign(a, resolveRole(role, { surface }))
 		return
 	}
@@ -349,58 +321,23 @@ export function tesseraStyle(n: Node, a: Attributes, size: Size, state: BrowserS
  */
 function panel(n: Node, a: Attributes, w: number, h: number, surface: string) {
 	Object.assign(a, resolveForRune({ target: "sheet", part: "panel", surface }))
-	if (surface === "formSheet") {
-		const width = Math.max(1, Math.min(520, w - 48))
-		Object.assign(a, {
-			width: String(width),
-			"padding-top": "14",
-			"padding-right": "14",
-			"padding-bottom": "14",
-			"padding-left": "14",
-			gap: "10",
-			absolute: "1",
-			left: String((w - width) / 2),
-			top: String(h * 0.18),
-			maxHeight: String(Math.max(1, Math.min(520, h * 0.82 - 24))),
-		})
-	} else if (n.attrs.has("data-command-height")) {
-		// A mod's command sheet: its header over the frame the manifest asked for.
-		const asked = Number(n.attrs.get("data-command-height"))
-		const width = Math.min(600, Math.max(1, w - 16))
-		const height = Math.min(48 + (Number.isFinite(asked) ? asked : 0), Math.max(1, h - 16))
-		Object.assign(a, {
-			width: String(width),
-			height: String(height),
-			radius: "14",
-			gap: "0",
-			absolute: "1",
-			left: String(8 + Math.max(0, Math.min((w - width) / 2 - 8, w - width - 16))),
-			top: String(8 + Math.max(0, Math.min(h * 0.15 - 8, h - height - 16))),
-		})
+	const form = surface === "formSheet"
+	const frame = panelFrame(w, h, form, option(n.parent, "detent"), option(n, "command-height"))
+	a.absolute = "1"
+	a.width = String(frame.width)
+	a.top = String(frame.top)
+	a.left = String(frame.left)
+	a.gap = form ? "10" : "0"
+	if (frame.height !== undefined) {
+		a.height = String(frame.height)
+		a.radius = "14"
 	} else {
-		const width = Math.max(1, Math.min(640, w - 48))
-		Object.assign(a, {
-			width: String(width),
-			gap: "0",
-			absolute: "1",
-			left: String((w - width) / 2),
-			top: String(h * 0.18),
-			maxHeight: String(
-				Math.max(
-					1,
-					Math.min(DETENT_LIMIT.get(option(n.parent, "detent") ?? "") ?? 520, h * 0.82 - 24),
-				),
-			),
-		})
+		a.maxHeight = String(frame.maxHeight)
+	}
+	if (form) {
+		a["padding-top"] = a["padding-right"] = a["padding-bottom"] = a["padding-left"] = "14"
 	}
 }
-
-// How tall a field's sheet may grow, by its detent: the palette fits, the Archive is medium.
-const DETENT_LIMIT = new Map([
-	["fit", 520],
-	["medium", 600],
-	["large", 640],
-])
 
 /** The search field's glyph, token pill, input, completion overlay, and leading/trailing slots. */
 function searchFieldPart(n: Node, a: Attributes, surface: string) {
@@ -498,14 +435,7 @@ function choicePart(n: Node, a: Attributes, surface: string) {
 
 /** A switch or checkbox toggle and its parts. */
 function togglePart(n: Node, a: Attributes, surface: string) {
-	const owner =
-		tag(n) === "toggle"
-			? n
-			: tag(n.parent) === "toggle"
-				? n.parent
-				: tag(n.parent?.parent) === "toggle"
-					? n.parent?.parent
-					: undefined
+	const owner = ownerOf(n, "toggle", 2)
 	const style = option(owner, "style") === "checkbox" ? "checkbox" : "switch"
 	const states: ReadonlyArray<State> | undefined =
 		option(owner, "checked") !== undefined ? ["checked"] : undefined
@@ -534,93 +464,52 @@ function rowPart(n: Node, a: Attributes, w: number, surface: string) {
 	const lit = option(control?.parent, "current") !== undefined
 	const states: ReadonlyArray<State> | undefined = lit ? ["current"] : undefined
 
-	if (n === control) {
-		Object.assign(
-			a,
-			resolveForRune({ target: "item", part: "control", surface, options: { kind }, states }),
-		)
-		return
-	}
-	if (part(n) === "title") {
-		Object.assign(
-			a,
-			resolveForRune({ target: "item", part: "title", surface, options: { kind }, states }),
-			{
-				maxWidth: String((Math.min(640, w - 48) - 36) * 0.62),
-			},
-		)
-		return
-	}
-	if (part(n) === "detail") {
-		Object.assign(
-			a,
-			resolveForRune({ target: "item", part: "detail", surface, options: { kind }, states }),
-		)
-		return
-	}
-	if (option(n, "ts-slot") === "trailing") {
-		Object.assign(
-			a,
-			resolveForRune({ target: "item", part: "trailing", surface, options: { kind }, states }),
-		)
-		return
-	}
-	if (option(n, "ts-slot") === "actions") {
-		Object.assign(
-			a,
-			resolveForRune({ target: "item", part: "actions", surface, options: { kind }, states }),
-		)
-		return
-	}
-	if (tag(n) === "button" && option(n.parent, "ts-slot") === "actions") {
-		Object.assign(
-			a,
-			resolveForRune({ target: "item", part: "rowAction", surface, options: { kind }, states }),
-		)
-		return
-	}
-	if (n.has("icon") && tag(n.parent) === "button" && option(n.parent?.parent, "ts-slot") === "actions") {
-		Object.assign(
-			a,
-			resolveForRune({ target: "item", part: "rowActionIcon", surface, options: { kind }, states }),
-		)
-		return
-	}
-	if (part(n) === "shortcut") {
-		Object.assign(
-			a,
-			resolveForRune({ target: "item", part: "shortcut", surface, options: { kind }, states }),
-		)
-		return
-	}
-	if (n.tag === "kbd" && part(n.parent) === "shortcut") {
-		Object.assign(a, resolveForRune({ target: "item", part: "kbd", surface, options: { kind }, states }))
-		return
-	}
-	if (n.has("icon") || part(n) === "favicon" || n.has("favicon")) {
-		const p = n.has("icon") ? "glyph" : "favicon"
-		Object.assign(a, resolveForRune({ target: "item", part: p, surface, options: { kind }, states }))
+	const slot = rowSlot(n, control)
+	if (slot) {
+		Object.assign(a, resolveForRune({ target: "item", part: slot, surface, options: { kind }, states }))
+		if (slot === "title") a.maxWidth = String(rowTitleWidth(w))
 		return
 	}
 	if (tag(n) === "text") {
-		const options: Record<string, string> = {}
+		assignText(n, a, surface)
 		const tone = option(n, "tone")
-		const textRole = option(n, "role")
-		if (tone !== undefined) options.tone = tone
-		if (textRole !== undefined) options.role = textRole
-		const flags: string[] = []
-		if (option(n, "strong") !== undefined) flags.push("strong")
-		if (option(n, "truncate") !== undefined) flags.push("truncate")
-		Object.assign(
-			a,
-			resolveForRune({
-				target: "text",
-				surface,
-				options,
-				flags: flags.length ? flags : undefined,
-			}),
-		)
 		// The lit row's hint is lit too, over the muted tone it was given.
 		if (lit && option(n.parent, "ts-slot") === "trailing" && tone === "muted") a.color = "ink-text"
 	}
+}
+
+function rowSlot(n: Node, control: Node | undefined) {
+	if (n === control) return "control"
+	const p = part(n)
+	if (p === "title" || p === "detail") return p
+	const slot = option(n, "ts-slot")
+	if (slot === "trailing" || slot === "actions") return slot
+	if (tag(n) === "button" && option(n.parent, "ts-slot") === "actions") return "rowAction"
+	if (n.has("icon") && tag(n.parent) === "button" && option(n.parent?.parent, "ts-slot") === "actions")
+		return "rowActionIcon"
+	if (p === "shortcut") return "shortcut"
+	if (n.tag === "kbd" && part(n.parent) === "shortcut") return "kbd"
+	if (n.has("icon")) return "glyph"
+	if (p === "favicon" || n.has("favicon")) return "favicon"
+	return undefined
+}
+
+function assignText(n: Node, a: Attributes, surface: string) {
+	const options: Record<string, string> = {}
+	const tone = option(n, "tone")
+	const textRole = option(n, "role")
+	if (tone !== undefined) options.tone = tone
+	if (textRole !== undefined) options.role = textRole
+	const flags: string[] = []
+	if (option(n, "strong") !== undefined) flags.push("strong")
+	if (option(n, "truncate") !== undefined) flags.push("truncate")
+	Object.assign(
+		a,
+		resolveForRune({
+			target: "text",
+			surface,
+			options,
+			flags: flags.length ? flags : undefined,
+		}),
+	)
 }
