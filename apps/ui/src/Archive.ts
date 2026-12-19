@@ -108,10 +108,11 @@ const ArchiveRow = (h: H, tab: ArchivedTab, at: number, model: ArchiveModel) =>
 /** How long Today tabs may go unseen before they are archived, as a row of four choices. */
 const AfterPicker = (h: H, browser: BrowserState) =>
 	h.stack
+		.styleRole("palette.band")
 		.axis("horizontal")
 		.align("center")
 		.children(
-			h.text.tone("muted").children("Archive inactive Today tabs after"),
+			h.text.styleRole("palette.bandText").tone("muted").children("Archive inactive Today tabs after"),
 			h.choiceGroup
 				.style("segmented")
 				.label("Archive inactive Today tabs after")
@@ -210,6 +211,7 @@ export const ArchiveNoDeps = ArchiveDef.make({
 		const rows = rowsOf(model)
 		const total = browser?.archive.tabs.length ?? 0
 		return h.sheet
+			.styleSurface("palette")
 			.open(open)
 			.chrome("none")
 			.placement("top")

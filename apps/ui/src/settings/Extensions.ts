@@ -221,6 +221,7 @@ const running = (extension: Extension) =>
 
 const ExtensionRow = (h: H, extension: Extension, removing: string | null) =>
 	h.stack
+		.styleRole("settings.cardRow")
 		.axis("horizontal")
 		.align("center")
 		.children(
@@ -290,20 +291,23 @@ const PopularCard = (h: H, browser: BrowserState, pick: (typeof POPULAR_EXTENSIO
 	const installed = browser.extensions.some((each) => each.id === pick.id)
 	const busy = ExtensionInstall.guards.Installing(browser.extensionInstall)
 	const installing = busy && browser.extensionInstall.id === pick.id
-	return h.frame.surface("card").children(
-		LetterTile(h, pick.name, pick.tint),
-		h.stack
-			.density("tight")
-			.children(h.text.strong().children(pick.name), h.text.tone("muted").children(pick.blurb)),
-		installed
-			? h.badge.icon("check").label("Added")
-			: h.button
-					.variant("secondary")
-					.disabled(busy)
-					.label(`Install ${pick.name}`)
-					.detail(installing ? "Adding…" : "Get")
-					.on("press", ExtensionsMessage.ClickedInstallPopular({ id: pick.id })),
-	)
+	return h.frame
+		.styleRole("settings.popularCard")
+		.surface("card")
+		.children(
+			LetterTile(h, pick.name, pick.tint),
+			h.stack
+				.density("tight")
+				.children(h.text.strong().children(pick.name), h.text.tone("muted").children(pick.blurb)),
+			installed
+				? h.badge.icon("check").label("Added")
+				: h.button
+						.variant("secondary")
+						.disabled(busy)
+						.label(`Install ${pick.name}`)
+						.detail(installing ? "Adding…" : "Get")
+						.on("press", ExtensionsMessage.ClickedInstallPopular({ id: pick.id })),
+		)
 }
 
 const modDetails = (manifest: ModManifest, installed = false) => {
@@ -340,40 +344,43 @@ const ModEditor = (h: H, browser: BrowserState, model: ExtensionsModel, draft: s
 	const replacing = browser.mods.find((mod) => mod.manifest.id === manifest?.id)
 	const statusText = problem ?? (manifest ? modDetails(manifest) : "")
 	return h.frame.surface("card").children(
-		h.stack.density("regular").children(
-			h.text.strong().children("Manifest JSON"),
-			h.textArea
-				.label("Bark mod manifest")
-				.placeholder("Paste a Bark mod manifest from your agent or write your own")
-				.value(fieldState(draft, model.modDraftRev, model.modDraftEdit))
-				.on("change", ({ value, rev }) => ExtensionsMessage.EditedMod({ value, rev })),
-			draft !== "" &&
-				statusText !== "" &&
-				h.banner.tone(problem !== null ? "danger" : "neutral").description(statusText),
-			problem === null &&
-				replacing?.manifest.ui?.state === "profile" &&
-				h.text
-					.tone("muted")
+		h.stack
+			.styleRole("settings.cardBody")
+			.density("regular")
+			.children(
+				h.text.strong().children("Manifest JSON"),
+				h.textArea
+					.label("Bark mod manifest")
+					.placeholder("Paste a Bark mod manifest from your agent or write your own")
+					.value(fieldState(draft, model.modDraftRev, model.modDraftEdit))
+					.on("change", ({ value, rev }) => ExtensionsMessage.EditedMod({ value, rev })),
+				draft !== "" &&
+					statusText !== "" &&
+					h.banner.tone(problem !== null ? "danger" : "neutral").description(statusText),
+				problem === null &&
+					replacing?.manifest.ui?.state === "profile" &&
+					h.text
+						.tone("muted")
+						.children(
+							manifest?.ui?.state === "profile"
+								? "The replacement can read this mod’s saved data."
+								: "Replacing this mod will clear its saved data.",
+						),
+				h.stack
+					.axis("horizontal")
+					.align("center")
 					.children(
-						manifest?.ui?.state === "profile"
-							? "The replacement can read this mod’s saved data."
-							: "Replacing this mod will clear its saved data.",
+						h.button
+							.variant("ghost")
+							.label("Cancel")
+							.on("press", ExtensionsMessage.EditedMod({ value: null })),
+						h.button
+							.variant("primary")
+							.disabled(problem !== null)
+							.label(replacing ? `Replace ${manifest?.id}` : "Add mod")
+							.on("press", ExtensionsMessage.ClickedSaveMod()),
 					),
-			h.stack
-				.axis("horizontal")
-				.align("center")
-				.children(
-					h.button
-						.variant("ghost")
-						.label("Cancel")
-						.on("press", ExtensionsMessage.EditedMod({ value: null })),
-					h.button
-						.variant("primary")
-						.disabled(problem !== null)
-						.label(replacing ? `Replace ${manifest?.id}` : "Add mod")
-						.on("press", ExtensionsMessage.ClickedSaveMod()),
-				),
-		),
+			),
 	)
 }
 
@@ -409,6 +416,7 @@ const Mods = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 							const removing = model.removing === `mod:${id}`
 							const listing = listingFor(id)
 							return h.stack
+								.styleRole("settings.cardRow")
 								.axis("horizontal")
 								.align("center")
 								.children(
@@ -550,6 +558,7 @@ const Mods = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 
 const ExtensionTabs = (h: H, browser: BrowserState, model: ExtensionsModel) =>
 	h.stack
+		.styleRole("settings.tabRow")
 		.axis("horizontal")
 		.wrap()
 		.align("center")
@@ -580,6 +589,7 @@ const Store = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 	const listings = searchStore(model.storeQuery)
 	return h.stack.children(
 		h.stack
+			.styleRole("settings.storeSearch")
 			.axis("horizontal")
 			.align("center")
 			.children(
@@ -597,11 +607,15 @@ const Store = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 						.on("press", ExtensionsMessage.SearchedMods({ value: "" })),
 			),
 		h.stack
+			.styleRole("settings.sectionLine")
 			.axis("horizontal")
 			.wrap()
 			.align("center")
 			.children(
-				h.heading.level("3").children(model.storeQuery.trim() ? "Search results" : "Made for Bark"),
+				h.heading
+					.styleRole("settings.sectionHeading")
+					.level("3")
+					.children(model.storeQuery.trim() ? "Search results" : "Made for Bark"),
 				h.text.children("No Chrome extensions required"),
 			),
 		listings.length === 0
@@ -610,6 +624,7 @@ const Store = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 					...listings.map(({ manifest, glyph, tint, summary }) => {
 						const added = browser.mods.some((mod) => mod.manifest.id === manifest.id)
 						return h.item
+							.hoverGroup()
 							.key(manifest.id)
 							.leadingSize("large")
 							.title(manifest.name)
@@ -643,10 +658,12 @@ const StoreDetail = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 			.on("press", ExtensionsMessage.ViewedListing({ id: null })),
 		h.frame.surface("card").children(
 			h.stack
+				.styleRole("settings.cardBody")
 				.density("relaxed")
 				.align("start")
 				.children(
 					h.stack
+						.styleRole("settings.detailHeader")
 						.axis("horizontal")
 						.density("relaxed")
 						.align("center")
@@ -677,6 +694,7 @@ const StoreDetail = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 						h.stack.density("tight").children(
 							h.text.tone("muted").children("Apply to site"),
 							h.stack
+								.styleRole("settings.fieldBar")
 								.axis("horizontal")
 								.align("center")
 								.children(
@@ -740,8 +758,9 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel): 
 				: "neutral"
 	return [
 		h.frame.surface("card").children(
-			h.stack.children(
+			h.stack.styleRole("settings.cardBody").children(
 				h.stack
+					.styleRole("settings.detailHeader")
 					.axis("horizontal")
 					.density("relaxed")
 					.align("center")
@@ -765,6 +784,7 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel): 
 							.on("press", ExtensionsMessage.ClickedWebStore()),
 					),
 				h.stack
+					.styleRole("settings.fieldBar")
 					.axis("horizontal")
 					.align("center")
 					.children(
@@ -799,6 +819,7 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel): 
 		profile?.private !== true &&
 			!browser.mods.some((mod) => mod.manifest.provider) &&
 			h.stack
+				.styleRole("settings.companionBanner")
 				.axis("horizontal")
 				.wrap()
 				.align("center")

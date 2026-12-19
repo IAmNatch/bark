@@ -819,6 +819,7 @@ const CommandView = (h: H, browser: BrowserState, route: { id: string; command: 
 	const source = mod?.manifest.ui?.source ?? mod?.manifest.sidebar?.widget?.source
 	return [
 		h.stack
+			.styleRole("palette.header")
 			.axis("horizontal")
 			.align("center")
 			.children(
@@ -1062,6 +1063,7 @@ export const PaletteNoDeps = PaletteDef.make({
 		const route = hasOverlay(browser, "Palette") ? browser.overlay.mod : undefined
 		const completion = open && !route ? completionOf(model) : null
 		return h.sheet
+			.styleSurface("palette")
 			.open(open)
 			.chrome("none")
 			.placement("top")

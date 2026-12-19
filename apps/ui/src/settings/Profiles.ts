@@ -106,6 +106,7 @@ const ProfileRow = (h: H, profile: Profile, browser: BrowserState, model: Profil
 		.filter((part) => part !== "")
 		.join(" · ")
 	return h.stack
+		.styleRole("settings.cardRow")
 		.key(profile.id)
 		.axis("horizontal")
 		.align("center")
@@ -150,6 +151,7 @@ const Profiles = (h: H, browser: BrowserState, model: ProfilesModel) => {
 	const mac = isMac(browser)
 	return [
 		h.text
+			.styleRole("settings.intro")
 			.tone("muted")
 			.children(
 				`Each profile keeps its own tabs, history, sign-ins and extensions. Swipe the sidebar or press ${shortcutText("⌃1", mac)}–${shortcutText("⌃9", mac)} to switch.`,
@@ -160,6 +162,7 @@ const Profiles = (h: H, browser: BrowserState, model: ProfilesModel) => {
 			browser.profiles.map((profile) => ProfileRow(h, profile, browser, model)),
 		),
 		h.stack
+			.styleRole("settings.groupFoot")
 			.axis("horizontal")
 			.align("end")
 			.children(h.spacer, ActionButton(h, browser, "NewProfile", "New profile", true)),

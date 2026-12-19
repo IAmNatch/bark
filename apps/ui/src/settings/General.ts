@@ -175,32 +175,36 @@ const SearchRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Chi
 				.on("change", ({ value }) => GeneralMessage.ChangedSearchEngine({ name: value })),
 		),
 		chosen === "Custom" &&
-			h.stack.density("tight").children(
-				h.stack
-					.axis("horizontal")
-					.align("center")
-					.children(
-						h.icon.name("search"),
-						h.textField
-							.label("Custom search address")
-							.placeholder("https://example.com/search?q=%s")
-							.value(fieldState(template, model.searchRev, model.searchEdit))
-							.on("change", ({ value, rev }) =>
-								GeneralMessage.UpdatedSearchTemplate({ value, rev }),
-							)
-							.on("submit", () => GeneralMessage.ClickedSaveSearchTemplate()),
-						h.button
-							.variant("primary")
-							.disabled(!valid || saved)
-							.label(saved ? "Saved" : "Save")
-							.on("press", GeneralMessage.ClickedSaveSearchTemplate()),
-					),
-				template.trim() !== "" &&
-					!valid &&
-					h.banner
-						.tone("danger")
-						.description("Use an http or https address with %s where the search goes."),
-			),
+			h.stack
+				.styleRole("settings.cardSubSection")
+				.density("tight")
+				.children(
+					h.stack
+						.styleRole("settings.fieldBar")
+						.axis("horizontal")
+						.align("center")
+						.children(
+							h.icon.name("search"),
+							h.textField
+								.label("Custom search address")
+								.placeholder("https://example.com/search?q=%s")
+								.value(fieldState(template, model.searchRev, model.searchEdit))
+								.on("change", ({ value, rev }) =>
+									GeneralMessage.UpdatedSearchTemplate({ value, rev }),
+								)
+								.on("submit", () => GeneralMessage.ClickedSaveSearchTemplate()),
+							h.button
+								.variant("primary")
+								.disabled(!valid || saved)
+								.label(saved ? "Saved" : "Save")
+								.on("press", GeneralMessage.ClickedSaveSearchTemplate()),
+						),
+					template.trim() !== "" &&
+						!valid &&
+						h.banner
+							.tone("danger")
+							.description("Use an http or https address with %s where the search goes."),
+				),
 	]
 }
 
@@ -291,42 +295,49 @@ const LinkRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Child
 			),
 		),
 		...routes.map(routeRow),
-		h.stack.density("tight").children(
-			TsSegmented(
-				h,
-				"New route matches",
-				LinkRouteMatch.literals.map((match) => ({ value: match, label: linkRouteMatchLabel(match) })),
-				draft.match,
-				(match) => GeneralMessage.ClickedRouteMatch({ match }),
-			),
-			h.stack
-				.axis("horizontal")
-				.align("center")
-				.children(
-					h.icon.name("link"),
-					h.textField
-						.label("New route address")
-						.placeholder("meet.google.com")
-						.value(fieldState(draft.text, model.routeRev, model.routeEdit))
-						.on("change", ({ value, rev }) => GeneralMessage.UpdatedRouteText({ value, rev }))
-						.on("submit", () => GeneralMessage.ClickedAddRoute({ to })),
-					h.button
-						.variant("primary")
-						.disabled(full || keptLinkRouteText(draft.text) === null)
-						.label("Add Route")
-						.on("press", GeneralMessage.ClickedAddRoute({ to })),
+		h.stack
+			.styleRole("settings.cardSubSection")
+			.density("tight")
+			.children(
+				TsSegmented(
+					h,
+					"New route matches",
+					LinkRouteMatch.literals.map((match) => ({
+						value: match,
+						label: linkRouteMatchLabel(match),
+					})),
+					draft.match,
+					(match) => GeneralMessage.ClickedRouteMatch({ match }),
 				),
-			TsSegmented(h, "New route opens in", destinations, to, (value) =>
-				GeneralMessage.ClickedRouteDestination({ to: value }),
-			),
-			h.banner
-				.tone(full ? "danger" : "neutral")
-				.description(
-					full
-						? `There’s room for ${MAX_LINK_ROUTES} routes; remove one to add another.`
-						: "Routes are checked from the top: the first that matches a link from another app, or an address typed in a new tab, says where it opens. A redirect on the way to a tab's first page is routed too; a Little Arc's is not.",
+				h.stack
+					.styleRole("settings.fieldBar")
+					.axis("horizontal")
+					.align("center")
+					.children(
+						h.icon.name("link"),
+						h.textField
+							.label("New route address")
+							.placeholder("meet.google.com")
+							.value(fieldState(draft.text, model.routeRev, model.routeEdit))
+							.on("change", ({ value, rev }) => GeneralMessage.UpdatedRouteText({ value, rev }))
+							.on("submit", () => GeneralMessage.ClickedAddRoute({ to })),
+						h.button
+							.variant("primary")
+							.disabled(full || keptLinkRouteText(draft.text) === null)
+							.label("Add Route")
+							.on("press", GeneralMessage.ClickedAddRoute({ to })),
+					),
+				TsSegmented(h, "New route opens in", destinations, to, (value) =>
+					GeneralMessage.ClickedRouteDestination({ to: value }),
 				),
-		),
+				h.banner
+					.tone(full ? "danger" : "neutral")
+					.description(
+						full
+							? `There’s room for ${MAX_LINK_ROUTES} routes; remove one to add another.`
+							: "Routes are checked from the top: the first that matches a link from another app, or an address typed in a new tab, says where it opens. A redirect on the way to a tab's first page is routed too; a Little Arc's is not.",
+					),
+			),
 	]
 }
 
@@ -368,31 +379,39 @@ const KeywordRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Ch
 					.on("press", GeneralMessage.ClickedRemoveKeyword({ keyword: search.keyword })),
 			),
 		),
-		h.stack.density("tight").children(
-			h.stack
-				.axis("horizontal")
-				.align("center")
-				.children(
-					h.icon.name("search"),
-					field("keyword", "Keyword", "yt"),
-					field("name", "Keyword name", "YouTube"),
-					field("template", "Keyword address", "https://www.youtube.com/results?search_query=%s"),
-					h.button
-						.variant("primary")
-						.disabled(kept === null)
-						.label(replacing ? "Replace" : "Add")
-						.on("press", GeneralMessage.ClickedAddKeyword()),
-				),
-			h.banner
-				.tone(invalid ? "danger" : "neutral")
-				.description(
-					invalid
-						? keptSiteSearch({ ...draft, color: null }) !== null
-							? `There’s room for ${MAX_SITE_SEARCHES} keywords; remove one to add another.`
-							: "Use one word without / or % and an http or https address, with any %s after the site’s name."
-						: "Type the keyword in the command bar and press Tab to search the site; an address without %s opens on Return.",
-				),
-		),
+		h.stack
+			.styleRole("settings.cardSubSection")
+			.density("tight")
+			.children(
+				h.stack
+					.styleRole("settings.fieldBar")
+					.axis("horizontal")
+					.align("center")
+					.children(
+						h.icon.name("search"),
+						field("keyword", "Keyword", "yt"),
+						field("name", "Keyword name", "YouTube"),
+						field(
+							"template",
+							"Keyword address",
+							"https://www.youtube.com/results?search_query=%s",
+						),
+						h.button
+							.variant("primary")
+							.disabled(kept === null)
+							.label(replacing ? "Replace" : "Add")
+							.on("press", GeneralMessage.ClickedAddKeyword()),
+					),
+				h.banner
+					.tone(invalid ? "danger" : "neutral")
+					.description(
+						invalid
+							? keptSiteSearch({ ...draft, color: null }) !== null
+								? `There’s room for ${MAX_SITE_SEARCHES} keywords; remove one to add another.`
+								: "Use one word without / or % and an http or https address, with any %s after the site’s name."
+							: "Type the keyword in the command bar and press Tab to search the site; an address without %s opens on Return.",
+					),
+			),
 	]
 }
 
@@ -522,6 +541,7 @@ const General = (h: H, browser: BrowserState, model: GeneralModel): Array<Child>
 					Match.exhaustive,
 				),
 				h.choiceGroup
+					.styleRole("settings.windowPreviewGroup")
 					.style("cards")
 					.label("Address bar")
 					.labelHidden()

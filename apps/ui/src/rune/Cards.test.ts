@@ -313,7 +313,7 @@ it("rings the feedback fields on focus and reddens a failed send", async () => {
 		const details = named("ts-textArea-input").find((each) => each.attrs.label === "Details")
 		// `.feedback-field:focus`: the accent's line inside a 3px halo of it.
 		expect(title?.attrs).toMatchObject({
-			height: String(13 * 1.3 + 16),
+			height: "32.9",
 			shadows: "0 0 0 1 ink-line inset",
 			focusShadows: "0 0 0 1 ink-accent inset;0 0 0 3 ink-accent@0.18",
 			autofocus: "1",

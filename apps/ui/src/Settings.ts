@@ -146,32 +146,39 @@ const Content = (h: H, browser: BrowserState, model: SettingsModel) =>
 const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 	const profile = activeProfileOf(browser)
 	const sections = sectionsOf(browser)
-	return h.scroll.inset("none").children(
-		h.stack
-			.axis("horizontal")
-			.align("center")
-			.children(h.extension(BarkMark, { surface: "nav" }), h.heading.level("2").children("Settings")),
-		h.tabBar
-			.style("page")
-			.tabs(
-				sections.map((each) => ({
-					id: each.section,
-					label: each.section,
-					icon: each.icon,
-					tint: each.tint,
-				})),
-			)
-			.selected(section)
-			.on("change", ({ id }) =>
-				isSection(id) ? SettingsMessage.ClickedSection({ section: id }) : undefined,
-			),
-		profile !== undefined &&
-			h.item
-				.style("account")
-				.title(profile.name)
-				.leading(h.extension(ProfileMarkExt, { icon: profile.icon, private: profile.private }))
-				.on("press", SettingsMessage.ClickedSection({ section: "Profiles" })),
-	)
+	return h.scroll
+		.styleRole("settings.nav")
+		.inset("none")
+		.children(
+			h.stack
+				.styleRole("settings.navHeader")
+				.axis("horizontal")
+				.align("center")
+				.children(
+					h.extension(BarkMark, { surface: "nav" }),
+					h.heading.styleRole("settings.navTitle").level("2").children("Settings"),
+				),
+			h.tabBar
+				.style("page")
+				.tabs(
+					sections.map((each) => ({
+						id: each.section,
+						label: each.section,
+						icon: each.icon,
+						tint: each.tint,
+					})),
+				)
+				.selected(section)
+				.on("change", ({ id }) =>
+					isSection(id) ? SettingsMessage.ClickedSection({ section: id }) : undefined,
+				),
+			profile !== undefined &&
+				h.item
+					.style("account")
+					.title(profile.name)
+					.leading(h.extension(ProfileMarkExt, { icon: profile.icon, private: profile.private }))
+					.on("press", SettingsMessage.ClickedSection({ section: "Profiles" })),
+		)
 }
 
 export const SettingsNoDeps = SettingsDef.make({
@@ -261,6 +268,7 @@ export const SettingsNoDeps = SettingsDef.make({
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
 		return h.sheet
+			.styleSurface("settings")
 			.open(open)
 			.chrome("none")
 			.detent("large")
@@ -270,25 +278,33 @@ export const SettingsNoDeps = SettingsDef.make({
 			.on("dismiss", () => SettingsMessage.PressedOutside())
 			.children(
 				browser !== null &&
-					h.stack.axis("horizontal").children(
-						Nav(h, browser, model.section),
-						h.stack.children(
-							h.stack
-								.axis("horizontal")
-								.align("center")
-								.children(
-									h.heading.level("2").children(model.section),
-									h.button
-										.iconOnly()
-										.circle()
-										.icon("close")
-										.label("Close")
-										.on("press", SettingsMessage.ClickedClose()),
-								),
-							// Give each section a fresh scroll position, also when the menu selects it.
-							Content(h, browser, model),
+					h.stack
+						.styleRole("settings.rootSplit")
+						.axis("horizontal")
+						.children(
+							Nav(h, browser, model.section),
+							h.stack.styleRole("settings.panel").children(
+								h.stack
+									.styleRole("settings.panelHeader")
+									.axis("horizontal")
+									.align("center")
+									.children(
+										h.heading
+											.styleRole("settings.panelTitle")
+											.level("2")
+											.children(model.section),
+										h.button
+											.styleRole("settings.closeButton")
+											.iconOnly()
+											.circle()
+											.icon("close")
+											.label("Close")
+											.on("press", SettingsMessage.ClickedClose()),
+									),
+								// Give each section a fresh scroll position, also when the menu selects it.
+								Content(h, browser, model),
+							),
 						),
-					),
 			)
 	},
 	// One channel to the pages for each sheet.

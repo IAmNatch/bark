@@ -208,6 +208,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 		const tab = browser === null ? undefined : activeTab(browser)
 		const mac = isMac(browser)
 		return h.sheet
+			.styleSurface("formSheet")
 			.open(open)
 			.chrome("none")
 			.placement("top")
@@ -217,6 +218,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 			.children(
 				browser !== null && [
 					h.stack
+						.styleRole("formSheet.header")
 						.axis("horizontal")
 						.align("center")
 						.children(
@@ -270,6 +272,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 								),
 						),
 					h.stack
+						.styleRole("formSheet.footer")
 						.axis("horizontal")
 						.align("center")
 						.children(
@@ -279,6 +282,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 										.tone("danger")
 										.description("Couldn’t send. Check your connection and try again.")
 								: h.text
+										.styleRole("formSheet.status")
 										.tone("muted")
 										.children(
 											sending

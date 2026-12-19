@@ -39,6 +39,7 @@ import type { Part as FootPart } from "./Foot.ts"
 import { always, cascade, type Part, rule, type Rule, selector } from "./rules.ts"
 import { numberRow } from "./Wire.ts"
 import { PART, STATES, statesOf } from "../part.ts"
+import { evaluateDerivedPalette } from "./BarkDesign.ts"
 
 type Insets = readonly [top: number, right: number, bottom: number, left: number]
 /**
@@ -379,6 +380,8 @@ interface Computed {
 	up?: Computed
 	/** The colours it is painted in when they are its own (`bark-tint`), or those of the part it is in. */
 	tint?: string
+	/** Active Tessera styling surface inherited in O(1) down the tree (`data-ts-surface`). */
+	surface?: string
 }
 // Resize patches only touch the width-dependent boxes. Descent through tab rows would make
 // every pointer move proportional to the number of open tabs.
@@ -515,6 +518,7 @@ export const themePaint = ({ backdrop, page, opacity = 1 }: ThemePaintInputs) =>
 	attrs["new-menu-press"] = mixSrgb(attrs["new-menu-hover"], 0.92, "#ffffff")
 	Object.assign(attrs, tabPaint(tokens.accent, tokens.light))
 	attrs.grain = String(grainOpacity(backdrop.grain))
+	Object.assign(attrs, evaluateDerivedPalette(attrs))
 	return attrs
 }
 
@@ -536,6 +540,8 @@ interface StylePart extends Part, TabPart, FootPart {
 	readonly el: Element
 	/** Whether it is on the page's colour (the top bar, the start page), which has roles of its own. */
 	readonly bar: boolean
+	/** Active Tessera styling surface inherited down the tree, if any. */
+	readonly surface: string | undefined
 	readonly env: StyleEnvironment
 }
 const top = (part: StylePart) => part.env.top
@@ -768,14 +774,22 @@ const FINISHES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 			if (mod[2]) a.color = part.ink + mod[2]
 		}
 	}),
-	dress("hr", { height: "1", fill: "ink-line", grow: "1" }),
-	dress("[disabled]", (part, a) => {
-		// A drawn window button with nothing to do greys out at full strength.
-		if (!part.has("window-button")) a.opacity = part.has("mod-provider") ? "0.65" : "0.35"
-		delete a.hover
-		delete a.press
-		delete a.hoverColor
-	}),
+	dress(
+		"hr",
+		{ height: "1", fill: "ink-line", grow: "1" },
+		({ surface }) => surface === undefined || surface === "topBar",
+	),
+	dress(
+		"[disabled]",
+		(part, a) => {
+			// A drawn window button with nothing to do greys out at full strength.
+			if (!part.has("window-button")) a.opacity = part.has("mod-provider") ? "0.65" : "0.35"
+			delete a.hover
+			delete a.press
+			delete a.hoverColor
+		},
+		({ surface }) => surface === undefined || surface === "topBar",
+	),
 	everyDress(dressFoot),
 	everyDress(dressPage),
 	dress(".address-shine, .profile-pane:not(.active), [inert]", { hidden: "1" }),
@@ -799,14 +813,16 @@ export const compileStyles = ({
 	return (el: Element, parent: Computed = root): Computed => {
 		const names = el.attrs.get("class") ?? ""
 		const tint = el.attrs.get("bark-tint") ?? parent.tint
-		const key = `${el.tag}|${names}|${el.attrs.get(PART) ?? ""}|${el.attrs.get(STATES) ?? ""}|${el.attrs.has("disabled") ? "1" : ""}|${el.attrs.has("inert") ? "1" : ""}|${el.attrs.get("bark-style") ?? ""}|${el.attrs.get("data-color") ?? ""}|${tint ?? ""}`
+		const surface = el.attrs.get("data-ts-surface") ?? parent.surface
+		const role = el.attrs.get("data-ts-role") ?? ""
+		const key = `${el.tag}|${names}|${el.attrs.get(PART) ?? ""}|${el.attrs.get(STATES) ?? ""}|${el.attrs.has("disabled") ? "1" : ""}|${el.attrs.has("inert") ? "1" : ""}|${el.attrs.get("bark-style") ?? ""}|${el.attrs.get("data-color") ?? ""}|${tint ?? ""}|${surface ?? ""}|${role}`
 		const siblings = cache.get(parent) ?? new Map<string, Computed>()
 		const existing = siblings.get(key)
 		if (existing) return existing
 		// A part's states are read as its classes are, by the shared rules (`.selected`, `button.primary`).
 		const classes = [...names.split(" "), ...statesOf(el.attrs)]
 		const has = (c: string) => classes.includes(c)
-		const bar = has("top-bar") || has("empty-page") || parent.bar
+		const bar = surface === "topBar" || has("top-bar") || has("empty-page") || parent.bar
 		const part: StylePart = {
 			tag: el.tag,
 			classes,
@@ -826,6 +842,7 @@ export const compileStyles = ({
 			ink: bar ? "bar-" : "ink-",
 			el,
 			bar,
+			surface,
 			env,
 		}
 		const made: Recipe = {}
@@ -846,6 +863,7 @@ export const compileStyles = ({
 			inherited,
 			up: parent,
 			tint,
+			surface,
 		}
 		siblings.set(key, result)
 		cache.set(parent, siblings)

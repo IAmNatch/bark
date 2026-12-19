@@ -13,7 +13,21 @@ import type { Node } from "./Host.ts"
 import { INHERITED, nativeStyle, type ShellStyle } from "./Styles.ts"
 import { always, cascade, type Part, rule, type Rule, where } from "./rules.ts"
 import { numberRow, type SurfaceControlAction } from "./Wire.ts"
+import { resolveForRune } from "./BarkDesign.ts"
 import { tesseraLayer, tesseraStyle, tesseraText } from "./TesseraStyles.ts"
+
+/** Declared Tessera panel surfaces: styled declaratively via `BarkDesign`, bypassing generic HTML `PARTS`. */
+const TESSERA_SURFACES: ReadonlySet<string> = new Set([
+	"palette",
+	"formSheet",
+	"settings",
+	"switcher",
+	"findBar",
+	"promptPopover",
+	"profileEditor",
+	"downloads",
+	"peek",
+])
 
 type Size = { width: number; height: number }
 export type { SurfaceControlAction }
@@ -119,6 +133,19 @@ function partStyle(n: Node, a: Attributes, size: Size, state: BrowserState | nul
 	if (splitDragStyle(n, a, w, h, state)) return
 	if (has("backdrop") || n.attrs.has("hidden")) {
 		a.hidden = "1"
+		return
+	}
+	const surface = n.style?.surface
+	if (surface !== undefined && TESSERA_SURFACES.has(surface)) {
+		if (n.tag === "input" || n.tag === "textarea") {
+			a.type = n.attrs.get("type") ?? "text"
+			a.placeholder = n.attrs.get("placeholder") ?? ""
+		}
+		if (n.attrs.get("data-ts-part") === "backdrop" && n.parent?.attrs.get("data-ts") === "popover") {
+			Object.assign(a, resolveForRune({ target: "popover", part: "backdrop", surface }))
+			return
+		}
+		tesseraStyle(n, a, size, state)
 		return
 	}
 	cascade(PARTS, partOf(n, size, state, true), a)

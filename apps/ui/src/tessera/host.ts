@@ -137,10 +137,16 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 			const primitive = created.get(node)
 			if (primitive === undefined) return inner.setProp(node, name, value)
 			changed = true
-			// `key`: every keyed `ts:*` element's row key, for `scrollTo({ key })`.
+			// Universal Tessera wire props: row key, styling surface, semantic role, and hover group.
 			if (name === UI.KEY_PROP) {
 				primitive.rowKey = typeof value === "string" ? value : undefined
 				inner.setAttr(node, "data-ts-key", primitive.rowKey)
+			} else if (name === UI.SURFACE_PROP) {
+				inner.setAttr(node, "data-ts-surface", typeof value === "string" ? value : undefined)
+			} else if (name === UI.ROLE_PROP) {
+				inner.setAttr(node, "data-ts-role", typeof value === "string" ? value : undefined)
+			} else if (name === UI.HOVER_GROUP_PROP) {
+				inner.setAttr(node, "data-ts-hover-group", value === true ? "" : undefined)
 			} else primitive.set(name, value)
 		},
 		insertBefore: (parent, node, ref) => {
