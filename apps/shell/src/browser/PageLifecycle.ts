@@ -900,8 +900,14 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 							publish()
 						}),
 					FaviconsChanged: ({ favicons }) =>
-						Effect.sync(() => {
-							open.favicon = favicons[0] ?? null
+						Effect.gen(function* () {
+							// "None" while the page loads keeps the icon last seen on the page or its site.
+							open.favicon = Option.getOrNull(
+								yield* open.profile.icons.resolve(
+									urlOf(open),
+									Option.fromUndefinedOr(favicons[0]),
+								),
+							)
 							open.pin = pinOnPage(open.pin, {
 								url: urlOf(open),
 								title: "",
@@ -953,6 +959,16 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			open.history = null
 			if (history !== null) open.committed = history
 			const url = history?.entries[history.index]?.url ?? open.url
+			// A tab restored or asleep knows its page's icon before its page does.
+			const { icons } = open.profile
+			runFork(
+				Effect.all([
+					icons.seed(url, Option.fromNullOr(open.favicon)),
+					open.pin === null
+						? Effect.void
+						: icons.seed(open.pin.url, Option.fromNullOr(open.pin.favicon)),
+				]),
+			)
 			open.homing = open.pin !== null && samePage(url, open.pin.url)
 			const load = () => {
 				if (open.view !== view || view.page.isDestroyed()) return

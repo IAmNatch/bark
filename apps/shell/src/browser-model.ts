@@ -28,6 +28,7 @@ import type { ModHost, SavedMod } from "./mods.ts"
 import { savedBoosts } from "./boosts.ts"
 import type { EngineName, HostWindow, Page, PageHistory, Session, View } from "@bark/engine"
 import type { Decision } from "./permissions.ts"
+import type { FaviconMemory } from "./favicon-memory.ts"
 import type { VisitStore } from "./visit-store.ts"
 import type { BrowserAction, SidebarState } from "@bark/browser-state"
 import { type DarkSiteSetting, savedDarkSites, savedLiveFolders, savedPinnedExtensions } from "./saved.ts"
@@ -86,6 +87,8 @@ export interface Profile extends SidebarState {
 	history: ReadonlyArray<HistoryEntry>
 	/** What its palette learned: picks, switches and actions run, saved to `palette.json`. */
 	palette: PaletteMemory
+	/** The icons its pages last showed, by page and site, which a tab keeps while its page loads. */
+	readonly icons: FaviconMemory
 	/**
 	 * The tab `extensions.tabAdded` is registering. The extensions activate every tab they are given and
 	 * call back `selectTab`, which would select background tabs; `openTab` decides that instead.
