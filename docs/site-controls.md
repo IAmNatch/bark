@@ -44,17 +44,18 @@ It is Chromium's `Emulation.setEmulatedMedia` (`prefers-color-scheme: dark`) pai
 `Emulation.setAutoDarkModeOverride`, set through each page's DevTools session. Telling the page it prefers dark
 first lets a site with its own dark theme use it even when macOS is in Light appearance; Chromium's override
 only backs off on its own for pages that declare `color-scheme: dark`, so Bark's isolated world (`dark-page.ts`)
-also checks the page's computed surfaces and clears the override whenever the document already draws itself dark
-(such as Material Design 3 Google apps that omit `color-scheme`, whose light tonal buttons with dark text
-Chromium would otherwise invert to pale-on-pale) and turns it back on if the page switches to light. A page is
-told before each load Bark sends it on (a new tab, a tab waking or restored, Peek, a Little Arc, a site
-moved from WebKit), so a dark site's first frame is dark; where the page goes by itself (a link, a redirect)
-is known only as it commits, so a light site after a dark one can flash dark for a frame, and the other way
-round. While the override is active on a light page, Bark also attaches to cross-process frames so embedded
-frames (such as 1Password's inline menus) match its scheme; when a page already draws itself dark, those frames
-are left alone too. The row is the site's setting: a page the call failed for (its renderer gone) is told again
-at its next load. WebKit has no such mode, so a WebKit page (in a site that opens in WebKit) and a page that is
-no site's have no Dark Mode row.
+inspects the page's real author styles (including `color-scheme`, CSS Color 4 spaces, gradients, Shadow DOM, dark
+SPA wrappers, and full-viewport canvas apps) and only activates `Emulation.setAutoDarkModeOverride` when the
+document draws a light surface, turning it off again if the page switches to dark. `bark-chromium` remembers the
+last result per `(profile, origin)` for the session (wiped when a profile retires): known light origins darken
+from their first frame, while known dark and uncached origins wait for `dark-page.ts` so natively dark pages
+never flash double-darkened on load. A page is told before each load Bark sends it on (a new tab, a tab waking or
+restored, Peek, a Little Arc, a site moved from WebKit), and again as each commit arrives; redundant emulation
+calls are skipped so commits do not invalidate styles unnecessarily. While the override is active on a light
+page, Bark also attaches to cross-process frames so embedded frames (such as 1Password's inline menus) match its
+scheme; when a page already draws itself dark, those frames are left alone too. The row is the site's setting: a
+page the call failed for (its renderer gone) is told again at its next load. WebKit has no such mode, so a WebKit
+page (in a site that opens in WebKit) and a page that is no site's have no Dark Mode row.
 
 What stays light:
 

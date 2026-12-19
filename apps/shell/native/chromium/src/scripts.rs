@@ -8,36 +8,19 @@ pub(crate) const MEDIA_BINDING: &str = "__barkMedia";
 pub(crate) const MEDIA_REPORT_LIMIT: usize = 65536;
 
 /// Gives the page `id` the media player's script, in every document from its next on, with the binding it
-/// speaks through; then `next`, whether or not the page took it.
+/// speaks through; then `next`, whether or not the page took it. Pipelined on the page's CDP session (which
+/// executes messages in FIFO order) so tab creation avoids waiting on four sequential round-trips.
 pub(crate) fn install_media(id: i64, script: String, next: Box<dyn FnOnce(i64)>) {
     // Chromium puts a binding in a document, and runs a document's scripts, only for an agent that has the
     // page's runtime and page domains on.
+    fire_devtools(id, "Runtime.enable", json!({}));
+    fire_devtools(id, "Runtime.addBinding", json!({ "name": MEDIA_BINDING }));
+    fire_devtools(id, "Page.enable", json!({}));
     devtools(
         id,
-        "Runtime.enable",
-        json!({}),
-        Box::new(move |id, _| {
-            devtools(
-                id,
-                "Runtime.addBinding",
-                json!({ "name": MEDIA_BINDING }),
-                Box::new(move |id, _| {
-                    devtools(
-                        id,
-                        "Page.enable",
-                        json!({}),
-                        Box::new(move |id, _| {
-                            devtools(
-                                id,
-                                "Page.addScriptToEvaluateOnNewDocument",
-                                json!({ "source": script }),
-                                Box::new(move |id, _| install_blocking(id, true, next)),
-                            )
-                        }),
-                    )
-                }),
-            )
-        }),
+        "Page.addScriptToEvaluateOnNewDocument",
+        json!({ "source": script }),
+        Box::new(move |id, _| install_blocking(id, true, next)),
     );
 }
 
@@ -148,34 +131,18 @@ pub(crate) fn install_isolated(id: i64, script: Option<String>, next: Box<dyn Fn
     if !hears_presses() {
         return next(id);
     }
-    // Its own runtime and page domains, whatever else the page has on: the contexts it is told of are
-    // how a call of the binding is known to be the world's (`in_isolated_world`).
+    // `install_media` already enabled Runtime and Page on this page's session; pipeline the isolated
+    // binding and preload script in one round-trip.
+    fire_devtools(
+        id,
+        "Runtime.addBinding",
+        json!({ "name": ISOLATED_BINDING, "executionContextName": ISOLATED_WORLD }),
+    );
     devtools(
         id,
-        "Runtime.enable",
-        json!({}),
-        Box::new(move |id, _| {
-            devtools(
-                id,
-                "Page.enable",
-                json!({}),
-                Box::new(move |id, _| {
-                    devtools(
-                        id,
-                        "Runtime.addBinding",
-                        json!({ "name": ISOLATED_BINDING, "executionContextName": ISOLATED_WORLD }),
-                        Box::new(move |id, _| {
-                            devtools(
-                                id,
-                                "Page.addScriptToEvaluateOnNewDocument",
-                                json!({ "source": script, "worldName": ISOLATED_WORLD }),
-                                Box::new(move |id, _| next(id)),
-                            )
-                        }),
-                    )
-                }),
-            )
-        }),
+        "Page.addScriptToEvaluateOnNewDocument",
+        json!({ "source": script, "worldName": ISOLATED_WORLD }),
+        Box::new(move |id, _| next(id)),
     );
 }
 

@@ -8,6 +8,12 @@ pub(crate) fn devtools(id: i64, method: &str, params: Value, then: Answer) {
     devtools_in(id, None, method, params, then)
 }
 
+/// Sends a fire-and-forget DevTools protocol message to the page's renderer without allocating an
+/// answer closure or tracking an entry in `State::answers`.
+pub(crate) fn fire_devtools(id: i64, method: &str, params: Value) {
+    fire_devtools_in(id, None, method, params)
+}
+
 /// `devtools` in a session of the page's: a frame's or a popup's that Chromium attached the page's agent
 /// to (`Target.attachedToTarget`), or none for the page's own.
 pub(crate) fn devtools_in(id: i64, session: Option<&str>, method: &str, params: Value, then: Answer) {
@@ -20,6 +26,30 @@ pub(crate) fn devtools_in(id: i64, session: Option<&str>, method: &str, params: 
         return then(id, Err("The page is gone".into()));
     };
     send_devtools_in(key, id, &host, session, method, params, then);
+}
+
+/// `fire_devtools` in a session of the page's, or none for the page's own.
+pub(crate) fn fire_devtools_in(id: i64, session: Option<&str>, method: &str, params: Value) {
+    let target = with(|state| {
+        let browser = &state.pages.get(&id)?.browser;
+        browser.host()
+    })
+    .flatten();
+    let Some(host) = target else {
+        return;
+    };
+    let Some(message) = with(|state| {
+        state.next_message += 1;
+        state.next_message
+    }) else {
+        return;
+    };
+    let mut text = json!({ "id": message, "method": method, "params": params });
+    if let Some(session) = session {
+        text["sessionId"] = session.into();
+    }
+    let text = text.to_string();
+    let _ = host.send_dev_tools_message(Some(text.as_bytes()));
 }
 
 /// Sends the browser `key` (the shell's page `id`, or 0 for none) a DevTools protocol message through
@@ -76,11 +106,6 @@ pub(crate) fn take_answers(key: i32) -> Vec<(i64, Answer)> {
     .unwrap_or_default()
 }
 
-/// An answer nothing waits for.
-pub(crate) fn ignored() -> Answer {
-    Box::new(|_, _| {})
-}
-
 /// `Target.setAutoAttach` for a page's frames in other processes, each in a session of its own, as agent
 /// control attaches them (`AUTO_ATTACH` in `control/pages.ts`). Nothing waits for the debugger: a frame
 /// that missed its override for a moment is drawn as it would be in Chrome until told.
@@ -98,20 +123,61 @@ pub(crate) fn no_auto_attach() -> Value {
     json!({ "autoAttach": false, "waitForDebuggerOnStart": false })
 }
 
+/// Maximum cached `(profile, origin)` entries for `native_dark` across a session.
+const DARK_ORIGIN_LIMIT: usize = 512;
+
+/// Whether Blink's `Emulation.setAutoDarkModeOverride` should be active: only when the shell wants the
+/// page dark and the document (or its cached origin) is known to paint a light surface.
+pub(crate) fn should_dark_override(dark: bool, native_dark: Option<bool>) -> bool {
+    dark && native_dark == Some(false)
+}
+
+/// Looks up the last settled `native_dark` result for `(profile, origin_of(url))`.
+pub(crate) fn cached_native_dark(state: &State, profile: &str, url: &str) -> Option<bool> {
+    let origin = origin_of(url)?;
+    state.dark_origins.get(&(profile.to_owned(), origin)).copied()
+}
+
+/// Remembers `native` for `(profile, origin_of(url))`, clearing the cache if it hits `DARK_ORIGIN_LIMIT`.
+pub(crate) fn remember_native_dark(state: &mut State, profile: &str, url: &str, native: bool) {
+    let Some(origin) = origin_of(url) else {
+        return;
+    };
+    let key = (profile.to_owned(), origin);
+    if state.dark_origins.len() >= DARK_ORIGIN_LIMIT && !state.dark_origins.contains_key(&key) {
+        state.dark_origins.clear();
+    }
+    state.dark_origins.insert(key, native);
+}
+
+/// Drops cached `native_dark` origins for a retired profile (such as a closed Private profile).
+pub(crate) fn forget_dark_origins(profile: &str) {
+    with(|state| {
+        state.dark_origins.retain(|(owner, _), _| owner != profile);
+    });
+}
+
+/// Fast byte check for `on_dev_tools_message` when no agent drives the page: skips `serde_json`
+/// deserialization on console logs, binding calls, and page events that `frame_event` ignores.
+pub(crate) fn is_frame_target_message(bytes: &[u8]) -> bool {
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack.windows(needle.len()).any(|window| window == needle)
+    }
+    contains(bytes, b"Target.attachedToTarget") || contains(bytes, b"Target.detachedFromTarget")
+}
+
 /// Draws the page `id`, or its frame in `session`, dark or not (`Emulation.setAutoDarkModeOverride`).
 pub(crate) fn darken(id: i64, session: Option<&str>, dark: bool) {
     let params = if dark { json!({ "enabled": true }) } else { json!({}) };
-    // A frame that went meanwhile needs nothing.
-    let then: Answer = if session.is_some() {
-        ignored()
-    } else {
-        Box::new(|id, answer| {
-            if let Err(error) = answer {
-                eprintln!("Page {id} could not be drawn dark: {error}");
-            }
-        })
-    };
-    devtools_in(id, session, "Emulation.setAutoDarkModeOverride", params, then)
+    if session.is_some() {
+        return fire_devtools_in(id, session, "Emulation.setAutoDarkModeOverride", params);
+    }
+    let then: Answer = Box::new(|id, answer| {
+        if let Err(error) = answer {
+            eprintln!("Page {id} could not be drawn dark: {error}");
+        }
+    });
+    devtools_in(id, None, "Emulation.setAutoDarkModeOverride", params, then)
 }
 
 /// Emulates `prefers-color-scheme: dark` on page `id` (or its frame in `session`), or clears the
@@ -123,25 +189,27 @@ pub(crate) fn emulate_color_scheme(id: i64, session: Option<&str>, dark: bool) {
     } else {
         json!([])
     };
-    devtools_in(
+    fire_devtools_in(
         id,
         session,
         "Emulation.setEmulatedMedia",
         json!({ "features": features }),
-        ignored(),
     )
 }
 
 /// Applies Chromium's auto dark mode override and cross-process iframe attaching for page `id` from
 /// its current `dark` and `native_dark` flags: active only when the shell wants the page dark and
-/// the document does not already draw itself dark.
+/// the document is known to paint a light surface. Deduplicates against `page.dark_override` so
+/// redundant commits never trigger Blink style invalidations.
 pub(crate) fn apply_dark_override(id: i64) {
     let driven = driven(id);
     // Whether to turn attaching on or off: on while force-darkened, off otherwise unless an agent
     // drives the page, whose frames it attaches itself.
-    let Some((effective, frames, attach)) = with(|state| {
+    let Some((effective, changed, frames, attach)) = with(|state| {
         let page = state.pages.get_mut(&id)?;
-        let effective = page.dark && !page.native_dark;
+        let effective = should_dark_override(page.dark, page.native_dark);
+        let changed = page.dark_override != effective;
+        page.dark_override = effective;
         let attach = if effective && !page.attaching {
             Some(true)
         } else if !effective && page.attaching && !driven {
@@ -152,53 +220,64 @@ pub(crate) fn apply_dark_override(id: i64) {
         if let Some(on) = attach {
             page.attaching = on;
         }
-        Some((effective, page.frames.iter().cloned().collect::<Vec<_>>(), attach))
+        Some((
+            effective,
+            changed,
+            page.frames.iter().cloned().collect::<Vec<_>>(),
+            attach,
+        ))
     })
     .flatten() else {
         return;
     };
-    darken(id, None, effective);
-    for session in frames {
-        emulate_color_scheme(id, Some(&session), effective);
-        darken(id, Some(&session), effective);
+    if changed {
+        darken(id, None, effective);
+        for session in frames {
+            emulate_color_scheme(id, Some(&session), effective);
+            darken(id, Some(&session), effective);
+        }
     }
     // Turned off, Chromium detaches the frames, which are heard going (`frame_event`).
     match attach {
-        Some(true) => devtools(id, "Target.setAutoAttach", frames_auto_attach(), ignored()),
-        Some(false) => devtools(id, "Target.setAutoAttach", no_auto_attach(), ignored()),
+        Some(true) => fire_devtools(id, "Target.setAutoAttach", frames_auto_attach()),
+        Some(false) => fire_devtools(id, "Target.setAutoAttach", no_auto_attach()),
         None => {}
     }
 }
 
 /// The shell asked to draw page `id` dark or not (`Command::AutoDark`). Emulates dark color scheme
 /// so sites with a native dark theme switch to it even in Light appearance, and applies Chromium's
-/// auto dark mode override unless the current document is already natively dark.
+/// auto dark mode override only when the document is known to paint a light surface.
 pub(crate) fn set_auto_dark(id: i64, dark: bool) {
-    let exists = with(|state| {
+    let Some(emulate_changed) = with(|state| {
         let page = state.pages.get_mut(&id)?;
         page.dark = dark;
-        Some(())
+        let changed = page.emulated_dark != dark;
+        page.emulated_dark = dark;
+        Some(changed)
     })
-    .flatten()
-    .is_some();
-    if !exists {
+    .flatten() else {
         return;
+    };
+    if emulate_changed {
+        emulate_color_scheme(id, None, dark);
     }
-    emulate_color_scheme(id, None, dark);
     apply_dark_override(id);
 }
 
-/// `dark-page.ts` reported whether page `id`'s current document already draws a dark surface. When
-/// the shell wants the page dark, clears or re-applies Chromium's auto dark mode override so an
-/// already-dark page is not double-darkened.
+/// `dark-page.ts` reported whether page `id`'s current document already draws a dark surface.
+/// Caches the result for the document's origin and applies or clears Chromium's auto dark mode
+/// override when the shell wants the page dark.
 pub(crate) fn set_native_dark(id: i64, native: bool) {
     let update = with(|state| {
-        let page = state.pages.get_mut(&id)?;
-        if page.native_dark == native {
-            return Some(false);
-        }
-        page.native_dark = native;
-        Some(page.dark)
+        let (profile, url, changed, dark) = {
+            let page = state.pages.get_mut(&id)?;
+            let changed = page.native_dark != Some(native);
+            page.native_dark = Some(native);
+            (page.profile.clone(), page.url.clone(), changed, page.dark)
+        };
+        remember_native_dark(state, &profile, &url, native);
+        Some(changed && dark)
     })
     .flatten();
     if update == Some(true) {
@@ -226,7 +305,9 @@ pub(crate) fn frames_gone(key: i32) {
         let page = state.pages.get_mut(&id)?;
         page.frames.clear();
         page.attaching = false;
-        page.native_dark = false;
+        page.native_dark = None;
+        page.emulated_dark = false;
+        page.dark_override = false;
         Some(())
     });
 }
@@ -251,14 +332,14 @@ pub(crate) fn frame_event(id: i64, event: &Value) {
             let effective = with(|state| {
                 let page = state.pages.get_mut(&id)?;
                 page.frames.insert(session.clone());
-                Some(page.dark && !page.native_dark)
+                Some(should_dark_override(page.dark, page.native_dark))
             })
             .flatten();
             if effective == Some(true) {
                 emulate_color_scheme(id, Some(&session), true);
                 darken(id, Some(&session), true);
                 // Its own frames in other processes are attached through it.
-                devtools_in(id, Some(&session), "Target.setAutoAttach", frames_auto_attach(), ignored());
+                fire_devtools_in(id, Some(&session), "Target.setAutoAttach", frames_auto_attach());
             }
         }
         Some("Target.detachedFromTarget") => {

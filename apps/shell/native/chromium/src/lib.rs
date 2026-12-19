@@ -563,9 +563,16 @@ struct Page {
     blocking_reload: Option<bool>,
     /// Whether the shell has it drawn dark (`AutoDark`), which its frames in other processes are told too.
     dark: bool,
-    /// Whether the current document already draws a dark surface (`dark-page.ts`), so Chromium's
-    /// `Emulation.setAutoDarkModeOverride` backs off instead of double-darkening it.
-    native_dark: bool,
+    /// What `dark-page.ts` (or `State::dark_origins` for a new document) says about whether the current
+    /// document already draws a dark surface: `Some(true)` leaves `Emulation.setAutoDarkModeOverride` off,
+    /// `Some(false)` turns it on while `dark` is on, and `None` waits for detection so unknown dark pages
+    /// never flash double-darkened.
+    native_dark: Option<bool>,
+    /// Whether `Emulation.setEmulatedMedia` is currently emulating `prefers-color-scheme: dark` on this
+    /// page's DevTools agent, so redundant style-invalidating calls are skipped.
+    emulated_dark: bool,
+    /// Whether `Emulation.setAutoDarkModeOverride` is currently enabled on this page's DevTools agent.
+    dark_override: bool,
     /// Whether Bark turned on attaching its frames in other processes (`frames_auto_attach`), whose
     /// sessions it hears come and go from then on. Chromium announces a frame once while it stays on.
     attaching: bool,
@@ -799,6 +806,10 @@ struct State {
     /// Browsers running their `unload` as they close (`dispose` with `unload`), by CEF's identifier, until
     /// they are gone or have had `UNLOAD_GIVE_UP_MS`: closed at once if Chromium shuts down first.
     unloading: HashMap<i32, Browser>,
+    /// Last settled `native_dark` result per `(profile, origin)`, bounded to `DARK_ORIGIN_LIMIT`.
+    /// Prevents double-dark flashes on known dark origins and white flashes on known light origins,
+    /// and is cleared for a profile when it retires.
+    dark_origins: HashMap<(String, String), bool>,
     /// The dialogs pages wait on, by the token Swift answers with, with the page that showed each.
     #[cfg(target_os = "macos")]
     dialogs: HashMap<u64, (i64, JsdialogCallback)>,
@@ -1177,6 +1188,65 @@ mod agent_tests {
             None
         );
         assert_eq!(protocol_message(b"not json"), None);
+    }
+
+    #[test]
+    fn frame_target_filter_skips_non_target_protocol_chatter() {
+        use super::is_frame_target_message;
+        assert!(is_frame_target_message(
+            br#"{"method":"Target.attachedToTarget","params":{"sessionId":"S"}}"#
+        ));
+        assert!(is_frame_target_message(
+            br#"{"method":"Target.detachedFromTarget","params":{"sessionId":"S"}}"#
+        ));
+        assert!(!is_frame_target_message(
+            br#"{"method":"Runtime.consoleAPICalled","params":{}}"#
+        ));
+        assert!(!is_frame_target_message(
+            br#"{"method":"Runtime.bindingCalled","params":{"name":"__barkIsolated"}}"#
+        ));
+        assert!(!is_frame_target_message(
+            br#"{"method":"Page.frameNavigated","params":{}}"#
+        ));
+    }
+
+    #[test]
+    fn dark_override_waits_for_light_confirmation_and_caches_per_profile_origin() {
+        use super::{State, cached_native_dark, remember_native_dark, should_dark_override};
+        // Only known light pages (`Some(false)`) activate Blink's force-dark override.
+        assert!(!should_dark_override(false, None));
+        assert!(!should_dark_override(false, Some(false)));
+        assert!(!should_dark_override(true, None));
+        assert!(!should_dark_override(true, Some(true)));
+        assert!(should_dark_override(true, Some(false)));
+
+        let mut state = State::default();
+        assert_eq!(cached_native_dark(&state, "default", "https://fonts.google.com/specimen/Inter"), None);
+        remember_native_dark(&mut state, "default", "https://fonts.google.com/specimen/Inter", true);
+        assert_eq!(
+            cached_native_dark(&state, "default", "https://fonts.google.com/icons"),
+            Some(true)
+        );
+        // Separate profiles do not share cached origin dark state.
+        assert_eq!(
+            cached_native_dark(&state, "private-1", "https://fonts.google.com/icons"),
+            None
+        );
+        remember_native_dark(&mut state, "private-1", "https://news.ycombinator.com/news", false);
+        assert_eq!(
+            cached_native_dark(&state, "private-1", "https://news.ycombinator.com/item?id=1"),
+            Some(false)
+        );
+        // Profile retirement drops only that profile's cached origins.
+        state.dark_origins.retain(|(owner, _), _| owner != "private-1");
+        assert_eq!(
+            cached_native_dark(&state, "private-1", "https://news.ycombinator.com/news"),
+            None
+        );
+        assert_eq!(
+            cached_native_dark(&state, "default", "https://fonts.google.com/icons"),
+            Some(true)
+        );
     }
 }
 
