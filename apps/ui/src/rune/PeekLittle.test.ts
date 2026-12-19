@@ -7,6 +7,7 @@ import {
 	LITTLE_MOVE_MENU_WIDTH,
 	PEEK_HEADER_HEIGHT,
 	ProfileId,
+	PromptId,
 } from "@bark/protocol"
 import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
@@ -155,6 +156,40 @@ it("draws a Little Arc's Open in menu as Arc's card: 46 tall rows with a 26 tile
 		expect(drawn("little-move-tile")).toMatchObject({ width: "26", height: "26", radius: "6" })
 		// The Little Arc's own profile is the first row, the one Enter picks.
 		expect(drawn("little-move-row").fill).toBe("tile-hover")
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("draws a Little Arc's permission prompt as the main window's card, centred at the top of its view (laid under the toolbar) with no arrow", async () => {
+	const prompt = {
+		id: PromptId.make("p1"),
+		origin: "https://signin.aws.amazon.com",
+		embedder: null,
+		permissions: ["LocalNetwork" as const],
+		link: null,
+	}
+	const state: BrowserState = {
+		...littleState,
+		littleArcs: littleState.littleArcs.map((little) =>
+			little.id === "first" ? { ...little, prompt } : little,
+		),
+	}
+	const { doc, patches } = documentFixture("view=little-prompt&id=first", state)
+	try {
+		doc.resize({ width: 960, height: 700 })
+		await waitFor(() => expect(doc.find("prompt-popover")).toBeDefined())
+		const drawn = (name: string) => projected(patches).get(doc.find(name)!)!.attrs
+		expect(drawn("prompt-popover")).toMatchObject({
+			width: "320",
+			left: String((960 - 320) / 2),
+			top: "8",
+		})
+		// Nothing in a Little Arc is what it asks about, so no arrow points at anything.
+		const arrow = doc.find("site-arrow")
+		const item = arrow === undefined ? undefined : projected(patches).get(arrow)
+		expect(item !== undefined && item.attrs.hidden === undefined).toBe(false)
+		expect(doc.find("Allow")).toBeDefined()
 	} finally {
 		doc.dispose()
 	}

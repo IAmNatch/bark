@@ -143,7 +143,18 @@ export const PERMISSION_GLYPHS = {
 	Location: "location",
 	Notifications: "bell",
 	Apps: "share",
+	LocalNetwork: "link",
 } satisfies Record<SitePermission, Glyph>
+
+/** Each permission's row title, where its name is not already the words. */
+const PERMISSION_TITLES = {
+	Camera: "Camera",
+	Microphone: "Microphone",
+	Location: "Location",
+	Notifications: "Notifications",
+	Apps: "Apps",
+	LocalNetwork: "Local network",
+} satisfies Record<SitePermission, string>
 
 const SETTING_LABELS = {
 	Ask: "Ask",
@@ -354,7 +365,7 @@ const viewProps = (model: SiteControlsModel) => {
 		settings.push({
 			id: `perm:${permission}`,
 			glyph: PERMISSION_GLYPHS[permission],
-			title: permission,
+			title: PERMISSION_TITLES[permission],
 			state: SETTING_LABELS[setting],
 			on: setting === "Allow",
 			blocked: setting === "Block",

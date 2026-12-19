@@ -25,9 +25,11 @@ import {
 	type LinkPreview,
 	LinkReport,
 	type LittleArc,
+	type LittleArcId,
 	MAX_SPLIT_TABS,
 	Overlay,
 	type Peek,
+	type PermissionPrompt,
 	type SidePanel,
 	type TabId,
 } from "@bark/protocol"
@@ -63,11 +65,22 @@ interface ModWindowPanel {
 interface SecondaryWindowsHooks {
 	readonly shortcutsFor?: (role: WindowOptions["role"]) => ReadonlyMap<string, WindowShortcut>
 	readonly darken?: (owner: Profile, contents: Page) => void
+	/** The permission prompt a Little Arc's page waits on, for its prompt's view, or `null`. */
+	readonly littlePrompt?: (id: LittleArcId) => PermissionPrompt | null
+	readonly littlePromptsLeft?: (id: LittleArcId) => void
+	readonly littlePromptsMoved?: (id: LittleArcId, tab: TabId) => void
+	readonly littlePromptDismissed?: (id: LittleArcId) => boolean
+	readonly littleFramesLeft?: (id: LittleArcId) => void
 }
 
 interface MutableSecondaryHooks {
 	shortcutsFor: (role: WindowOptions["role"]) => ReadonlyMap<string, WindowShortcut>
 	darken: (owner: Profile, contents: Page) => void
+	littlePrompt: (id: LittleArcId) => PermissionPrompt | null
+	littlePromptsLeft: (id: LittleArcId) => void
+	littlePromptsMoved: (id: LittleArcId, tab: TabId) => void
+	littlePromptDismissed: (id: LittleArcId) => boolean
+	littleFramesLeft: (id: LittleArcId) => void
 }
 
 export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/browser/SecondaryWindows", {
@@ -124,13 +137,31 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 		const hooks: MutableSecondaryHooks = {
 			shortcutsFor: () => new Map(),
 			darken: () => {},
+			littlePrompt: () => null,
+			littlePromptsLeft: () => {},
+			littlePromptsMoved: () => {},
+			littlePromptDismissed: () => false,
+			littleFramesLeft: () => {},
 		}
-		const REQUIRED_HOOKS: ReadonlyArray<keyof SecondaryWindowsHooks> = ["shortcutsFor", "darken"]
+		const REQUIRED_HOOKS: ReadonlyArray<keyof SecondaryWindowsHooks> = [
+			"shortcutsFor",
+			"darken",
+			"littlePrompt",
+			"littlePromptsLeft",
+			"littlePromptsMoved",
+			"littlePromptDismissed",
+			"littleFramesLeft",
+		]
 		const registered = new Set<string>()
 		const registerHooks = (next: SecondaryWindowsHooks) => {
 			for (const [key, value] of Object.entries(next)) if (value !== undefined) registered.add(key)
 			if (next.shortcutsFor) hooks.shortcutsFor = next.shortcutsFor
 			if (next.darken) hooks.darken = next.darken
+			if (next.littlePrompt) hooks.littlePrompt = next.littlePrompt
+			if (next.littlePromptsLeft) hooks.littlePromptsLeft = next.littlePromptsLeft
+			if (next.littlePromptsMoved) hooks.littlePromptsMoved = next.littlePromptsMoved
+			if (next.littlePromptDismissed) hooks.littlePromptDismissed = next.littlePromptDismissed
+			if (next.littleFramesLeft) hooks.littleFramesLeft = next.littleFramesLeft
 		}
 		const verifyHooks = () => {
 			const missing = REQUIRED_HOOKS.filter((name) => !registered.has(name))
@@ -261,6 +292,11 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 			tabLeft: () => sidebar.left(),
 			addressBar: () => prefs().addressBar,
 			nextToastId: () => toasts.nextId(),
+			promptWaiting: (id) => hooks.littlePrompt(id) !== null,
+			promptsLeft: (id) => hooks.littlePromptsLeft(id),
+			promptsMoved: (id, tab) => hooks.littlePromptsMoved(id, tab),
+			promptDismissed: (id) => hooks.littlePromptDismissed(id),
+			framesLeft: (id) => hooks.littleFramesLeft(id),
 		})
 		const littleArcs = littleArcWindows.windows
 
@@ -530,6 +566,7 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 				canGoForward: alive && contents.canGoForward(),
 				toast: little.toast,
 				move: little.move,
+				prompt: hooks.littlePrompt(little.id),
 			}
 		}
 

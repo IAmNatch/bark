@@ -33,6 +33,7 @@ const browser: BrowserState = {
 			canGoForward: false,
 			toast: null,
 			move: { search: "" },
+			prompt: null,
 		},
 	],
 }

@@ -1,6 +1,6 @@
 import { MenuId, PromptId, type BrowserState } from "@bark/protocol"
 import { HtmlLocator } from "@effect/ui/html/testing"
-import { TestHost } from "@effect/ui/testing"
+import { Locator, TestHost } from "@effect/ui/testing"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
@@ -123,6 +123,31 @@ it.each(["Allow", "Block"] as const)("enables %s only after the permission delay
 		}),
 	),
 )
+
+it("asks before a public sign-in page reaches a command line tool on the computer", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mountOverlay
+			yield* shell.state({
+				...testBrowser,
+				overlay: { _tag: "PermissionPrompt" },
+				prompt: {
+					id: PromptId.make("cli"),
+					origin: "https://signin.aws.amazon.com",
+					embedder: null,
+					permissions: ["LocalNetwork"],
+					link: null,
+				},
+			})
+			yield* TestHost.settle
+			yield* play
+				.expect(Locator.text("wants to connect to apps and devices on your computer and network"))
+				.toExist()
+			yield* TestClock.adjust(500)
+			yield* play.click(button("Allow"))
+			expect(shell.sent).toEqual([{ _tag: "AnswerPermissionPrompt", id: "cli", answer: "Allow" }])
+		}),
+	))
 
 it("dismisses a permission prompt before it arms and ignores its delayed timer", () =>
 	runPlay(

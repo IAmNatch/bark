@@ -42,7 +42,14 @@ it("cycles the external-app permission for one origin without changing another",
 const boost = emptyBoost(BoostId.make("reading"), "example.org")
 const site = {
 	origin: "https://example.org",
-	permissions: { Camera: "Ask", Microphone: "Ask", Location: "Ask", Notifications: "Ask", Apps: "Ask" },
+	permissions: {
+		Camera: "Ask",
+		Microphone: "Ask",
+		Location: "Ask",
+		Notifications: "Ask",
+		Apps: "Ask",
+		LocalNetwork: "Ask",
+	},
 	muted: false,
 	darkMode: false,
 	darkModeSetting: "Auto",
@@ -166,6 +173,18 @@ it("turns a disabled boost back on when picking a font and reflects the browser 
 				id: boost.id,
 				change: { enabled: false },
 			})
+		}),
+	))
+
+it("lets a site be allowed the local network, as a command line tool's sign-in needs", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mountOverlay
+			yield* shell.state(controls)
+			yield* play.click(button(/^Local network/))
+			expect(shell.sent).toEqual([
+				{ _tag: "SetSitePermission", permission: "LocalNetwork", setting: "Allow" },
+			])
 		}),
 	))
 

@@ -58,6 +58,7 @@ export const permissionsFor = (
 	Location: settingFor(decisions, origin, "Location"),
 	Notifications: settingFor(decisions, origin, "Notifications"),
 	Apps: settingFor(decisions, origin, "Apps"),
+	LocalNetwork: settingFor(decisions, origin, "LocalNetwork"),
 })
 
 /** The decisions with `permission` set to `setting` for `origin`; `Ask` forgets the decision. */

@@ -5,7 +5,7 @@
  */
 import { Schema } from "effect"
 import { ProfileId } from "./profile.ts"
-import { Rect } from "./site.ts"
+import { PermissionPrompt, Rect } from "./site.ts"
 import { Toast } from "./toast.ts"
 
 /**
@@ -41,6 +41,8 @@ export const LittleArc = Schema.Struct({
 	toast: Schema.NullOr(Toast),
 	/** Its "Open in" menu (⇧⌘O) with what is typed in its search, while it is open. */
 	move: Schema.NullOr(Schema.Struct({ search: Schema.String })),
+	/** The permission its page waits on, asked in a prompt over the page, or `null`. */
+	prompt: Schema.NullOr(PermissionPrompt),
 })
 export type LittleArc = typeof LittleArc.Type
 

@@ -65,7 +65,16 @@ describe("permissionsFor", () => {
 			Location: "Ask",
 			Notifications: "Ask",
 			Apps: "Ask",
+			LocalNetwork: "Ask",
 		})
+	})
+
+	it("keeps a decision about the local network for its site", () => {
+		const decisions = withSetting([], SITE, "LocalNetwork", "Allow")
+		expect(decodeDecisions(encodeDecisions(decisions))).toEqual(decisions)
+		expect(permissionsFor(decisions, SITE).LocalNetwork).toBe("Allow")
+		expect(verdictFor(decisions, SITE, ["LocalNetwork"])).toBe("Allow")
+		expect(verdictFor(decisions, "https://other.example", ["LocalNetwork"])).toBe("Ask")
 	})
 
 	it("keeps one site's decisions from another", () => {

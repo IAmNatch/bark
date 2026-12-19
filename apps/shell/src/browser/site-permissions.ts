@@ -1,10 +1,11 @@
 /**
  * Site permissions as the browser has them: what each profile decided for each origin (Settings and the
- * site controls), a site's requests answered at once from that or held for the permission prompt in its
- * tab (`prompts.ts`), the person's answers, and the engine's checks.
+ * site controls), a site's requests answered at once from that or held for the permission prompt where
+ * its page is, a tab or a Little Arc (`prompts.ts`), the person's answers, and the engine's checks.
  */
 import type { Page, PermissionRequest } from "@bark/engine"
 import type {
+	LittleArcId,
 	PermissionPrompt,
 	PermissionSetting,
 	PromptAnswer,
@@ -13,7 +14,7 @@ import type {
 	TabId,
 } from "@bark/protocol"
 import { Effect, Match } from "effect"
-import { live, type OpenTab, type Profile } from "../browser-model.ts"
+import { type LittleArcWindow, live, type OpenTab, type Profile } from "../browser-model.ts"
 import {
 	appNameOf,
 	appSchemeOf,
@@ -27,11 +28,21 @@ import {
 import { makePrompts } from "../prompts.ts"
 import type { CommandHandlers } from "./commands.ts"
 
+/** A Little Arc as a place a prompt asks in, kept apart from tab ids, which are numbered the same way. */
+type LittlePlace = `little:${LittleArcId}`
+/** Where a page that asks is, whose prompt asks it: a tab, or a Little Arc. */
+type Place = TabId | LittlePlace
+
+const littlePlace = (id: LittleArcId): LittlePlace => `little:${id}`
+const isLittle = (place: Place): place is LittlePlace => place.startsWith("little:")
+
 export interface SitePermissionsOptions {
 	/** The profile on screen. */
 	readonly profile: () => Profile
 	readonly tabs: ReadonlyMap<TabId, OpenTab>
 	readonly tabIdOf: (contents: Page) => TabId | undefined
+	/** The Little Arcs open now, each of which prompts over its own page. */
+	readonly littleArcs: ReadonlyMap<LittleArcId, LittleArcWindow>
 	/** The tab on screen, which shows its prompt. */
 	readonly shownTab: () => OpenTab | undefined
 	readonly active: () => Page | undefined
@@ -42,32 +53,78 @@ export interface SitePermissionsOptions {
 	readonly save: (owner: Profile, next: ReadonlyArray<Decision>) => void
 	/** Shows the prompt the tab on screen waits on, or closes it (`syncPrompt` in `browser.ts`). */
 	readonly syncPrompt: () => void
+	/** Shows each Little Arc's prompt while it waits on one, and takes it away once it does not. */
+	readonly syncLittlePrompts: () => void
 	readonly publish: () => void
 }
 
 export const makeSitePermissions = (options: SitePermissionsOptions) => {
-	const { tabs, syncPrompt } = options
-	const prompts = makePrompts()
+	const { tabs, littleArcs } = options
+	const prompts = makePrompts<Place>()
 
-	/** What the page in the tab was allowed once, for `verdictFor` and `undecided`. */
+	/** Where `contents` is: its tab, or the Little Arc it is the page of. */
+	const placeOf = (contents: Page): Place | undefined => {
+		const tab = options.tabIdOf(contents)
+		if (tab !== undefined) return tab
+		const little = [...littleArcs.values()].find((each) => each.view.page === contents)
+		return little === undefined ? undefined : littlePlace(little.id)
+	}
+
+	/** The tab or Little Arc a place names, while it is still open. */
+	const at = (place: Place) =>
+		isLittle(place)
+			? { little: [...littleArcs.values()].find((each) => littlePlace(each.id) === place) }
+			: { open: tabs.get(place) }
+
+	/** The page at a place, while it is there. */
+	const pageAt = (place: Place): Page | undefined => {
+		const { little, open } = at(place)
+		if (little !== undefined) return little.view.page.isDestroyed() ? undefined : little.view.page
+		return open === undefined ? undefined : live(open)
+	}
+
+	/** The profile whose decisions answer a place's requests: its tab's, or its Little Arc's. */
+	const ownerAt = (place: Place): Profile | undefined => {
+		const { little, open } = at(place)
+		return little?.owner ?? open?.profile
+	}
+
+	/** Shows the prompts that are waiting where they can be answered, and takes away those that are not. */
+	const syncPrompts = () => {
+		options.syncPrompt()
+		options.syncLittlePrompts()
+	}
+
+	/** What the page at the place was allowed once, for `verdictFor` and `undecided`. */
 	const grantedOnceIn =
-		(tab: TabId | undefined, origin: string | null) =>
+		(place: Place | undefined, origin: string | null) =>
 		(permission: SitePermission): boolean =>
-			tab !== undefined && origin !== null && prompts.grantedOnce(tab, origin, permission)
+			place !== undefined && origin !== null && prompts.grantedOnce(place, origin, permission)
+
+	/** What the place's first request still asks, for its prompt; `null` when it waits for nothing. */
+	const promptAt = (place: Place, owner: Profile): PermissionPrompt | null => {
+		const request = prompts.first(place)
+		if (request === undefined) return null
+		const { id, origin, embedder, link } = request
+		const permissions = undecided(
+			owner.decisions,
+			origin,
+			request.permissions,
+			grantedOnceIn(place, origin),
+		)
+		return { id, origin, embedder, permissions, link }
+	}
 
 	/** What the shown tab's first request still asks, for the prompt; `null` when it waits for nothing. */
 	const shown = (): PermissionPrompt | null => {
 		const tab = options.shownTab()
-		const request = tab === undefined ? undefined : prompts.first(tab.id)
-		if (request === undefined) return null
-		const { id, origin, embedder, link } = request
-		const permissions = undecided(
-			options.profile().decisions,
-			origin,
-			request.permissions,
-			grantedOnceIn(request.tab, origin),
-		)
-		return { id, origin, embedder, permissions, link }
+		return tab === undefined ? null : promptAt(tab.id, options.profile())
+	}
+
+	/** What the Little Arc's first request still asks, for the prompt over its page; `null` for none. */
+	const shownIn = (id: LittleArcId): PermissionPrompt | null => {
+		const little = littleArcs.get(id)
+		return little === undefined ? null : promptAt(littlePlace(id), little.owner)
 	}
 
 	/**
@@ -76,14 +133,14 @@ export const makeSitePermissions = (options: SitePermissionsOptions) => {
 	 */
 	const settle = () => {
 		prompts.settle((request) => {
-			const owner = tabs.get(request.tab)?.profile
+			const owner = ownerAt(request.place)
 			if (owner === undefined) return false
 			return Match.value(
 				verdictFor(
 					owner.decisions,
 					request.origin,
 					request.permissions,
-					grantedOnceIn(request.tab, request.origin),
+					grantedOnceIn(request.place, request.origin),
 				),
 			).pipe(
 				Match.when("Allow", () => true),
@@ -92,7 +149,7 @@ export const makeSitePermissions = (options: SitePermissionsOptions) => {
 				Match.exhaustive,
 			)
 		})
-		syncPrompt()
+		syncPrompts()
 	}
 
 	const save = (next: ReadonlyArray<Decision>, owner = options.profile()) => {
@@ -104,17 +161,18 @@ export const makeSitePermissions = (options: SitePermissionsOptions) => {
 		options.publish()
 	}
 
-	/** Whether the tab's page, or a frame still in it, is on `origin`: who asked is still there to answer. */
-	const onPage = (tab: TabId, origin: string) => {
-		const open = tabs.get(tab)
-		const contents = open === undefined ? undefined : live(open)
+	/** Whether the place's page, or a frame still in it, is on `origin`: who asked is still there to answer. */
+	const onPage = (place: Place, origin: string) => {
+		const contents = pageAt(place)
 		return contents !== undefined && contents.frames().some((frame) => originOf(frame.url()) === origin)
 	}
 
-	/** Refuses the tab's requests from frames that have left the page (removed, or gone elsewhere). */
-	const dropLeftFrames = (tab: TabId) => {
-		prompts.settle((request) => (request.tab === tab && !onPage(tab, request.origin) ? false : undefined))
-		syncPrompt()
+	/** Refuses the place's requests from frames that have left the page (removed, or gone elsewhere). */
+	const dropLeftFrames = (place: Place) => {
+		prompts.settle((request) =>
+			request.place === place && !onPage(place, request.origin) ? false : undefined,
+		)
+		syncPrompts()
 	}
 
 	/**
@@ -123,17 +181,17 @@ export const makeSitePermissions = (options: SitePermissionsOptions) => {
 	 */
 	const answer = (id: PromptId, given: PromptAnswer) => {
 		const request = prompts.get(id)
-		const owner = request === undefined ? undefined : tabs.get(request.tab)?.profile
+		const owner = request === undefined ? undefined : ownerAt(request.place)
 		if (request === undefined || owner === undefined) return
-		const { tab, origin } = request
+		const { place, origin } = request
 		// A frame that left the page meanwhile is not given anything, least of all for good.
-		if (!onPage(tab, origin)) return dropLeftFrames(tab)
-		const asking = undecided(owner.decisions, origin, request.permissions, grantedOnceIn(tab, origin))
+		if (!onPage(place, origin)) return dropLeftFrames(place)
+		const asking = undecided(owner.decisions, origin, request.permissions, grantedOnceIn(place, origin))
 		Match.value(given).pipe(
 			Match.whenOr("Allow", "Block", (setting) =>
 				save(withAnswer(owner.decisions, origin, asking, setting), owner),
 			),
-			Match.when("AllowOnce", () => prompts.grantOnce(tab, origin, asking)),
+			Match.when("AllowOnce", () => prompts.grantOnce(place, origin, asking)),
 			Match.when("Dismiss", () => prompts.dismiss(id)),
 			Match.exhaustive,
 		)
@@ -149,40 +207,40 @@ export const makeSitePermissions = (options: SitePermissionsOptions) => {
 		const scheme = appSchemeOf(external?.url)
 		if (permissions.includes("Apps") && scheme === null) return respond(false)
 		const link = scheme === null ? null : { scheme, app: appNameOf(external?.app ?? "") }
-		const tab = options.tabIdOf(contents)
+		const place = placeOf(contents)
 		const origin = originOf(requestingUrl)
-		const verdict = verdictFor(owner.decisions, origin, permissions, grantedOnceIn(tab, origin))
+		const verdict = verdictFor(owner.decisions, origin, permissions, grantedOnceIn(place, origin))
 		// Asked again for what this page was refused by a dismissed prompt, it is refused without asking.
 		const dismissed =
-			tab !== undefined &&
+			place !== undefined &&
 			origin !== null &&
-			undecided(owner.decisions, origin, permissions, grantedOnceIn(tab, origin)).every((permission) =>
-				prompts.dismissed(tab, origin, permission),
+			undecided(owner.decisions, origin, permissions, grantedOnceIn(place, origin)).every(
+				(permission) => prompts.dismissed(place, origin, permission),
 			)
 		const immediate = Match.value(verdict).pipe(
 			Match.when("Allow", () => true),
 			Match.when("Block", () => false),
-			// Without a tab to prompt in, or an origin to remember, there is nobody to ask.
+			// Without a tab or Little Arc to prompt in, or an origin to remember, there is nobody to ask.
 			Match.when("Ask", () =>
-				tab === undefined || origin === null || dismissed || options.tearingDown()
+				place === undefined || origin === null || dismissed || options.tearingDown()
 					? false
 					: undefined,
 			),
 			Match.exhaustive,
 		)
-		if (immediate !== undefined || tab === undefined || origin === null)
+		if (immediate !== undefined || place === undefined || origin === null)
 			return respond(immediate === true)
 		const page = originOf(contents.url())
 		const embedder = !mainFrame && page !== origin ? page : null
-		prompts.add({ tab, origin, embedder, permissions, link }, respond)
-		syncPrompt()
+		prompts.add({ place, origin, embedder, permissions, link }, respond)
+		syncPrompts()
 	}
 
 	/**
 	 * A site, or a frame in it, asked for permissions. Blocked or allowed, it has its answer at once;
-	 * otherwise it waits for the prompt in its tab, shown when the tab is. Only a tab can show a prompt
-	 * and only an origin can be remembered, so a page that is neither (a popup window, a `file:` page) is
-	 * refused what is still Ask.
+	 * otherwise it waits for the prompt where its page is: in its tab, shown when the tab is, or over a
+	 * Little Arc's page. Only a tab or a Little Arc can show a prompt and only an origin can be remembered,
+	 * so a page that is neither (a popup window, a `file:` page) is refused what is still Ask.
 	 */
 	const request = (owner: Profile, asked: PermissionRequest) =>
 		Effect.callback<boolean>((resume) => {
@@ -206,8 +264,8 @@ export const makeSitePermissions = (options: SitePermissionsOptions) => {
 		},
 	) => {
 		const origin = originOf(requestingOrigin)
-		const tab = page === undefined ? undefined : options.tabIdOf(page)
-		return verdictFor(owner.decisions, origin, permissions, grantedOnceIn(tab, origin)) === "Allow"
+		const place = page === undefined ? undefined : placeOf(page)
+		return verdictFor(owner.decisions, origin, permissions, grantedOnceIn(place, origin)) === "Allow"
 	}
 
 	/** Sets the permission for the site of `contents`, the active tab's unless said, in its profile. */
@@ -218,9 +276,9 @@ export const makeSitePermissions = (options: SitePermissionsOptions) => {
 		save(withSetting(owner.decisions, origin, permission, setting), owner)
 	}
 
-	/** Escape in the tab's page while its prompt shows: dismisses the prompt; whether there was one. */
-	const dismissShown = (tab: TabId) => {
-		const first = prompts.first(tab)
+	/** Escape in the page while its prompt shows: dismisses the prompt; whether there was one. */
+	const dismissShown = (place: Place) => {
+		const first = prompts.first(place)
 		if (first === undefined) return false
 		answer(first.id, "Dismiss")
 		return true
@@ -234,16 +292,36 @@ export const makeSitePermissions = (options: SitePermissionsOptions) => {
 	return {
 		/** Whether the tab has a request waiting on its prompt. */
 		waiting: (tab: TabId) => prompts.first(tab) !== undefined,
+		/** Whether the Little Arc has a request waiting on the prompt over its page. */
+		waitingIn: (id: LittleArcId) => prompts.first(littlePlace(id)) !== undefined,
 		/** The tab's page went (it closed, slept or navigated): its requests are refused, its grants end. */
-		forget: prompts.forget,
+		forget: (tab: TabId) => prompts.forget(tab),
+		/** The Little Arc's page went (it closed or navigated): its requests are refused, its grants end. */
+		forgetIn: (id: LittleArcId) => {
+			prompts.forget(littlePlace(id))
+			syncPrompts()
+		},
+		/**
+		 * The Little Arc's page became the tab's, as it is (Open in Bark): what it waits on is asked in the
+		 * tab now, and what it was allowed once or refused stays with it.
+		 */
+		moveToTab: (id: LittleArcId, tab: TabId) => {
+			prompts.move(littlePlace(id), tab)
+			syncPrompts()
+		},
 		shown,
+		shownIn,
 		save,
 		settle,
-		dropLeftFrames,
+		dropLeftFrames: (tab: TabId) => dropLeftFrames(tab),
+		/** A frame left the Little Arc's page: what it asked is refused. */
+		dropLeftFramesIn: (id: LittleArcId) => dropLeftFrames(littlePlace(id)),
 		request,
 		check,
 		set,
-		dismissShown,
+		dismissShown: (tab: TabId) => dismissShown(tab),
+		/** Escape in the Little Arc's page while its prompt shows; whether there was one. */
+		dismissShownIn: (id: LittleArcId) => dismissShown(littlePlace(id)),
 		commands,
 	}
 }

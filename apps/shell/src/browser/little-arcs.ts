@@ -31,6 +31,7 @@ import {
 	littleMoveRows,
 	pageTopOf,
 	type ProfileId,
+	type TabId,
 	type TabZone,
 	type ToastKind,
 } from "@bark/protocol"
@@ -106,7 +107,25 @@ export interface LittleArcsOptions {
 	readonly addressBar: () => AddressBarPlace
 	/** The id of the next toast, the main window's or a Little Arc's. */
 	readonly nextToastId: () => number
+	/** Whether the Little Arc's page waits on a permission prompt (`site-permissions.ts`). */
+	readonly promptWaiting: (id: LittleArcId) => boolean
+	/** The Little Arc's page went (it navigated, or the window closed): what it waits on is refused. */
+	readonly promptsLeft: (id: LittleArcId) => void
+	/** The Little Arc's page became the tab's: what it waits on is asked in the tab. */
+	readonly promptsMoved: (id: LittleArcId, tab: TabId) => void
+	/** Escape in the Little Arc's page: dismisses the prompt over it; whether there was one. */
+	readonly promptDismissed: (id: LittleArcId) => boolean
+	/** A frame left the Little Arc's page: what it asked is refused. */
+	readonly framesLeft: (id: LittleArcId) => void
 }
+
+/** Where a Little Arc's permission prompt is laid: over the page, the whole width under the toolbar. */
+const littlePromptBounds = (width: number, height: number) => ({
+	x: 0,
+	y: LITTLE_ARC_TOOLBAR_HEIGHT,
+	width,
+	height: Math.max(0, height - LITTLE_ARC_TOOLBAR_HEIGHT),
+})
 
 export const makeLittleArcs = (options: LittleArcsOptions) => {
 	const {
@@ -138,6 +157,11 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 		tabLeft,
 		addressBar,
 		nextToastId,
+		promptWaiting,
+		promptsLeft,
+		promptsMoved,
+		promptDismissed,
+		framesLeft,
 	} = options
 	const littleArcs = new Map<LittleArcId, LittleArcWindow>()
 	let lastLittleArcId = 0
@@ -197,6 +221,7 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 			if (current() && little.growth === undefined)
 				view.setBounds(littleArcPageBounds(width, height, LITTLE_ARC_TOOLBAR_HEIGHT))
 			placeLittleMove(little)
+			little.prompt?.setBounds(littlePromptBounds(width, height))
 		}
 		place()
 		littleWindow.onResize(place)
@@ -224,6 +249,9 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 									little.toastWait?.interruptUnsafe()
 									little.growth?.interruptUnsafe()
 									little.menu?.page.close()
+									little.prompt?.page.close()
+									// Moved into the main window, its requests went with the page to the tab.
+									if (current()) promptsLeft(id)
 									// Moved into the main window, the page lives on as a tab; only the toolbar goes.
 									if (current()) {
 										littleArcs.delete(id)
@@ -297,6 +325,9 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 				openFromLittle(target, disposition !== "BackgroundTab")
 				return "Deny"
 			},
+			// As in a tab, Escape in the page dismisses the prompt over it.
+			keyDown: (key) =>
+				key === "Escape" && current() && little.prompting === true && promptDismissed(id),
 		})
 		// Moved into the main window, the page is the tab's to hear (`attach`).
 		const watcher = watch(contents, (event) =>
@@ -309,9 +340,17 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 						TitleChanged: publish,
 						Navigated: () => {
 							little.lastUsed = clock.currentTimeMillisUnsafe()
+							// What the last page asked is not this one's to answer.
+							promptsLeft(id)
 							publish()
 						},
 						NavigatedInPage: publish,
+						// What a frame that left the page asked is not answered.
+						FrameNavigated: ({ mainFrame }) => {
+							if (!mainFrame) framesLeft(id)
+						},
+						// The page that asked is gone: its requests are refused, its grants end.
+						RendererGone: () => promptsLeft(id),
 						FaviconsChanged: ({ favicons }) => {
 							little.favicon = favicons[0] ?? null
 							publish()
@@ -382,6 +421,37 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 		publish()
 	}
 
+	/**
+	 * Lays each Little Arc's permission prompt over its page while the page waits on one, as the main
+	 * window's hangs from its address bar, and takes it away once the page waits on nothing. The prompt's
+	 * view covers the page, under the toolbar, so a press on the page outside its card dismisses it, as in
+	 * the main window, and the toolbar's buttons still work; the page keeps the keyboard (Escape dismisses).
+	 * A Little Arc growing into the main window shows none: its page's requests go to the tab it becomes.
+	 */
+	const syncLittlePrompts = () => {
+		if (tearingDown()) return
+		for (const little of littleArcs.values()) {
+			if (little.window.isDestroyed()) continue
+			const waiting = little.growth === undefined && promptWaiting(little.id)
+			if (waiting === (little.prompting === true)) continue
+			little.prompting = waiting
+			if (!waiting) {
+				if (little.prompt !== undefined) little.window.removeView(little.prompt)
+				continue
+			}
+			// The menu would sit over the prompt, which is what the page waits on.
+			showLittleMove(little.id, false)
+			if (little.prompt === undefined) {
+				little.prompt = uiHost.createUiView("littlePrompt")
+				uiHost.loadUi(little.prompt, { view: "little-prompt", id: little.id })
+			}
+			little.window.addView(little.prompt)
+			const { width, height } = little.window.contentSize()
+			little.prompt.setBounds(littlePromptBounds(width, height))
+		}
+		publish()
+	}
+
 	const searchLittleMove = (id: LittleArcId, search: string) => {
 		const little = littleArcs.get(id)
 		if (little?.move == null) return
@@ -436,6 +506,11 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 			return moveLittleArcIntoWindow(little)
 		const from = little.window.contentBounds()
 		const gone = () => tearingDown() || littleArcs.get(id) !== little || little.view.page.isDestroyed()
+		// The prompt goes as the Little Arc grows; the tab asks what the page still waits on.
+		const grows = (growth: Fiber.Fiber<void>) => {
+			little.growth = growth
+			syncLittlePrompts()
+		}
 		const grow = (progress: number) => {
 			// Closed meanwhile (`Closed` interrupts it too), or the browser is going: the frames stop.
 			if (gone()) return little.growth?.interruptUnsafe()
@@ -451,12 +526,14 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 			little.window.setContentBounds(bounds)
 			little.view.setBounds(page)
 		}
-		little.growth = runFork(
-			frames(LITTLE_ARC_GROW_MS, grow).pipe(
-				Effect.andThen(
-					Effect.sync(() => {
-						if (!gone()) moveLittleArcIntoWindow(little)
-					}),
+		grows(
+			runFork(
+				frames(LITTLE_ARC_GROW_MS, grow).pipe(
+					Effect.andThen(
+						Effect.sync(() => {
+							if (!gone()) moveLittleArcIntoWindow(little)
+						}),
+					),
 				),
 			),
 		)
@@ -478,6 +555,10 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 			favicon: little.favicon,
 		})
 		attach(open, little.view)
+		// What the page waits on is asked in the tab now, which is shown.
+		if (little.prompt !== undefined) little.window.removeView(little.prompt)
+		little.prompting = false
+		promptsMoved(little.id, open.id)
 		select(open.id)
 		window.show()
 		window.focus()
@@ -531,6 +612,7 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 		openLittleArc,
 		littleMoveProfiles,
 		showLittleMove,
+		syncLittlePrompts,
 		searchLittleMove,
 		moveLittleArc,
 		openLittleArcInWindow,
