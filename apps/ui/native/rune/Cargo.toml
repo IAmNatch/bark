@@ -5,6 +5,8 @@ version = "0.1.0"
 publish = false
 
 [dependencies]
+# The experimental native player stays out of normal and shipping builds.
+tessera-slice = { git = "https://github.com/MapleTechLabs/tessera", rev = "c677b30805200b0210e651060cf0a0d036778ea4", optional = true }
 base64 = "0.22"
 rune = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e", default-features = false, features = [
 	"accessibility",
@@ -45,6 +47,7 @@ chromium = ["dep:bark-chromium"]
 # replayed with no window, for the tests, the smoke run's input and the benchmark. A development build
 # has them (`apps/shell/scripts/rune.ts`); `bun run build`, which the app Bark ships is packed from, not.
 offscreen = []
+settings-player = ["offscreen", "dep:tessera-slice"]
 windows-bootstrap = ["chromium", "bark-chromium/windows-bootstrap"]
 
 [patch.crates-io]

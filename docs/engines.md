@@ -620,6 +620,44 @@ bun apps/ui/src/rune/gestures.ts
 The gesture replay runs native layout and hit testing offscreen. The default tests send events to
 Rune controls by ID. They do not measure display timing or verify macOS event delivery.
 
+#### Trying the Tessera player in Settings
+
+`BARK_SETTINGS_PLAYER=1` opts a development build into the pilot. The launcher enables the Rust
+feature and the document bindings together. Shipping builds omit both. The linked
+[Settings sheets](../apps/ui/scripts/settings-player.ts) use the experimental helpers from the installed
+Tessera checkout. The Rust player is pinned separately in [Cargo.toml](../apps/ui/native/rune/Cargo.toml)
+until the player and helpers have a common release.
+
+Bark still owns the screen, actions, accessibility and palette. The
+[Rune adapter](../apps/ui/native/rune/src/settings_player.rs) follows the selected row's measured bounds,
+springs the gradient tiles on hover and selection, and moves each switch knob inside its track. The
+indicator and knobs use Rune live bindings. A rotating tile still needs a view update per sample.
+The regular paint attributes stay in the document so the stock renderer can replay the same input.
+This is a test of the host boundary. It retains the original recipes, including their fallback geometry.
+
+From the repository root on macOS, record both window sizes and replay one headlessly. The fixture
+clicks Show search suggestions, checks the command, publishes the updated preference and visits
+Profiles, General and Appearance. The times in the patch stream are virtual seconds.
+Use 120 Hz for the comparison so each frame matches Rune’s first animation step after idle.
+The video option needs ffmpeg on the path.
+
+```sh
+out=$(mktemp -d)
+BARK_SETTINGS_REPLAY="$out" bun run test:rune rune/Settings.test.ts -t "binds the Settings player"
+BARK_CHROMIUM=0 BARK_SETTINGS_PLAYER=1 bun run dev:rune --build-only
+BARK_HEADLESS=1 apps/shell/dist/rune/release/bark-rune --fixture --size 1440x900 --scale 1 \
+  --fps 120 --frames 432 --video "$out/player.mp4" < "$out/1440x900.patch"
+```
+
+For compact navigation, use `640x720` for both the size and the patch file, with a different output
+filename. To compare the stock host, rebuild with `BARK_SETTINGS_PLAYER=0` and replay the same file.
+For the native regression tests, run the following command.
+
+```sh
+cargo test --locked --target-dir apps/shell/dist/rune --manifest-path apps/ui/native/rune/Cargo.toml \
+  --no-default-features --features settings-player settings_player
+```
+
 #### Native integration
 
 - `bun run test:rune:native` runs headless (see [Headless runs](../README.md#headless-runs)): its window is

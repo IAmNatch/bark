@@ -1155,6 +1155,10 @@ impl Tree {
                     .thumb_hover(ink.alpha(0.5)),
             );
         }
+        #[cfg(feature = "settings-player")]
+        if attr("settingsPlayer").is_some() {
+            el = self.settings.borrow().paint(self, item, el);
+        }
         // The card a drag carries is drawn over the window, on the pointer, not where it sits.
         if class(cls::DRAG_GHOST) {
             return self.carried(el, item, id, env.reduced_motion);
@@ -1178,6 +1182,8 @@ pub(crate) fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
         field: caret.map(|(id, _)| id),
         scale: cx.env().scale,
     });
+    #[cfg(feature = "settings-player")]
+    tree.settings.borrow_mut().sample(tree, cx);
     tree.targets.borrow_mut().clear();
     tree.floats.borrow_mut().clear();
     if let Some(root) = tree.nodes.get(&0) {

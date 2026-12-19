@@ -2,6 +2,16 @@ use std::{env, process::Command};
 
 fn main() {
     let dir = env::var("OUT_DIR").unwrap();
+    if cfg!(feature = "settings-player") {
+        let sheet = "../../scripts/settings-player.ts";
+        println!("cargo:rerun-if-changed={sheet}");
+        println!("cargo:rerun-if-changed=../../node_modules/@mapletechlabs/tessera/prototype/app/skin.ts");
+        let status = Command::new("bun")
+            .args([sheet, &dir])
+            .status()
+            .expect("link Settings sheets");
+        assert!(status.success());
+    }
     let assets = "../../src/glyphs";
     println!("cargo:rerun-if-changed={assets}");
     let mut glyphs = std::collections::BTreeMap::new();

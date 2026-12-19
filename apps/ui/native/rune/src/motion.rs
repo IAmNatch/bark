@@ -554,6 +554,8 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
     if let Some(next) = tree.bobbing.values().copied().reduce(f64::min) {
         tx.wake_after(std::time::Duration::from_secs_f64((next - now).max(0.)));
     }
+    #[cfg(feature = "settings-player")]
+    let redraw_settings = tree.settings.get_mut().poll(now, tree.hot, tx);
     let turns = due > 0 || ended;
     match tree.moving.take() {
         Some(Pace::Glides) => {
@@ -589,6 +591,8 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
             tx.color_motion(Spring::NONE)
         }
         None if keyed => tx.instant(),
+        #[cfg(feature = "settings-player")]
+        None if redraw_settings => return true,
         None => return revealed,
     }
     // What is left was drawn anew this frame, turned back: it goes round on the next.

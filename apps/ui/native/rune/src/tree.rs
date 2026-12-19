@@ -13,6 +13,8 @@ pub(crate) struct Tree {
     pub(crate) intro: Option<intro::Scene>,
     pub(crate) probe: Option<(String, bool)>,
     pub(crate) nodes: HashMap<Id, Item>,
+    #[cfg(feature = "settings-player")]
+    pub(crate) settings: RefCell<crate::settings_player::Player>,
     pub(crate) click: std::cell::Cell<Option<Id>>,
     pub(crate) patch_ms: std::cell::Cell<f64>,
     pub(crate) images: Option<ImageCache>,
@@ -134,6 +136,8 @@ impl Tree {
     }
 
     pub(crate) fn apply(&mut self, patch: Patch) {
+        #[cfg(feature = "settings-player")]
+        let patch = self.settings.get_mut().bind(patch);
         self.revision += 1;
         for id in patch.drop {
             if self.intro.as_ref().is_some_and(|s| s.id == id) {

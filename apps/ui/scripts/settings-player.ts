@@ -1,0 +1,69 @@
+// Development-only link step. The pinned Tessera repository includes the experimental
+// sheet helpers outside its package exports. Keep them out of Bark's application bundle.
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
+import {
+	box,
+	full,
+	link,
+	spring,
+	style,
+	time,
+	when,
+	type Slot,
+} from "../node_modules/@mapletechlabs/tessera/prototype/app/skin.ts"
+
+// Each instance keeps its own clock across page changes. Rune supplies measured row
+// rectangles and resolves the palette roles against the current window at paint time.
+function sheet(name: string, ...parts: Slot[]) {
+	const { version, slots } = link(parts, {})
+	const program = {
+		version,
+		layouts: [{ minHeight: 0, shortBelow: 0, flags: [] }],
+		palettes: { settings: {} },
+		slots,
+	}
+	const output = process.argv[2]
+	if (!output) throw new Error("Provide the Settings sheet output directory")
+	writeFileSync(join(output, name + ".json"), JSON.stringify(program))
+}
+
+const glide = (ms: number) => time(ms, [0.32, 0.72, 0, 1])
+sheet("nav", {
+	id: "indicator",
+	rules: style({ box: box(0, 0, full, 40), radius: 11, fill: "card", motion: { bounds: glide(230) } }),
+})
+
+const tilt = spring(420, 30)
+const raised = { scale: 1.06, turn: -4 }
+sheet("tile", {
+	id: "tile",
+	rules: style(
+		{ box: box(0, 0, 28, 28), radius: 8, motion: { scale: tilt, turn: tilt } },
+		when(["hover", "!reduce"], raised),
+		when("selected", raised),
+	),
+})
+
+const width = 36
+const height = 21
+const inset = 2
+const knob = height - 2 * inset
+sheet(
+	"switch",
+	{
+		id: "track",
+		rules: style(
+			{ box: box(0, 0, width, height), radius: height / 2, fill: "track" },
+			when("checked", { fill: "brand" }),
+			when("disabled", { opacity: 0.45 }),
+		),
+	},
+	{
+		id: "knob",
+		rules: style(
+			{ box: box(0, 0, knob, knob), radius: knob / 2, fill: "#ffffff", motion: { bounds: glide(200) } },
+			when("checked", { box: box(width - 2 * inset - knob, 0, knob, knob) }),
+		),
+	},
+)
