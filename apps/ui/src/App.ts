@@ -55,6 +55,8 @@ import { silent } from "./overlay-exit.ts"
 import {
 	Dragged,
 	DropSlot,
+	type DropTarget,
+	slotOnPinnedTab,
 	pinnedIndex,
 	pinnedPlaceOf,
 	type PinnedRow,
@@ -353,14 +355,19 @@ const arrangementOf = (browser: BrowserState) =>
 const inZone = (browser: BrowserState | null, zone: TabZone) =>
 	browser === null ? [] : rowsOf(browser.tabs)[zone]
 
-/** The Pinned tree of the profile on screen. */
-const activePinned = (browser: BrowserState | null): ReadonlyArray<PinnedRow> =>
-	browser === null
-		? []
-		: pinnedTree(
-				inZone(browser, "Pinned"),
-				browser.folders.filter((folder) => folder.profile === browser.activeProfileId),
-			)
+// Drag events, the pane and the drop command all use the same tree until the next browser state.
+const pinnedByState = new WeakMap<BrowserState, ReadonlyArray<PinnedRow>>()
+const activePinned = (browser: BrowserState | null): ReadonlyArray<PinnedRow> => {
+	if (!browser) return []
+	const cached = pinnedByState.get(browser)
+	if (cached) return cached
+	const rows = pinnedTree(
+		inZone(browser, "Pinned"),
+		browser.folders.filter((folder) => folder.profile === browser.activeProfileId),
+	)
+	pinnedByState.set(browser, rows)
+	return rows
+}
 
 /**
  * The Today tabs as the sidebar draws them: each group's tabs together where its first one is, and none of a
@@ -495,12 +502,32 @@ const pickedTab = (mode: PickMode) =>
 		},
 	)
 
+// A move changes the indices of every row it passes. Keep indices out of their handlers so those
+// rows can stay mounted unchanged, even if the list moves between dragover and drop.
+const resolveDrop = (model: AppModel, target: DropTarget): DropSlot | undefined => {
+	if (target._tag !== "Row") return target
+	const { id, fraction } = target
+	const browser = model.browser
+	if (!browser) return undefined
+	const tab = browser.tabs.find((each) => each.id === id)
+	if (tab?.zone === "Today") {
+		const index = rowsOf(browser.tabs).Today.indexOf(tab)
+		return DropSlot.cases.Zone.make({ zone: "Today", index: fraction < 0.5 ? index : index + 1 })
+	}
+	if (tab?.zone !== "Pinned") return undefined
+	const place = pinnedPlaceOf(activePinned(browser), id)
+	if (!place) return undefined
+	// Only a single tab dragged within its own profile folds onto another.
+	const folds = model.dragPicks.length < 2 && model.dragFrom === browser.activeProfileId
+	return slotOnPinnedTab(tab, place.folder, place.index, fraction, model.dragging, folds)
+}
+
 /**
  * A dropped tab lands before the tab at `slot.index` in its zone or folder. The shell counts that index
  * among the other children there, so one moved down its own zone or folder lands one earlier. In Pinned
  * a tab dropped on a tab makes a folder of the two, and one dropped on a folder's header goes in first.
  */
-const dropped = AppDef.update("Dropped", ($, { item, slot }) => {
+const dropped = AppDef.update("Dropped", ($, { item, slot: target }) => {
 	const released = releasedEdge($.model, { ...$.model, dragging: null })
 	const ended = {
 		dragging: null,
@@ -513,6 +540,8 @@ const dropped = AppDef.update("Dropped", ($, { item, slot }) => {
 		edge: released.edge,
 	}
 	const cleared = $.evolve(ended).run(...released.commands)
+	const slot = resolveDrop($.model, target)
+	if (!slot) return cleared
 	// A tab sent to move keeps its card where it was let go until the shell answers (`landing`).
 	const landing = item._tag === "Tab" ? { id: item.id, slot, lifted: liftedOf($.model) } : null
 	const sent = (command: ReturnType<typeof send>) =>
@@ -673,10 +702,13 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, offset: number) =>
 	const favorites = allFavorites.filter((tab) => !tab.sharedFrom)
 	const mods = active ? (model.browser?.mods ?? []) : []
 	const folders = (model.browser?.liveFolders ?? []).filter((each) => each.profile === profile.id)
-	const pinnedRows = pinnedTree(
-		pinned,
-		(model.browser?.folders ?? []).filter((each) => each.profile === profile.id),
-	)
+	const pinnedRows =
+		active && model.browser !== null
+			? activePinned(model.browser)
+			: pinnedTree(
+					pinned,
+					(model.browser?.folders ?? []).filter((each) => each.profile === profile.id),
+				)
 	const dragging = active && model.dragging !== null
 	const palette = active && model.browser !== null ? paletteModeOf(model.browser) : null
 	// While ⌘T's bar is open its New Tab row is the open one, and the tab on screen loses its fill.
@@ -686,7 +718,6 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, offset: number) =>
 		activeTabId,
 		shownTabId: profile.activeTabId,
 		dropSlot: active ? model.dropSlot : null,
-		dragging: active ? model.dragging : null,
 		renaming: active ? model.renaming : null,
 		folderName: model.folderName,
 		renamingTab: active ? model.renamingTab : null,
@@ -696,8 +727,6 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, offset: number) =>
 		splits: model.browser?.splits ?? [],
 		picks: active ? model.picks.ids : [],
 		lifted: active ? liftedOf(model) : [],
-		// One tab dragged within its own profile folds onto another; picks, or a tab from elsewhere, land beside.
-		folds: model.dragPicks.length < 2 && model.dragFrom === profile.id,
 		hoveredFolder: active ? model.hoveredFolder : null,
 		openedBehind: active ? (model.browser?.openedBehind ?? null) : null,
 	}
@@ -1187,7 +1216,11 @@ const AppNoDeps = AppDef.make({
 			const dropped = endedSplitDrop(before, state)
 			const pinHover = keptPinHover($.model.pinHover, state)
 			// Picks belong to the profile on screen, and let go of tabs that left its list (`picks.ts`).
-			const picks = sameProfile(before, state) ? keptPicks($.model.picks, pickOrder(state)) : NO_PICKS
+			const sameSpace = before !== null && sameProfile(before, state)
+			const picks =
+				$.model.picks.ids.length > 0 && sameSpace
+					? keptPicks($.model.picks, pickOrder(state))
+					: NO_PICKS
 			// Shown beside the page, nothing floats; and a menu or a name typed in the floating sidebar that is
 			// over lets it go, if the pointer went away meanwhile.
 			const after = {
@@ -1205,12 +1238,8 @@ const AppNoDeps = AppDef.make({
 			const left = blurred ? edgeStepped({ ...after, edge: released.edge }, { _tag: "Blurred" }) : null
 			const edge = left?.edge ?? released.edge
 			// A dropped tab's card goes once the tabs are arranged anew, as its row or tile comes in to fly from it.
-			const landing =
-				before !== null &&
-				sameProfile(before, state) &&
-				arrangementOf(before) === arrangementOf(state)
-					? $.model.landing
-					: null
+			const moved = sameSpace && arrangementOf(before) !== arrangementOf(state)
+			const landing = sameSpace && !moved ? $.model.landing : null
 			const browsing = dropped
 				? $.evolve({
 						landing,
@@ -1229,12 +1258,7 @@ const AppNoDeps = AppDef.make({
 				: $.evolve({ browser: state, selecting, pinHover, picks, edge, landing })
 			const evolved = browsing.run(...released.commands, ...(left?.commands ?? []))
 			// Rows rearranged in the profile on screen glide to their places.
-			const arranged =
-				before !== null &&
-				sameProfile(before, state) &&
-				arrangementOf(before) !== arrangementOf(state)
-					? evolved.viewTransition(["tabs"])
-					: evolved
+			const arranged = moved ? evolved.viewTransition(["tabs"]) : evolved
 			// A tab chosen to rename (Rename Tab…, or a double-click), or a new folder or one chosen to rename:
 			// its name is selected, to type over.
 			const renamedTab = Match.value(
@@ -1609,7 +1633,9 @@ const AppNoDeps = AppDef.make({
 		},
 		// Anywhere else in the sidebar, the edge and the profile icons let go. Each new place a drag would drop
 		// at ticks, as Arc's does; the first, where the drag began, does not.
-		DraggedOver: ($, { slot }) => {
+		DraggedOver: ($, { slot: target }) => {
+			const slot = resolveDrop($.model, target)
+			if (!slot) return $.model
 			const same = sameSlot($.model.dropSlot, slot)
 			if (same && $.model.edgeHold === null && $.model.dropProfile === null) return $.model
 			const next = $.evolve({ dropSlot: slot, edgeHold: null, dropProfile: null })

@@ -20,12 +20,16 @@ export const pinnedTree = (
 	const tabsIn = new Map<FolderId | null, Array<Tab>>()
 	for (const tab of pinned) {
 		const parent = parentOf(tab.folder)
-		tabsIn.set(parent, [...(tabsIn.get(parent) ?? []), tab])
+		const siblings = tabsIn.get(parent)
+		if (siblings) siblings.push(tab)
+		else tabsIn.set(parent, [tab])
 	}
 	const foldersIn = new Map<FolderId | null, Array<PinnedFolder>>()
 	for (const folder of folders) {
 		const parent = parentOf(folder.parent)
-		foldersIn.set(parent, [...(foldersIn.get(parent) ?? []), folder])
+		const siblings = foldersIn.get(parent)
+		if (siblings) siblings.push(folder)
+		else foldersIn.set(parent, [folder])
 	}
 	const seen = new Set<FolderId>()
 	const build = (parent: FolderId | null): Array<PinnedRow> => {
@@ -71,6 +75,13 @@ export const DropSlot = Schema.TaggedUnion({
 	Into: { folder: FolderId },
 })
 export type DropSlot = typeof DropSlot.Type
+
+/** A cached row reports where it was hit. The update looks up its current place among its siblings. */
+export const DropTarget = Schema.Union([
+	DropSlot,
+	Schema.TaggedStruct("Row", { id: TabId, fraction: Schema.Finite }),
+])
+export type DropTarget = typeof DropTarget.Type
 
 /** What is being dragged around the sidebar. */
 export const Dragged = Schema.TaggedUnion({

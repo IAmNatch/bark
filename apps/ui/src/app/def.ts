@@ -20,7 +20,7 @@ import {
 import { Component, Renderer, UiSchema } from "@effect/ui"
 import { UI } from "@mapletechlabs/tessera"
 import { Schema } from "effect"
-import { Dragged, DropSlot } from "../pinned.ts"
+import { Dragged, DropSlot, DropTarget } from "../pinned.ts"
 
 /** The drag type a Pinned folder carries while it is dragged. */
 export const FOLDER_DRAG = "application/x-bark-folder"
@@ -116,8 +116,8 @@ export const AppMessage = UiSchema.TaggedEnum({
 	StartedDraggingTab: { id: TabId },
 	StartedDraggingFolder: { id: FolderId },
 	EndedDragging: {},
-	DraggedOver: { slot: DropSlot },
-	Dropped: { item: Dragged, slot: DropSlot },
+	DraggedOver: { slot: DropTarget },
+	Dropped: { item: Dragged, slot: DropTarget },
 	ClickedFolderHeader: { id: FolderId },
 	RightClickedFolder: { id: FolderId, x: Schema.Finite, y: Schema.Finite },
 	DoubleClickedFolderName: { id: FolderId },
