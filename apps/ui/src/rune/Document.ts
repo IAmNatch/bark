@@ -9,6 +9,7 @@ import { LittleArc } from "../LittleArc.ts"
 import { LittleMoveMenu } from "../LittleMoveMenu.ts"
 import { ModWindow } from "../ModWindow.ts"
 import { Overlay } from "../Overlay.ts"
+import { PermissionPrompt } from "../PermissionPrompt.ts"
 import { bridgeFrom, ShellBridge, type DocumentChannels } from "../ShellBridge.ts"
 import { runeHost, type Patch } from "./Host.ts"
 import { encodeLine, type DocumentControlAction } from "./Wire.ts"
@@ -242,7 +243,7 @@ export function runeDocument(
 									: undefined,
 						)
 				} else if (measure && state === null) control("measure", view ?? "")
-				if (view === "little" || view === "little-menu") {
+				if (view === "little" || view === "little-menu" || view === "little-prompt") {
 					const profile = next.littleArcs.find((a) => a.id === name)?.profile
 					const owner = next.profiles.find((p) => p.id === profile)
 					state = owner ? { ...next, themeId: owner.themeId } : next
@@ -254,6 +255,8 @@ export function runeDocument(
 					yield* Renderer.mount(LittleArc, { id: LittleArcId.make(name) }, host.root)
 				else if (view === "little-menu")
 					yield* Renderer.mount(LittleMoveMenu, { id: LittleArcId.make(name) }, host.root)
+				else if (view === "little-prompt")
+					yield* Renderer.mount(PermissionPrompt, { littleArc: LittleArcId.make(name) }, host.root)
 				else if (view === "mod")
 					yield* Renderer.mount(ModWindow, { id: name, command: query.command ?? "" }, host.root)
 				else if (view === "overlay")

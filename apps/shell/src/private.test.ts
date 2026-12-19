@@ -157,6 +157,7 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 			canGoForward: false,
 			toast: null,
 			move: null,
+			prompt: null,
 		},
 	],
 	defaultBrowser: true,

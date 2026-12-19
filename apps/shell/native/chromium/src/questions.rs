@@ -75,11 +75,17 @@ pub(crate) fn answer(answered: &command::Answer, id: i64) {
                 callback.cancel()
             }
         }
-        (Some(Allowing::Permission), Question::Prompt(callback, _)) => callback.cont(if allowed {
-            PermissionRequestResult::ACCEPT
-        } else {
-            PermissionRequestResult::DENY
-        }),
+        (Some(Allowing::Permission), Question::Prompt(callback, _, context)) => {
+            callback.cont(if allowed {
+                PermissionRequestResult::ACCEPT
+            } else {
+                PermissionRequestResult::DENY
+            });
+            // The answer is Bark's to keep: Chromium is to ask again next time.
+            if let Some(context) = context {
+                forget_chromium_answers(&context);
+            }
+        }
         (Some(Allowing::External), Question::External(url)) => {
             #[cfg(not(target_os = "macos"))]
             if allowed && app_for(&url).is_some() {
@@ -128,7 +134,12 @@ pub(crate) fn forget_questions(id: i64) {
             Question::SignIn(callback) => callback.cancel(),
             Question::Trust(callback) => callback.cancel(),
             Question::Media(callback, _) => callback.cancel(),
-            Question::Prompt(callback, _) => callback.cont(PermissionRequestResult::DENY),
+            Question::Prompt(callback, _, context) => {
+                callback.cont(PermissionRequestResult::DENY);
+                if let Some(context) = context {
+                    forget_chromium_answers(&context);
+                }
+            }
             Question::External(_) => {}
             // The page goes anyway.
             Question::Leave(callback) => callback.cont(1, Some(&CefString::from(""))),
@@ -216,14 +227,16 @@ pub(crate) fn own_origin(id: i64, origin: &str) -> bool {
 }
 
 /// What a page asks for, as the shell names it (`Permission` in `transport.ts`): none when it asks for
-/// anything else, or anything the app cannot have.
+/// anything else, or anything the app cannot have. The local network is the browser's own to give: the
+/// system asks nothing of the app for the computer itself, so it needs no usage description.
 pub(crate) fn permissions_of(asked: &[(bool, &'static str)]) -> Option<Vec<&'static str>> {
     let named: Vec<&'static str> = asked
         .iter()
         .filter(|(wanted, _)| *wanted)
         .map(|(_, name)| *name)
         .collect();
-    (!named.is_empty() && named.iter().all(|name| described(name))).then_some(named)
+    let allowed = |name: &&str| *name == "LocalNetwork" || described(name);
+    (!named.is_empty() && named.iter().all(allowed)).then_some(named)
 }
 
 /// Chromium's names for what is wrong with a certificate (`net/base/net_error_list.h`), which the

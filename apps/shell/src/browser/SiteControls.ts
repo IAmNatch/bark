@@ -155,12 +155,14 @@ export class SiteControls extends Context.Service<SiteControls>()("bark/browser/
 			profile: current,
 			tabs,
 			tabIdOf,
+			littleArcs,
 			shownTab,
 			active,
 			ownerOf,
 			tearingDown,
 			save: (owner, next) => write(sitePermissionsFile(owner), encodeDecisions(next)),
 			syncPrompt,
+			syncLittlePrompts: () => secondaryWindows.littleArcWindows.syncLittlePrompts(),
 			publish,
 		})
 
@@ -369,6 +371,11 @@ export class SiteControls extends Context.Service<SiteControls>()("bark/browser/
 
 		secondaryWindows.registerHooks({
 			darken: siteDarkMode.darken,
+			littlePrompt: sitePermissions.shownIn,
+			littlePromptsLeft: sitePermissions.forgetIn,
+			littlePromptsMoved: sitePermissions.moveToTab,
+			littlePromptDismissed: sitePermissions.dismissShownIn,
+			littleFramesLeft: sitePermissions.dropLeftFramesIn,
 		})
 
 		tabStore.registerHooks({

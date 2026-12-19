@@ -12,11 +12,11 @@ const recorder = () => {
 	return { answers, respond: (granted: boolean) => void answers.push(granted) }
 }
 
-const camera = { tab: TAB, origin: MEET, embedder: null, permissions: ["Camera"], link: null } as const
+const camera = { place: TAB, origin: MEET, embedder: null, permissions: ["Camera"], link: null } as const
 
 describe("makePrompts", () => {
 	it("prompts for a tab's requests one after another, in the order they came", () => {
-		const prompts = makePrompts()
+		const prompts = makePrompts<string>()
 		const first = prompts.add(camera, recorder().respond)
 		const second = prompts.add({ ...camera, permissions: ["Location"] }, recorder().respond)
 		expect(prompts.first(TAB)).toEqual(first)
@@ -25,7 +25,7 @@ describe("makePrompts", () => {
 	})
 
 	it("prompts once for the same thing asked twice, and answers both", () => {
-		const prompts = makePrompts()
+		const prompts = makePrompts<string>()
 		const one = recorder()
 		const two = recorder()
 		const first = prompts.add(camera, one.respond)
@@ -36,7 +36,7 @@ describe("makePrompts", () => {
 	})
 
 	it("answers a request only once", () => {
-		const prompts = makePrompts()
+		const prompts = makePrompts<string>()
 		const { answers, respond } = recorder()
 		const { id } = prompts.add(camera, respond)
 		prompts.refuse(id)
@@ -47,7 +47,7 @@ describe("makePrompts", () => {
 	})
 
 	it("leaves waiting what cannot be settled yet", () => {
-		const prompts = makePrompts()
+		const prompts = makePrompts<string>()
 		const location = recorder()
 		prompts.add(camera, recorder().respond)
 		prompts.add({ ...camera, permissions: ["Location"] }, location.respond)
@@ -57,11 +57,11 @@ describe("makePrompts", () => {
 	})
 
 	it("refuses a closed tab's requests and ends its grants, and leaves other tabs alone", () => {
-		const prompts = makePrompts()
+		const prompts = makePrompts<string>()
 		const closing = recorder()
 		const staying = recorder()
 		prompts.add(camera, closing.respond)
-		prompts.add({ ...camera, tab: OTHER_TAB }, staying.respond)
+		prompts.add({ ...camera, place: OTHER_TAB }, staying.respond)
 		prompts.grantOnce(TAB, MEET, ["Location"])
 		prompts.grantOnce(OTHER_TAB, MEET, ["Location"])
 		prompts.forget(TAB)
@@ -72,7 +72,7 @@ describe("makePrompts", () => {
 	})
 
 	it("refuses a dismissed request and remembers it until the page goes", () => {
-		const prompts = makePrompts()
+		const prompts = makePrompts<string>()
 		const { answers, respond } = recorder()
 		const { id } = prompts.add(camera, respond)
 		prompts.dismiss(id)
@@ -84,10 +84,27 @@ describe("makePrompts", () => {
 	})
 
 	it("grants once only to the origin and permissions it was given", () => {
-		const prompts = makePrompts()
+		const prompts = makePrompts<string>()
 		prompts.grantOnce(TAB, MEET, ["Camera"])
 		expect(prompts.grantedOnce(TAB, MEET, "Camera")).toBe(true)
 		expect(prompts.grantedOnce(TAB, MEET, "Microphone")).toBe(false)
 		expect(prompts.grantedOnce(TAB, "https://other.example", "Camera")).toBe(false)
+	})
+
+	it("takes what a page waits on, was granted once and dismissed with it when it moves", () => {
+		const prompts = makePrompts<string>()
+		const LITTLE = "little:1"
+		const { answers, respond } = recorder()
+		const waiting = prompts.add({ ...camera, place: LITTLE, permissions: ["LocalNetwork"] }, respond)
+		prompts.grantOnce(LITTLE, MEET, ["Location"])
+		const dismissed = prompts.add({ ...camera, place: LITTLE }, recorder().respond)
+		prompts.dismiss(dismissed.id)
+		prompts.move(LITTLE, TAB)
+		expect(prompts.first(LITTLE)).toBeUndefined()
+		expect(prompts.first(TAB)).toEqual({ ...waiting, place: TAB })
+		expect(prompts.grantedOnce(TAB, MEET, "Location")).toBe(true)
+		expect(prompts.dismissed(TAB, MEET, "Camera")).toBe(true)
+		prompts.settle(() => true)
+		expect(answers).toEqual([true])
 	})
 })

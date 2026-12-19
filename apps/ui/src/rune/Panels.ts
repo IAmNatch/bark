@@ -1,5 +1,5 @@
 import type { BrowserState } from "@bark/protocol"
-import { popoverStyle } from "./Popovers.ts"
+import { littlePromptHang, popoverStyle } from "./Popovers.ts"
 import { cardStyle } from "./Cards.ts"
 import { folderPreviewStyle } from "./FolderPreview.ts"
 import { splitDragStyle } from "./SplitDrag.ts"
@@ -83,6 +83,8 @@ export function panelStyle(
 		peekLittleStyle(n, a, size, state)
 	} else if (view === "little-menu") {
 		littleMoveStyle(n, a, size, state)
+	} else if (view === "little-prompt") {
+		popoverStyle(n, a, size, state, littlePromptHang(size.width))
 	} else if (view !== "mod") {
 		if (!switcherStyle(n, a, size)) {
 			popoverStyle(n, a, size, state)

@@ -202,8 +202,51 @@ pub(crate) const SETTLE_MS: u64 = 150;
 /// language list it fetches from Google are turned off as Chrome's own setting does.
 pub(crate) const PROFILE_PREFS: &[(&str, bool)] = &[("translate.enabled", false)];
 
-/// Sets `PROFILE_PREFS` on a request context once it is up: set before, Chromium refuses them.
+/// What Chromium keeps of the answers to the permissions Bark asks the person about (`permissions.ts`): Local
+/// Network Access (the computer itself, and devices on its network), and the embargo Chromium puts on a
+/// prompt ignored or dismissed often, after which it no longer asks. Chromium saves a prompt's Allow or Block
+/// for the site and does not ask again, but the decisions are Bark's, kept in `site-permissions.json` and
+/// changed in the site controls: so Chromium is to keep none, and ask each time. A Block kept before Bark
+/// asked about the local network refuses a command line tool's sign-in without a word, whatever the person
+/// chooses since. Cleared after every answer as well as at startup: Chromium checks the local network on
+/// each request, so clearing an Allow takes nothing from a page already let through.
+pub(crate) const ASKED_EXCEPTIONS: &[&str] = &[
+    "profile.content_settings.exceptions.loopback_network",
+    "profile.content_settings.exceptions.local_network",
+    "profile.content_settings.exceptions.local_network_access",
+    "profile.content_settings.exceptions.permission_autoblocking_data",
+];
+
+/// What Chromium keeps of the location answers, cleared only at startup: a page watching the location stops
+/// when its grant goes, so an Allow is kept for as long as Bark runs, and a change in the site controls
+/// reaches Chromium at the next start.
+pub(crate) const STARTUP_EXCEPTIONS: &[&str] = &["profile.content_settings.exceptions.geolocation"];
+
+/// Clears what Chromium kept of the answers in `ASKED_EXCEPTIONS`, so it asks Bark again next time.
+pub(crate) fn forget_chromium_answers(context: &RequestContext) {
+    clear_exceptions(context, ASKED_EXCEPTIONS)
+}
+
+fn clear_exceptions(context: &RequestContext, names: &[&str]) {
+    for &name in names {
+        let key = CefString::from(name);
+        let (Some(mut value), Some(mut empty)) = (value_create(), dictionary_value_create()) else {
+            continue;
+        };
+        value.set_dictionary(Some(&mut empty));
+        // Made from "", as in `set_profile_prefs`.
+        let mut error = CefString::from("");
+        if context.set_preference(Some(&key), Some(&mut value), Some(&mut error)) == 0 {
+            eprintln!("Chromium did not clear {name}: {error}");
+        }
+    }
+}
+
+/// Sets `PROFILE_PREFS` on a request context once it is up: set before, Chromium refuses them. What
+/// Chromium kept of answers Bark gives (`ASKED_EXCEPTIONS`, `STARTUP_EXCEPTIONS`) goes too.
 pub(crate) fn set_profile_prefs(context: &RequestContext, which: &str) {
+    forget_chromium_answers(context);
+    clear_exceptions(context, STARTUP_EXCEPTIONS);
     for &(name, on) in PROFILE_PREFS {
         let key = CefString::from(name);
         let Some(mut value) = value_create() else {
