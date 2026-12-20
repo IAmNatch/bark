@@ -7,7 +7,7 @@
  * geometry (`hungBox`, `site-arrow`, `bark-menu`) and live state hooks stay here.
  */
 import type { BrowserState } from "@bark/protocol"
-import type { Style } from "@mapletechlabs/tessera/style"
+import type { BrandedStyle } from "@mapletechlabs/tessera/style"
 import { MENU_MARGIN, MENU_WIDTH } from "../menu-nav.ts"
 import { isMac } from "../keys.ts"
 import { addressAnchor } from "../top-bar.ts"
@@ -84,7 +84,11 @@ export const FIELD_INKS = {
 type PopoverScope = "popovers" | "macPopovers" | "macSettings"
 type RowState = "default" | "invalid" | "checked"
 
-function popoverStyleForClass(name: string, scope: PopoverScope, rowState: RowState): Style | undefined {
+function popoverStyleForClass(
+	name: string,
+	scope: PopoverScope,
+	rowState: RowState,
+): BrandedStyle<"bark"> | undefined {
 	const mac = scope === "macPopovers" || scope === "macSettings"
 	switch (name) {
 		case "site-popover":
@@ -197,7 +201,7 @@ const BOX = [
 	),
 ]
 
-function glyphStyleFor(parent: Node, scope: PopoverScope): Style | undefined {
+function glyphStyleFor(parent: Node, scope: PopoverScope): BrandedStyle<"bark"> | undefined {
 	const mac = scope === "macPopovers" || scope === "macSettings"
 	if (parent.has("site-action") || parent.has("site-row-icon")) {
 		return mac ? macPopoverStyles.siteGlyph : popoverStyles.siteGlyph

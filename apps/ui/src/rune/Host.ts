@@ -6,7 +6,8 @@ import { panelStyle, type Surface } from "./Panels.ts"
 import { isImportPart } from "./Imports.ts"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { UI } from "@mapletechlabs/tessera/ui"
-import { isStyle, isTheme, type AnyTheme, type Style } from "@mapletechlabs/tessera/style"
+import { isStyle, isTheme, type BrandedStyle } from "@mapletechlabs/tessera/style"
+import { barkDesign, type BarkTheme } from "../design/Tokens.ts"
 import { tesseraPart, tesseraStates } from "./TesseraStyles.ts"
 import { wrapHost } from "../tessera/host.ts"
 import { Equal, Layer, Schema } from "effect"
@@ -110,8 +111,8 @@ export class Node {
 	parent?: Node
 	children: Node[] = []
 	attrs = new Map<string, string>()
-	tsStyle?: Style
-	tsTheme?: AnyTheme
+	tsStyle?: BrandedStyle<"bark">
+	tsTheme?: BarkTheme
 	events?: Renderer.Events
 	style?: ReturnType<ReturnType<typeof compileStyles>>
 	item?: Item
@@ -662,7 +663,10 @@ export const runeHost = (
 		},
 		setProp(node, name, value) {
 			if (name === UI.STYLE_PROP) {
-				const next = isStyle(value) ? value : undefined
+				if (value !== undefined && value !== null && value !== false) {
+					barkDesign.assertStyle(value, "rune.style")
+				}
+				const next = barkDesign.isStyle(value) ? value : undefined
 				if (node.tsStyle !== next) {
 					node.tsStyle = next
 					dirty.add(node)
@@ -670,7 +674,10 @@ export const runeHost = (
 				return
 			}
 			if (name === UI.THEME_PROP) {
-				const next = isTheme(value) ? value : undefined
+				if (value !== undefined && value !== null && value !== false) {
+					barkDesign.assertTheme(value, "rune.theme")
+				}
+				const next = barkDesign.isTheme(value) ? value : undefined
 				if (node.tsTheme !== next) {
 					node.tsTheme = next
 					dirty.add(node)

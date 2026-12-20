@@ -1,9 +1,9 @@
 /** The widget frame and the isolated Rune helper build the same compact control tree. */
 import { View } from "@effect/ui"
 import { compose, defineVocabulary } from "@mapletechlabs/tessera"
-import { composeStyles, isStyle, type Style } from "@mapletechlabs/tessera/style"
+import { type BrandedStyle } from "@mapletechlabs/tessera/style"
 import { Spec, UI as Tessera, iconNames } from "@mapletechlabs/tessera/ui"
-import { hazelStyles } from "@mapletechlabs/tessera/ui/hazel"
+import { hazel, hazelStyles } from "@mapletechlabs/tessera/ui/hazel"
 
 import { widgetRecipes as keys } from "./style.ts"
 
@@ -44,9 +44,14 @@ function render(key: Spec.TagKey, node: Element): Element {
 	for (const name of ["key", "style", "theme", "group", "annotations"]) {
 		if (name in p) props[name] = p[name]
 	}
-	const withStyle = (base: Style | undefined) => {
+	const withStyle = (base: BrandedStyle<"hazel"> | undefined) => {
 		if (base === undefined) return
-		props.style = isStyle(props.style) ? composeStyles(base, props.style) : base
+		if (props.style !== undefined && props.style !== null && props.style !== false) {
+			hazel.assertStyle(props.style, "widget.style")
+			props.style = hazel.composeStyles(base, props.style as BrandedStyle<"hazel">)
+		} else {
+			props.style = base
+		}
 	}
 	const root = (
 		kind: "box" | "pressable" | "text",

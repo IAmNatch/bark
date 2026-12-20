@@ -149,7 +149,7 @@
     },
   },
   "patchedDependencies": {
-    "@mapletechlabs/tessera@https://codeload.github.com/MapleTechLabs/tessera/tar.gz/f6d02b2cdfb582540698f66cc93a88da8bbc6c36": "patches/tessera-ui-exports.patch",
+    "@mapletechlabs/tessera@https://codeload.github.com/MapleTechLabs/tessera/tar.gz/015be2c904eb56b344f7f501a79853a99d576541": "patches/tessera-ui-exports.patch",
   },
   "catalogs": {
     "effect": {
@@ -161,7 +161,7 @@
     },
     "ui": {
       "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
-      "@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/f6d02b2cdfb582540698f66cc93a88da8bbc6c36",
+      "@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/015be2c904eb56b344f7f501a79853a99d576541",
     },
   },
   "packages": {
@@ -347,7 +347,7 @@
 
     "@maple-dev/effect-sdk": ["@maple-dev/effect-sdk@0.17.2", "", { "peerDependencies": { "@effect/ui": "*", "effect": "^4.1.6" }, "optionalPeers": ["@effect/ui"] }, "sha512-ow8cSGfooTIweeU1f1cagXIdgXOVhKVtsa9WxUNNtTTDaxifxOWV4u4Qw2UvvigELQ0supmPr+qSrT1yxJ/RCg=="],
 
-    "@mapletechlabs/tessera": ["@mapletechlabs/tessera@https://codeload.github.com/MapleTechLabs/tessera/tar.gz/f6d02b2cdfb582540698f66cc93a88da8bbc6c36", { "peerDependencies": { "@effect/ui": "*", "effect": "^4.2.1" }, "optionalPeers": ["@effect/ui"] }, "sha512-FeeeQiC60ZvncrI9s9RRy8+xdWJtQI5Q+/SVwuRNVJRMpx6s9jYIwj2IkarUkB07YxsVl2vQbwp88F4Y016rlA=="],
+    "@mapletechlabs/tessera": ["@mapletechlabs/tessera@https://codeload.github.com/MapleTechLabs/tessera/tar.gz/015be2c904eb56b344f7f501a79853a99d576541", { "peerDependencies": { "@effect/ui": "*", "effect": "^4.2.1" }, "optionalPeers": ["@effect/ui"] }, "sha512-Sgxpy6f9qWr5OG7fHLoXmmzZzhciR7yH1EXkm2J0PzuRvkEzTrubbWFeoqQgUN4VL0mEBj2jFb5bYU/aaSda1w=="],
 
     "@napi-rs/wasm-runtime": ["@napi-rs/wasm-runtime@1.2.7", "", { "dependencies": { "@tybys/wasm-util": "^0.10.3" }, "peerDependencies": { "@emnapi/core": "^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3", "@emnapi/runtime": "^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3" } }, "sha512-zJccwplOAbgfZju95IUHazLnx9RAPtPN2YGJXI6UbrgeaR9QfPjGrQL6ERkSAtnVCA4Q+83ApGyaX5zdpCaKkQ=="],
 

@@ -7,6 +7,7 @@ import { Html } from "@effect/ui/html"
 import { isTheme } from "@mapletechlabs/tessera/style"
 import { UI } from "@mapletechlabs/tessera/ui"
 import { Effect, Result } from "effect"
+import { barkDesign } from "../design/Tokens.ts"
 import { create, type Kit, type Primitive } from "./primitives.ts"
 
 type Handlers = Readonly<Record<string, View.Handler<unknown, any>>>
@@ -143,8 +144,14 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 				primitive.rowKey = typeof value === "string" ? value : undefined
 				inner.setAttr(node, "data-ts-key", primitive.rowKey)
 			} else if (name === UI.STYLE_PROP) {
+				if (value !== undefined && value !== null && value !== false) {
+					barkDesign.assertStyle(value, "bark.style")
+				}
 				inner.setProp(node, UI.STYLE_PROP, value)
 			} else if (name === UI.THEME_PROP) {
+				if (value !== undefined && value !== null && value !== false) {
+					barkDesign.assertTheme(value, "bark.theme")
+				}
 				inner.setProp(node, UI.THEME_PROP, value)
 				inner.setAttr(node, "data-ts-theme", isTheme(value) ? value.name : undefined)
 			} else if (name === UI.GROUP_PROP) {

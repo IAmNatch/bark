@@ -1,22 +1,25 @@
-import { createStyles, variants } from "@mapletechlabs/tessera/style"
-import { barkTokens as t, PALETTE_FIELD } from "./Tokens.ts"
+import { registerRuneMeta, registerRuneMetaAll } from "./RuneMeta.ts"
+import { barkDesign } from "./Tokens.ts"
 
-export const paletteStyles = createStyles({
+const t = barkDesign.tokens
+const sz = barkDesign.size
+const op = barkDesign.opacity
+const fr = barkDesign.focusRing
+
+export const paletteStyles = barkDesign.createStyles({
 	sheetBackdrop: {
-		pin: { anchor: "topStart", offsetX: 0, offsetY: 0 },
+		pin: { anchor: "topStart", offsetX: t.space[0], offsetY: t.space[0] },
 		width: "full",
 		height: "full",
 		background: t.color.scrim,
-		host: { rune: { surfaceMotion: "scrim" } },
 	},
 	sheetPanel: {
 		background: t.color.bg,
 		radius: t.radius.xl,
 		shadow: t.shadow.palette,
 		overflow: "clip",
-		host: { rune: { panel: true, surfaceMotion: "palette" } },
 	},
-	searchField: variants({
+	searchField: barkDesign.variants({
 		base: {},
 		variants: {
 			style: {
@@ -24,23 +27,23 @@ export const paletteStyles = createStyles({
 				bare: {
 					layout: "row",
 					align: "center",
-					gap: 12,
-					height: PALETTE_FIELD,
-					paddingX: 16,
+					gap: t.space[12],
+					height: sz.paletteField,
+					paddingX: t.space[16],
 				},
 			},
 		},
 		defaultVariants: { style: "default" },
 	}),
-	searchIcon: { size: 18, color: t.color.muted },
+	searchIcon: { size: sz.iconLg, color: t.color.muted },
 	searchToken: {
 		layout: "row",
 		align: "center",
-		gap: 6,
-		height: 24,
-		paddingX: 8,
+		gap: t.space[6],
+		height: sz.tokenH,
+		paddingX: t.space[8],
 		radius: t.radius.sm,
-		fontSize: 13,
+		text: t.text.bodyMd,
 		fontWeight: t.weight.semibold,
 		background: t.color.accent,
 		color: t.color.white,
@@ -48,97 +51,97 @@ export const paletteStyles = createStyles({
 	searchBox: { grow: true, height: "full", justify: "center", overflow: "clip" },
 	searchInput: {
 		width: "full",
-		height: PALETTE_FIELD,
-		paddingY: (PALETTE_FIELD - 17 * 1.3) / 2,
-		fontSize: 17,
+		height: sz.paletteField,
+		paddingY: t.space.paletteInputPadY,
+		text: t.text.searchInput,
 		fontWeight: t.weight.regular,
-		letterSpacing: -0.17,
 		caretColor: t.color.accent,
 		selectionBackground: t.color.accent,
 		selectionColor: t.color.bg,
 		placeholderColor: t.color.muted,
-		host: { rune: { autofocus: true } },
 	},
 	searchCompletion: {
-		pin: { anchor: "topStart", offsetX: 0, offsetY: 0 },
+		pin: { anchor: "topStart", offsetX: t.space[0], offsetY: t.space[0] },
 		width: "full",
 		height: "full",
 		layout: "row",
 		align: "center",
-		gap: 0,
-		fontSize: 17,
+		gap: t.space[0],
+		text: t.text.searchInput,
 		fontWeight: t.weight.regular,
-		letterSpacing: -0.17,
 		pointerEvents: "none",
 	},
-	searchTyped: { opacity: 0 },
+	searchTyped: { opacity: op.hidden },
 	searchRest: { background: t.color["accent-completion"], shrink: true },
-	searchLeading: { layout: "row", align: "center", gap: 6 },
-	searchTrailing: { layout: "row", align: "center", gap: 6, color: t.color.muted, fontSize: 13 },
-	searchLeadingIcon: { size: 18, color: t.color.muted },
+	searchLeading: { layout: "row", align: "center", gap: t.space[6] },
+	searchTrailing: {
+		layout: "row",
+		align: "center",
+		gap: t.space[6],
+		color: t.color.muted,
+		text: t.text.bodyMd,
+	},
+	searchLeadingIcon: { size: sz.iconLg, color: t.color.muted },
 
 	list: {
-		paddingTop: 3,
-		paddingStart: 8,
-		paddingEnd: 8,
-		paddingBottom: 8,
+		paddingTop: t.space[3],
+		paddingStart: t.space[8],
+		paddingEnd: t.space[8],
+		paddingBottom: t.space[8],
 		overflow: "scrollY",
-		scrollPadding: 8,
+		scrollPadding: t.space[8],
 		borderTop: t.color.line,
 		shrink: true,
 	},
-	listStart: { width: 0, height: 0 },
+	listStart: { width: sz.zero, height: sz.zero },
 
-	section: variants({
-		base: { layout: "column", gap: 0 },
+	section: barkDesign.variants({
+		base: { layout: "column", gap: t.space[0] },
 		variants: {
 			subsequent: {
-				true: { marginTop: 8, paddingTop: 1, borderTop: t.color.line },
+				true: { marginTop: t.space[8], paddingTop: t.space[1], borderTop: t.color.line },
 			},
 		},
 	}),
-	sectionTitle: variants({
+	sectionTitle: barkDesign.variants({
 		base: {},
 		variants: {
 			style: {
 				default: {},
 				eyebrow: {
 					color: t.color.muted,
-					fontSize: 11,
+					text: t.text.eyebrow,
 					fontWeight: t.weight.semibold,
-					letterSpacing: 0.22,
-					paddingTop: 10,
-					paddingStart: 10,
-					paddingEnd: 10,
-					paddingBottom: 4,
+					paddingTop: t.space[10],
+					paddingStart: t.space[10],
+					paddingEnd: t.space[10],
+					paddingBottom: t.space[4],
 				},
 				list: {
 					color: t.color.muted,
-					fontSize: 12,
+					text: t.text.caption,
 					fontWeight: t.weight.semibold,
-					letterSpacing: 0,
-					paddingTop: 14,
-					paddingStart: 10,
-					paddingEnd: 10,
-					paddingBottom: 6,
+					paddingTop: t.space[14],
+					paddingStart: t.space[10],
+					paddingEnd: t.space[10],
+					paddingBottom: t.space[6],
 				},
 			},
 		},
 		defaultVariants: { style: "default" },
 	}),
-	sectionContent: { layout: "column", gap: 0 },
+	sectionContent: { layout: "column", gap: t.space[0] },
 
-	item: { layout: "column", gap: 0 },
-	itemControl: variants({
+	item: { layout: "column", gap: t.space[0] },
+	itemControl: barkDesign.variants({
 		base: {
 			layout: "row",
 			align: "center",
-			gap: 12,
-			height: 40,
-			paddingX: 10,
+			gap: t.space[12],
+			height: sz.rowOption,
+			paddingX: t.space[10],
 			radius: t.radius.md,
-			fontSize: 14,
-			host: { rune: { anchor: true } },
+			text: t.text.control,
 		},
 		variants: {
 			kind: {
@@ -147,13 +150,12 @@ export const paletteStyles = createStyles({
 					layout: "row",
 					align: "center",
 					justify: "between",
-					gap: 12,
-					height: 36,
-					paddingX: 10,
+					gap: t.space[12],
+					height: sz.controlRow,
+					paddingX: t.space[10],
 					radius: t.radius.md,
-					fontSize: 13,
+					text: t.text.bodyMd,
 					hover: { backgroundOverlay: t.color.key },
-					host: { rune: { anchor: null } },
 				},
 			},
 			current: {
@@ -166,52 +168,50 @@ export const paletteStyles = createStyles({
 		defaultVariants: { kind: "option" },
 	}),
 	itemTitle: { overflow: "clip" },
-	itemDetail: { grow: true, color: t.color.muted, fontSize: 13, fontWeight: t.weight.regular },
-	itemTrailing: variants({
-		base: { layout: "row", align: "center", gap: 0, color: t.color.muted, fontSize: 12 },
+	itemDetail: { grow: true, color: t.color.muted, text: t.text.bodyMd, fontWeight: t.weight.regular },
+	itemTrailing: barkDesign.variants({
+		base: { layout: "row", align: "center", gap: t.space[0], color: t.color.muted, text: t.text.caption },
 		variants: { current: { true: { color: t.color.fg } } },
 	}),
-	itemActions: { layout: "row", align: "center", gap: 6 },
-	itemShortcut: { layout: "row", align: "center", gap: 3 },
-	itemKbd: variants({
+	itemActions: { layout: "row", align: "center", gap: t.space[6] },
+	itemShortcut: { layout: "row", align: "center", gap: t.space[3] },
+	itemKbd: barkDesign.variants({
 		base: {
 			layout: "row",
 			align: "center",
 			justify: "center",
-			height: 22,
-			minWidth: 22,
-			paddingX: 5,
+			height: sz.kbd,
+			minWidth: sz.kbd,
+			paddingX: t.space[5],
 			radius: t.radius.sm,
-			fontSize: 12,
+			text: t.text.caption,
 			fontWeight: t.weight.strong,
 			numeric: true,
 			background: t.color["fg-4"],
 			color: t.color.muted,
 			ring: { color: t.color.line, width: 1 },
-			host: { rune: { lip: "ink-line" } },
 		},
 		variants: { current: { true: { background: t.color.card, color: t.color.fg } } },
 	}),
-	itemGlyph: variants({
-		base: { size: 18, color: t.color.muted },
+	itemGlyph: barkDesign.variants({
+		base: { size: sz.iconLg, color: t.color.muted },
 		variants: { current: { true: { color: t.color.fg } } },
 	}),
-	itemFavicon: { size: 18 },
-	itemRowAction: variants({
+	itemFavicon: { size: sz.iconLg },
+	itemRowAction: barkDesign.variants({
 		base: {
 			layout: "row",
 			align: "center",
 			justify: "center",
-			size: 22,
+			size: sz.kbd,
 			radius: t.radius.sm,
-			opacity: 0,
+			opacity: op.hidden,
 			hover: { backgroundOverlay: t.color.line },
-			host: { rune: { hoverGroup: true } },
 		},
-		variants: { current: { true: { opacity: 1 } } },
+		variants: { current: { true: { opacity: op.full } } },
 	}),
 	itemRowActionIcon: {
-		size: 14,
+		size: sz.iconSm,
 		color: t.color.muted,
 		groupHover: { color: t.color.fg },
 	},
@@ -220,22 +220,22 @@ export const paletteStyles = createStyles({
 	band: {
 		layout: "row",
 		align: "center",
-		gap: 10,
-		paddingTop: 9,
-		paddingEnd: 16,
-		paddingBottom: 8,
-		paddingStart: 16,
-		fontSize: 12,
+		gap: t.space[10],
+		paddingTop: t.space[9],
+		paddingEnd: t.space[16],
+		paddingBottom: t.space[8],
+		paddingStart: t.space[16],
+		text: t.text.caption,
 		borderTop: t.color.line,
 	},
 	header: {
 		layout: "row",
 		align: "center",
-		gap: 6,
-		height: 48,
-		paddingX: 12,
+		gap: t.space[6],
+		height: sz.headerH,
+		paddingX: t.space[12],
 		color: t.color.muted,
-		fontSize: 12,
+		text: t.text.caption,
 		borderBottom: t.color.line,
 	},
 	bandText: { grow: true, shrink: true },
@@ -243,34 +243,49 @@ export const paletteStyles = createStyles({
 		layout: "row",
 		align: "center",
 		justify: "center",
-		gap: 5,
-		height: 26,
-		paddingX: 10,
-		radius: 7,
+		gap: t.space[5],
+		height: sz.controlXs,
+		paddingX: t.space[10],
+		radius: t.radius.control,
 		background: t.color.key,
 		color: t.color.fg,
-		fontSize: 12,
+		text: t.text.caption,
 		hover: { backgroundOverlay: t.color["fg-5"] },
-		focusVisible: { focusRing: { color: t.color.muted, width: 2, offset: 2 } },
+		focusVisible: { focusRing: fr.muted },
 	},
 	formHeader: {
 		layout: "row",
 		align: "center",
 		justify: "between",
-		gap: 12,
+		gap: t.space[12],
 	},
 	formFooter: {
 		layout: "row",
 		align: "center",
-		gap: 8,
-		paddingTop: 2,
+		gap: t.space[8],
+		paddingTop: t.space[2],
 	},
 	formStatus: {
 		grow: true,
 		shrink: true,
-		fontSize: 11.5,
+		text: t.text.micro,
 		color: t.color.muted,
 	},
+})
+
+registerRuneMeta(paletteStyles.sheetBackdrop, { surfaceMotion: "scrim" })
+registerRuneMeta(paletteStyles.sheetPanel, { panel: true, surfaceMotion: "palette" })
+registerRuneMeta(paletteStyles.searchInput, { autofocus: true })
+registerRuneMetaAll(
+	[
+		paletteStyles.itemControl({ kind: "option" }),
+		paletteStyles.itemControl({ kind: "option", current: true }),
+	],
+	{ anchor: true },
+)
+registerRuneMetaAll([paletteStyles.itemKbd(), paletteStyles.itemKbd({ current: true })], { lip: "ink-line" })
+registerRuneMetaAll([paletteStyles.itemRowAction(), paletteStyles.itemRowAction({ current: true })], {
+	hoverGroup: true,
 })
 
 // Sizes and positions use logical points. The manifest supplies a content height only for mods.

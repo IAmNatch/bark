@@ -1,34 +1,30 @@
-import { createStyles } from "@mapletechlabs/tessera/style"
-import { barkTokens as t, FIND_BAR_HEIGHT, FIND_BAR_WIDTH } from "./Tokens.ts"
+import { registerRuneMeta } from "./RuneMeta.ts"
+import { barkDesign } from "./Tokens.ts"
 
-const dark = { rune: { appearance: "dark" } } as const
+const t = barkDesign.tokens
+const sz = barkDesign.size
 
-export const panelStyles = createStyles({
+export const panelStyles = barkDesign.createStyles({
 	paletteCommandPanel: {
 		material: t.material.elevated,
 		radius: t.radius.xl,
 		shadow: t.shadow.palette,
 		overflow: "clip",
-		host: { rune: { panel: true, surfaceMotion: "palette" } },
 	},
 	menuPanel: {
 		material: t.material.floating,
 		shadow: t.shadow.site,
-		host: { rune: { fillEnd: "sheet-end" } },
 	},
 	sitePanel: {
 		material: t.material.floating,
 		shadow: t.shadow.site,
 		radius: t.radius.xl,
-		host: { rune: { fillEnd: "sheet-end" } },
 	},
 	menuDarkPanel: {
 		material: t.material.menu,
-		host: dark,
 	},
 	folderPreview: {
 		material: t.material.preview,
-		host: dark,
 	},
 	sidebarFloating: {
 		material: t.material.elevated,
@@ -39,15 +35,21 @@ export const panelStyles = createStyles({
 	findBarBar: {
 		layout: "row",
 		align: "center",
-		gap: 2,
-		width: FIND_BAR_WIDTH,
-		height: FIND_BAR_HEIGHT,
-		paddingStart: 14,
-		paddingEnd: 6,
+		gap: t.space[2],
+		width: sz.findBarW,
+		height: sz.findBarH,
+		paddingStart: t.space[14],
+		paddingEnd: t.space[6],
 		radius: t.radius.full,
 		material: t.material.floating,
 		shadow: t.shadow.bar,
-		pin: { anchor: "topStart", offsetX: 16, offsetY: 16 },
-		host: { rune: { fillEnd: "sheet-end" } },
+		pin: { anchor: "topStart", offsetX: t.space[16], offsetY: t.space[16] },
 	},
 })
+
+registerRuneMeta(panelStyles.paletteCommandPanel, { panel: true, surfaceMotion: "palette" })
+registerRuneMeta(panelStyles.menuPanel, { fillEnd: "sheet-end" })
+registerRuneMeta(panelStyles.sitePanel, { fillEnd: "sheet-end" })
+registerRuneMeta(panelStyles.menuDarkPanel, { appearance: "dark" })
+registerRuneMeta(panelStyles.folderPreview, { appearance: "dark" })
+registerRuneMeta(panelStyles.findBarBar, { fillEnd: "sheet-end" })

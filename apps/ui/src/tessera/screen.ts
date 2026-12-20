@@ -1,7 +1,9 @@
 /** Compose the parts before mounting. Both Play and Rune see the same tree and accessibility hooks. */
-import { View } from "@effect/ui"
-import { compose, defineVocabulary } from "@mapletechlabs/tessera"
+import { Component, View } from "@effect/ui"
+import { compose, defineVocabulary, type Elements } from "@mapletechlabs/tessera"
+import type { BrandedStyleInput } from "@mapletechlabs/tessera/style"
 import { Spec, UI } from "@mapletechlabs/tessera/ui"
+import type { BarkTheme, BarkTokenSchema } from "../design/Tokens.ts"
 import { NativeClass, nativeAttributes } from "../native-contract.ts"
 import { controls, nativeKeys, isNativeControl } from "./controls.ts"
 import { capsOf, GLYPHS } from "./parts.ts"
@@ -245,4 +247,15 @@ const visual = [
 	"toggle",
 ] as const satisfies readonly UI.CoreKey[]
 export type BarkControl = (typeof visual)[number] | keyof typeof controls
-export const barkScreen = bark.subset([...visual, ...nativeKeys])
+export type BarkElements = Elements<typeof Spec.tags, BarkControl, BrandedStyleInput<"bark">, BarkTheme>
+const allowedKeys = new Set<string>([...visual, ...nativeKeys, "extension", "custom"])
+const barkVocabulary: View.Vocabulary<BarkElements> = {
+	name: bark.vocabulary.name,
+	textParents: bark.vocabulary.textParents,
+	// SAFETY: `bark.vocabulary.tags` contains the exact runtime builders for `BarkControl`;
+	// narrowing `.style`/`.theme` inputs to `"bark"`-branded types restricts callers without changing runtime behavior.
+	tags: Object.fromEntries(
+		Object.entries(bark.vocabulary.tags).filter(([key]) => allowedKeys.has(key)),
+	) as View.Vocabulary<BarkElements>["tags"],
+}
+export const barkScreen = Component.withElements<BarkElements>(barkVocabulary)

@@ -23,7 +23,7 @@
 			},
 			"ui": {
 				"@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
-				"@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/f6d02b2cdfb582540698f66cc93a88da8bbc6c36"
+				"@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/015be2c904eb56b344f7f501a79853a99d576541"
 			},
 			"tooling": {
 				"typescript": "^7.0.2"
@@ -78,6 +78,6 @@
 	},
 	"packageManager": "bun@canary",
 	"patchedDependencies": {
-		"@mapletechlabs/tessera@https://codeload.github.com/MapleTechLabs/tessera/tar.gz/f6d02b2cdfb582540698f66cc93a88da8bbc6c36": "patches/tessera-ui-exports.patch"
+		"@mapletechlabs/tessera@https://codeload.github.com/MapleTechLabs/tessera/tar.gz/015be2c904eb56b344f7f501a79853a99d576541": "patches/tessera-ui-exports.patch"
 	}
 }

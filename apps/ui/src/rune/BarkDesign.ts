@@ -1,15 +1,17 @@
 /**
- * Bark's unified Tessera v4 style engine (`@mapletechlabs/tessera/style` + `@mapletechlabs/tessera/rune`).
+ * Bark's strict, token-closed Tessera Design System engine (`@mapletechlabs/tessera/style` + `@mapletechlabs/tessera/rune`).
  *
- * - Symbolic `StyleEngine` over `barkTokens` with O(1) live theme dragging via `DerivedRunePalette`.
+ * - Symbolic `StyleEngine` over `barkTokens` bound via `bindRune(barkEngine, ...)` with O(1) live theme dragging via `DerivedRunePalette`.
+ * - Enforces `BrandedStyle<"bark">` and `BarkTheme` at both compile time and runtime.
  * - Encodes resolved `Style` values directly into Bark's canonical Rune wire attributes.
- * - Re-exports all Bark tokens, scoped themes (`barkThemes`), and co-located style sheets.
+ * - Re-exports `barkDesign`, all Bark tokens, scoped themes (`barkThemes`), and co-located strict style sheets.
  */
 import {
 	createEngine,
 	isTokenRef,
 	parseColor,
 	type AnyTheme,
+	type BrandedStyle,
 	type ResolveContext,
 	type ResolvedInteractive,
 	type ResolvedShadowLayer,
@@ -21,11 +23,22 @@ import {
 	type TokenSchema,
 } from "@mapletechlabs/tessera/style"
 import {
-	createDerivedRunePalette,
+	bindRune,
 	type DerivedRunePalette,
+	type RuneBinding,
 	type RuneCapabilities,
 } from "@mapletechlabs/tessera/rune"
-import { barkTokens, barkThemes, barkThemeByName, type BarkThemeName } from "../design/Tokens.ts"
+import { getRuneMeta, type RuneBehaviorMeta } from "../design/RuneMeta.ts"
+import {
+	BARK_SPACE_VALUES,
+	barkDesign,
+	barkTokens,
+	barkThemes,
+	barkThemeByName,
+	type BarkTheme,
+	type BarkThemeName,
+	type BarkTokenSchema,
+} from "../design/Tokens.ts"
 import { panelStyles } from "../design/Materials.ts"
 import { paletteStyles } from "../design/Palette.ts"
 import { controlStyles } from "./sheets/Controls.ts"
@@ -42,10 +55,13 @@ import { cardStyles, profileEditorStyles, downloadsStyles } from "../design/Card
 import { settingsStyles } from "../design/Settings.ts"
 
 export {
+	barkDesign,
 	barkTokens,
 	barkThemes,
 	barkThemeByName,
+	type BarkTheme,
 	type BarkThemeName,
+	type BarkTokenSchema,
 	PALETTE_FIELD,
 	SWITCHER_MEASURES,
 	FIND_BAR_HEIGHT,
@@ -71,18 +87,36 @@ export {
 	settingsStyles,
 }
 
-/** Symbolic Tessera v4 style engine for Bark's Rune renderer. */
+/** Symbolic Tessera style engine for Bark's Rune renderer. */
 export const barkEngine = createEngine(barkTokens, { colorMode: "symbolic" })
 
 // Bark understands the material operation on every platform. The native host
 // picks its fallback at paint time, including on live accessibility changes.
 const DEFAULT_CAPABILITIES: RuneCapabilities = { glass: true }
 
+/** Upstream Tessera Rune binding (`bindRune(createEngine(barkTokens, { colorMode: "symbolic" }))`). */
+export const barkRuneBinding: RuneBinding = bindRune(barkEngine, DEFAULT_CAPABILITIES)
+
 /** Shared derived palette table for complex/Oklab symbolic colours across Bark and widgets. */
-export const derivedRunePalette: DerivedRunePalette = createDerivedRunePalette()
+export const derivedRunePalette: DerivedRunePalette = barkRuneBinding.palette
 
 /** Number of derived palette entries currently interned (checked by `Host.ts` to sync root palette). */
 export const derivedPaletteSize = () => derivedRunePalette.size
+
+/** Built-in named shadows natively known to Bark's Rust Rune renderer (`apps/ui/native/rune/src/paint.rs`). */
+const NATIVE_RUNE_SHADOWS = new Set([
+	"card",
+	"field",
+	"page",
+	"palette",
+	"site",
+	"key",
+	"button",
+	"bar",
+	"tip",
+	"knob",
+	"new-menu",
+])
 
 const OPAQUE_HEX = /#([0-9a-f]{6})ff\b/gi
 const COLOR_ATTRS = new Set([
@@ -169,6 +203,26 @@ const setSizeAttr = (attrs: Record<string, string>, attr: string, v: ResolvedSty
 	else attrs[attr] = v
 }
 
+const resolvePinLength = (v: unknown): number | undefined => {
+	if (typeof v === "number") return v
+	if (isTokenRef(v, "space")) {
+		const raw = (BARK_SPACE_VALUES as Readonly<Record<string, number>>)[v.name]
+		return raw
+	}
+	if (typeof v === "object" && v !== null && "$op" in v) {
+		const op = v as { readonly $op: string; readonly token?: unknown; readonly px?: number }
+		if (op.$op === "neg") {
+			const base = resolvePinLength(op.token)
+			return base !== undefined ? -base : undefined
+		}
+		if (op.$op === "offset" && typeof op.px === "number") {
+			const base = resolvePinLength(op.token)
+			return base !== undefined ? base + op.px : undefined
+		}
+	}
+	return undefined
+}
+
 /**
  * Encodes a `ResolvedInteractive<"symbolic">` plus its inspected token metadata into Bark's
  * canonical Rune wire attribute map.
@@ -179,6 +233,9 @@ export const encodeBarkRuneAttrs = (
 		readonly shadowToken?: string | undefined
 		readonly shadowScheme?: string | undefined
 		readonly monoFont?: boolean | undefined
+		readonly hairlineRing?: boolean | undefined
+		readonly selected?: boolean | undefined
+		readonly runeMeta?: RuneBehaviorMeta | undefined
 	},
 	derived: DerivedRunePalette = derivedRunePalette,
 	capabilities: RuneCapabilities = DEFAULT_CAPABILITIES,
@@ -190,6 +247,7 @@ export const encodeBarkRuneAttrs = (
 	if (s.hidden) a.hidden = "1"
 	if (s.layout === "row" || s.layout === "inline-row") a.axis = "row"
 	else if (s.layout === "column") a.axis = "column"
+	if (typeof s.columns === "number") a.columns = String(s.columns)
 	if (s.wrap) a.flexWrap = "1"
 	if (s.align !== undefined) a.align = s.align === "start" ? "flex-start" : s.align
 	if (s.justify !== undefined) a.justify = s.justify
@@ -227,8 +285,8 @@ export const encodeBarkRuneAttrs = (
 		if (pin === "fill") {
 			a.pin = "0 0 0 0"
 		} else if ("anchor" in pin) {
-			const ox = typeof pin.offsetX === "number" ? pin.offsetX : 0
-			const oy = typeof pin.offsetY === "number" ? pin.offsetY : 0
+			const ox = resolvePinLength(pin.offsetX) ?? 0
+			const oy = resolvePinLength(pin.offsetY) ?? 0
 			if (pin.anchor === "topStart") {
 				a.absolute = "1"
 				a.left = formatNum(ox)
@@ -241,7 +299,10 @@ export const encodeBarkRuneAttrs = (
 				a.pin = `_ _ ${formatNum(ox)} ${formatNum(oy)}`
 			}
 		} else {
-			const n = (v: unknown) => (typeof v === "number" ? formatNum(v) : "_")
+			const n = (v: unknown) => {
+				const resolved = resolvePinLength(v)
+				return resolved !== undefined ? formatNum(resolved) : "_"
+			}
 			a.pin = `${n(pin.start)} ${n(pin.top)} ${n(pin.end)} ${n(pin.bottom)}`
 		}
 	}
@@ -285,7 +346,7 @@ export const encodeBarkRuneAttrs = (
 
 	if (s.ring !== undefined) {
 		a.ring = col(s.ring.color)
-		a.ringWidth = formatNum(s.ring.width)
+		a.ringWidth = meta?.hairlineRing ? "0.5" : formatNum(s.ring.width)
 	}
 	if (meta?.shadowToken !== undefined) {
 		a.shadow = meta.shadowToken
@@ -300,9 +361,12 @@ export const encodeBarkRuneAttrs = (
 	if (s.fontSize !== undefined) a.size = formatNum(s.fontSize)
 	if (s.lineHeight !== undefined) {
 		if (typeof s.lineHeight === "number") {
-			if (s.fontSize !== undefined && s.fontSize > 0) a.leading = formatNum(s.lineHeight / s.fontSize)
+			if (s.fontSize !== undefined && s.fontSize > 0) {
+				const ratio = s.lineHeight / s.fontSize
+				if (Math.abs(ratio - 1.3) > 1e-6) a.leading = formatNum(ratio)
+			}
 		} else {
-			a.leading = formatNum(s.lineHeight.multiple)
+			if (Math.abs(s.lineHeight.multiple - 1.3) > 1e-6) a.leading = formatNum(s.lineHeight.multiple)
 		}
 	}
 	if (typeof s.letterSpacing === "number" && s.letterSpacing !== 0) a.tracking = formatNum(s.letterSpacing)
@@ -371,12 +435,26 @@ export const encodeBarkRuneAttrs = (
 		}
 	}
 
-	// Host-specific Rune escape hatch
-	for (const [k, v] of Object.entries(s.host?.rune ?? {})) {
-		if (v === null || v === undefined) continue
-		if (s.material && (k === "fill" || k === "glass" || k.startsWith("material"))) continue
-		const wireKey = k === "windowDrag" ? "drag" : k
-		a[wireKey] = typeof v === "boolean" ? (v ? "1" : "0") : String(v)
+	// Rune-only compositor & behavior metadata (kept out of strict token-closed `BrandedStyle`s)
+	const rm = meta?.runeMeta
+	if (rm !== undefined) {
+		if (rm.panel) a.panel = "1"
+		if (rm.surfaceMotion !== undefined) a.surfaceMotion = rm.surfaceMotion
+		if (rm.fillEnd !== undefined) a.fillEnd = rm.fillEnd
+		if (rm.appearance !== undefined) a.appearance = rm.appearance
+		if (rm.drag !== undefined) a.drag = rm.drag
+		if (rm.givesWay) a.givesWay = "1"
+		if (rm.autofocus) a.autofocus = "1"
+		if (rm.anchor) a.anchor = "1"
+		if (rm.lip !== undefined) a.lip = rm.lip
+		if (rm.hoverGroup === true || (rm.hoverGroup === "rest-only" && !meta?.selected)) a.hoverGroup = "1"
+		if (rm.dash !== undefined) a.dash = rm.dash
+		if (rm.enter !== undefined) a.enter = rm.enter
+		if (rm.rich) a.rich = "1"
+		if (rm.focusFill !== undefined) a.focusFill = rm.focusFill
+		if (rm.hot) a.hot = "1"
+		if (rm.hotPose !== undefined) a.hotPose = rm.hotPose
+		if (rm.selectedTurn !== undefined && meta?.selected) a.turn = rm.selectedTurn
 	}
 
 	// Normalize opaque `#rrggbbff` -> `#rrggbb` in color-bearing attributes
@@ -395,7 +473,7 @@ export interface BarkRuneBinder {
 
 const MAX_BINDER_CACHE = 4096
 
-/** Creates a memoized Rune attribute binder over any symbolic Tessera v4 `StyleEngine`. */
+/** Creates a memoized Rune attribute binder over any symbolic Tessera `StyleEngine`. */
 export const bindBarkRune = <S extends TokenSchema>(
 	engine: StyleEngine<S, "symbolic">,
 	capabilities: RuneCapabilities = DEFAULT_CAPABILITIES,
@@ -414,10 +492,13 @@ export const bindBarkRune = <S extends TokenSchema>(
 
 		const interactive = engine.resolveInteractive(style, ctx)
 		const baseStates = ctx?.states?.filter((st) => st === "selected" || st === "disabled")
+		const selected = baseStates?.includes("selected") ?? false
 		const inspected = engine.inspect(style, { ...ctx, states: baseStates })
-		const shadowToken = isTokenRef(inspected.writes.shadow, "shadow")
-			? inspected.writes.shadow.name
-			: undefined
+		const shadowToken =
+			isTokenRef(inspected.writes.shadow, "shadow") &&
+			NATIVE_RUNE_SHADOWS.has(inspected.writes.shadow.name)
+				? inspected.writes.shadow.name
+				: undefined
 		const shadowScheme =
 			ctx?.theme?.colorScheme !== undefined && isTokenRef(ctx.theme.colorScheme, "hostScheme")
 				? ctx.theme.colorScheme.name
@@ -425,10 +506,12 @@ export const bindBarkRune = <S extends TokenSchema>(
 		const monoFont =
 			inspected.writes.font === "mono" ||
 			(isTokenRef(inspected.writes.font, "font") && inspected.writes.font.name === "mono")
+		const hairlineRing = inspected.writes.ring != null && inspected.writes.ring.width === undefined
+		const runeMeta = getRuneMeta(style)
 
 		const encoded = encodeBarkRuneAttrs(
 			interactive,
-			{ shadowToken, shadowScheme, monoFont },
+			{ shadowToken, shadowScheme, monoFont, hairlineRing, selected, runeMeta },
 			palette,
 			capabilities,
 		)
@@ -444,17 +527,23 @@ export const bindBarkRune = <S extends TokenSchema>(
 
 const defaultBarkRune = bindBarkRune(barkEngine, DEFAULT_CAPABILITIES, derivedRunePalette)
 
-/** Resolves any compiled Tessera v4 `Style` into memoized Bark Rune wire attributes. */
-export const resolveStyle = (style: Style, ctx?: ResolveContext): Readonly<Record<string, string>> =>
-	defaultBarkRune.resolve(style, ctx)
+/** Resolves any strict `BrandedStyle<"bark">` into memoized Bark Rune wire attributes. */
+export const resolveStyle = (
+	style: BrandedStyle<"bark">,
+	ctx?: ResolveContext,
+): Readonly<Record<string, string>> => {
+	barkDesign.assertStyle(style, "resolveStyle")
+	if (ctx?.theme !== undefined) barkDesign.assertTheme(ctx.theme, "resolveStyle.theme")
+	return defaultBarkRune.resolve(style, ctx)
+}
 
-/** Resolves a `Style` scoped to a named Bark theme (`BarkThemeName` or `AnyTheme`). */
+/** Resolves a strict `BrandedStyle<"bark">` scoped to a named Bark theme (`BarkThemeName` or `BarkTheme`). */
 export const resolveForTheme = (
-	style: Style,
-	theme?: AnyTheme | BarkThemeName,
+	style: BrandedStyle<"bark">,
+	theme?: BarkTheme | BarkThemeName,
 	states?: ResolveContext["states"],
 ): Readonly<Record<string, string>> =>
-	defaultBarkRune.resolve(style, {
+	resolveStyle(style, {
 		theme: typeof theme === "string" ? barkThemes[theme] : theme,
 		states,
 	})
