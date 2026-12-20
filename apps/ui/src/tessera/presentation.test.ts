@@ -1,9 +1,11 @@
 import { View } from "@effect/ui"
 import { TestHost } from "@effect/ui/testing"
-import { style } from "@mapletechlabs/tessera/style"
+import { createTheme, style, StyleContractError } from "@mapletechlabs/tessera/style"
 import { UI } from "@mapletechlabs/tessera/ui"
+import { hazelTokens } from "@mapletechlabs/tessera/ui/hazel"
 import { Effect } from "effect"
 import { expect, it } from "vitest"
+import { barkDesign } from "../design/Tokens.ts"
 import { runPlay } from "../test-play.ts"
 import { bark } from "./screen.ts"
 import { TabLayout } from "./presentation.ts"
@@ -42,7 +44,7 @@ it("keeps a field across edits and replaces its editor when the field kind chang
 })
 
 it("retains style hooks, row identity and shortcut labels on primitive buttons", () => {
-	const actionStyle = style({ height: 32 })
+	const actionStyle = barkDesign.style({ height: barkDesign.size.controlLg })
 	const button = View.build(h.button.key("open").style(actionStyle).label("Open").shortcut("⌘O"), [])
 	expect(button).toMatchObject({
 		tag: "ts:pressable",
@@ -129,5 +131,18 @@ it("distinguishes a requested scroll from verified row placement", () =>
 				command: "revealRow",
 				reason: "post-scroll measurements unavailable",
 			})
+		}),
+	))
+
+it("rejects unbranded styles and foreign themes at runtime in the shared Tessera host", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { host } = yield* TestHost.TestHost
+			const listView = build("list")
+			const list = host.createElement(listView.tag, listView.props)
+			const rogueStyle = style({ background: "#ff00ff" })
+			const foreignTheme = createTheme(hazelTokens, { name: "foreign" })
+			expect(() => host.setProp(list, UI.STYLE_PROP, rogueStyle)).toThrow(StyleContractError)
+			expect(() => host.setProp(list, UI.THEME_PROP, foreignTheme)).toThrow(StyleContractError)
 		}),
 	))

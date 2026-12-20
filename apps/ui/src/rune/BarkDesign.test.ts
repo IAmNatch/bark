@@ -1,33 +1,56 @@
 import { describe, expect, it } from "vitest"
 import { backdropOf, DEFAULT_THEME } from "@bark/protocol"
+import { UiSchema } from "@effect/ui"
 import {
+	alpha,
+	createTheme,
+	isStyle,
+	isVariantStyle,
+	style,
+	StyleContractError,
+	type Style,
+} from "@mapletechlabs/tessera/style"
+import { hazelStyles, hazelTokens } from "@mapletechlabs/tessera/ui/hazel"
+import { Schema } from "effect"
+import {
+	barkDesign,
 	barkEngine,
+	barkRuneBinding,
 	barkThemes,
 	barkTokens,
 	bindBarkRune,
+	cardStyles,
 	controlStyles,
+	downloadsStyles,
 	evaluateDerivedPalette,
 	extensionStyles,
+	findBarStyles,
 	formSheetStyles,
 	macPopoverStyles,
+	macSettingsStyles,
 	paletteStyles,
 	panelStyles,
+	peekStyles,
 	popoverStyles,
 	profileEditorStyles,
 	promptPopoverStyles,
 	resolveStyle,
 	serializeBarkRuneColor,
 	settingsStyles,
+	switcherStyles,
 } from "./BarkDesign.ts"
 import { panelFrame, rowTitleWidth } from "../design/Palette.ts"
+import { barkScreen } from "../tessera/screen.ts"
 import { surfaces } from "./sheets/Motion.ts"
 import { PALETTE_EXIT_MS, EXIT_EARLY_MS, PEEK_EXIT_MS, SHEET_EXIT_MS } from "../overlay-exit.ts"
 import { themePaint } from "./Styles.ts"
 import {
+	barkWidgetDesign,
 	barkWidgetTokens,
 	resolveWidgetColor,
 	resolveWidgetStyle,
 	widgetBarTheme,
+	widgetPartStyles,
 	widgetTheme,
 } from "./WidgetDesign.ts"
 
@@ -263,5 +286,218 @@ describe("BarkDesign declarative Tessera v4 style system", () => {
 			states: ["selected"],
 		})
 		expect(barToggleOn.fill).toBe("bar-accent")
+	})
+
+	it("validates every exported Bark and widget stylesheet and theme under strict DesignSystems", () => {
+		const sheets = [
+			panelStyles,
+			paletteStyles,
+			controlStyles,
+			extensionStyles,
+			formSheetStyles,
+			switcherStyles,
+			findBarStyles,
+			peekStyles,
+			popoverStyles,
+			macPopoverStyles,
+			macSettingsStyles,
+			promptPopoverStyles,
+			cardStyles,
+			profileEditorStyles,
+			downloadsStyles,
+			settingsStyles,
+		]
+		let checkedStyles = 0
+		for (const sheet of sheets) {
+			for (const [name, entry] of Object.entries(sheet)) {
+				const list: readonly Style[] = isStyle(entry)
+					? [entry]
+					: isVariantStyle(entry)
+						? entry.allStyles()
+						: []
+				expect(list.length, name).toBeGreaterThan(0)
+				for (const item of list) {
+					expect(barkDesign.isStyle(item), name).toBe(true)
+					expect(barkDesign.validateStyle(item, name), name).toEqual([])
+					checkedStyles++
+				}
+			}
+		}
+		expect(checkedStyles).toBeGreaterThan(150)
+
+		for (const [name, theme] of Object.entries(barkThemes)) {
+			expect(barkDesign.isTheme(theme), name).toBe(true)
+			expect(barkDesign.validateTheme(theme, name), name).toEqual([])
+		}
+
+		for (const [name, entry] of Object.entries(widgetPartStyles)) {
+			const list: readonly Style[] = isStyle(entry)
+				? [entry]
+				: isVariantStyle(entry)
+					? entry.allStyles()
+					: []
+			expect(list.length, name).toBeGreaterThan(0)
+			for (const item of list) {
+				expect(barkWidgetDesign.isStyle(item), name).toBe(true)
+				expect(barkWidgetDesign.validateStyle(item, name), name).toEqual([])
+			}
+		}
+		expect(barkWidgetDesign.validateTheme(widgetTheme)).toEqual([])
+		expect(barkWidgetDesign.validateTheme(widgetBarTheme)).toEqual([])
+
+		// Upstream Tessera `bindRune(barkEngine)` shares the same persistent `DerivedRunePalette`.
+		const boundAttrs = barkRuneBinding.current(paletteStyles.sheetPanel, { theme: barkThemes.topBar })
+		expect(boundAttrs.fill).toBe("bar-palette")
+	})
+
+	it("rejects raw literals, escape hatches, foreign tokens, and unbranded styles at compile time and runtime", () => {
+		const t = barkDesign.tokens
+		const foreignTheme = createTheme(hazelTokens, { name: "foreign-hazel" })
+
+		// Raw hex colors, inline color ops, and inline light/dark objects
+		expect(() =>
+			barkDesign.style({
+				// @ts-expect-error raw hex color forbidden in strict Bark DesignSystem
+				background: "#ff0000",
+			}),
+		).toThrow(StyleContractError)
+		expect(() =>
+			barkDesign.style({
+				// @ts-expect-error inline alpha() forbidden in strict Bark DesignSystem
+				color: alpha(t.color.fg, 0.5),
+			}),
+		).toThrow(StyleContractError)
+		expect(() =>
+			barkDesign.style({
+				// @ts-expect-error inline light/dark block forbidden in strict Bark DesignSystem
+				dark: { background: t.color.bg },
+			}),
+		).toThrow(StyleContractError)
+
+		// Raw px spacing, sizing, radii, fontSize, borderWidth, opacity, scale, and host escape hatches
+		expect(() =>
+			barkDesign.style({
+				// @ts-expect-error raw px padding forbidden
+				padding: 13,
+			}),
+		).toThrow(StyleContractError)
+		expect(() =>
+			barkDesign.style({
+				// @ts-expect-error raw px radius forbidden
+				radius: 9,
+			}),
+		).toThrow(StyleContractError)
+		expect(() =>
+			barkDesign.style({
+				// @ts-expect-error raw px height forbidden
+				height: 36,
+			}),
+		).toThrow(StyleContractError)
+		expect(() =>
+			barkDesign.style({
+				// @ts-expect-error raw fontSize forbidden
+				fontSize: 14,
+			}),
+		).toThrow(StyleContractError)
+		expect(() =>
+			barkDesign.style({
+				// @ts-expect-error raw numeric borderWidth forbidden
+				borderWidth: 1,
+			}),
+		).toThrow(StyleContractError)
+		expect(() =>
+			barkDesign.style({
+				// @ts-expect-error raw numeric opacity forbidden
+				opacity: 0.5,
+			}),
+		).toThrow(StyleContractError)
+		expect(() =>
+			barkDesign.style({
+				// @ts-expect-error host escape hatch forbidden
+				host: { rune: { panel: true } },
+			}),
+		).toThrow(StyleContractError)
+
+		// Foreign tokens / styles / themes
+		expect(() =>
+			barkDesign.style({
+				// @ts-expect-error foreign Hazel token forbidden in Bark DesignSystem
+				background: hazelTokens.color.bg,
+			}),
+		).toThrow(StyleContractError)
+
+		const rawUnbranded = style({ background: "#123456" })
+		expect(() =>
+			barkDesign.composeStyles(
+				// @ts-expect-error unbranded style forbidden in barkDesign.composeStyles
+				rawUnbranded,
+			),
+		).toThrow(StyleContractError)
+		expect(() =>
+			barkDesign.composeStyles(
+				// @ts-expect-error foreign Hazel branded style forbidden in barkDesign.composeStyles
+				hazelStyles.card,
+			),
+		).toThrow(StyleContractError)
+		expect(() =>
+			resolveStyle(
+				// @ts-expect-error unbranded style forbidden in resolveStyle
+				rawUnbranded,
+			),
+		).toThrow(StyleContractError)
+		expect(() => resolveStyle(paletteStyles.band, { theme: foreignTheme })).toThrow(StyleContractError)
+
+		// Strict component layout slot & bound screen type enforcement
+		const StrictChip = barkDesign.component({
+			props: { label: Schema.String },
+			view: (h, props) => h.box.style(paletteStyles.searchToken).children(h.text(props.label)),
+		})
+		expect(() =>
+			StrictChip({ label: "ok", style: barkDesign.layout({ grow: true, marginTop: t.space[2] }) }),
+		).not.toThrow()
+		expect(() =>
+			StrictChip({
+				label: "repaint",
+				// @ts-expect-error paint style forbidden in layout-only component slot
+				style: paletteStyles.sheetPanel,
+			}),
+		).toThrow(StyleContractError)
+
+		// Compile-time check that barkScreen and barkDesign.screen both reject unbranded styles & foreign themes
+		const checkCompileTime = () => {
+			barkScreen({
+				name: "CompileCheckBarkScreen",
+				props: Schema.Struct({}),
+				model: Schema.Struct({}),
+				message: UiSchema.TaggedEnum({}),
+			}).make({
+				init: () => ({}),
+				update: {},
+				view: (h) =>
+					h.stack
+						// @ts-expect-error foreign theme rejected on barkScreen
+						.theme(foreignTheme)
+						// @ts-expect-error unbranded style rejected on barkScreen
+						.style(rawUnbranded),
+			})
+			barkDesign
+				.screen({
+					name: "CompileCheckBoundScreen",
+					props: Schema.Struct({}),
+					model: Schema.Struct({}),
+					message: UiSchema.TaggedEnum({}),
+				})
+				.make({
+					init: () => ({}),
+					update: {},
+					view: (h) =>
+						h.box
+							// @ts-expect-error foreign theme rejected on barkDesign.screen
+							.theme(foreignTheme)
+							// @ts-expect-error unbranded style rejected on barkDesign.screen
+							.style(rawUnbranded),
+				})
+		}
+		expect(typeof checkCompileTime).toBe("function")
 	})
 })

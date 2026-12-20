@@ -1,12 +1,15 @@
 /**
- * Bark's platform-agnostic Tessera v4 design system (`@mapletechlabs/tessera/style`):
- * tokens, scoped themes, and composable styles shared across views and hosts.
+ * Bark's platform-agnostic strict Tessera Design System (`@mapletechlabs/tessera/style`):
+ * token-closed `barkDesign`, scoped themes, and composable styles shared across views and hosts.
  */
 export {
+	barkDesign,
 	barkTokens,
 	barkThemes,
 	barkThemeByName,
+	type BarkTheme,
 	type BarkThemeName,
+	type BarkTokenSchema,
 	FIND_BAR_HEIGHT,
 	FIND_BAR_WIDTH,
 	PALETTE_FIELD,

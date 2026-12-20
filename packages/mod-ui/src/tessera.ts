@@ -15,6 +15,7 @@ import { ensureChoiceStyles } from "@mapletechlabs/tessera/ui/web/primitives/con
 import { ensureStyles as ensureTextStyles } from "@mapletechlabs/tessera/ui/web/primitives/content/styles"
 import { spinner } from "@mapletechlabs/tessera/ui/web/primitives/overlays/spinner"
 import { wave } from "@mapletechlabs/tessera/ui/web/primitives/overlays/wave"
+import { hazel } from "@mapletechlabs/tessera/ui/hazel"
 import { Layer } from "effect"
 
 export { keys, UI, type Elements } from "./controls.ts"
@@ -204,6 +205,10 @@ const renderers = (["box", "text", "pressable", "image"] as const).map((kind) =>
 		return primitive
 	}),
 )
-export const hostLayer = WebHost.layer().pipe(
-	Layer.provide(Layer.merge(webPrimitivesLayer(renderers).pipe(Layer.orDie), webIconsLayer(tablerIcons))),
-)
+export const makeHostLayer = (doc?: Document) =>
+	WebHost.layer({ designSystem: hazel, document: doc }).pipe(
+		Layer.provide(
+			Layer.merge(webPrimitivesLayer(renderers).pipe(Layer.orDie), webIconsLayer(tablerIcons)),
+		),
+	)
+export const hostLayer = makeHostLayer()

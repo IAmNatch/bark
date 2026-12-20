@@ -1,16 +1,15 @@
 /**
- * Bark's Widget Design System: extends Hazel's canonical `hazelTokens` with Bark's live
- * `hostColor` channels (`ink-*`, `bar-*`) and scoped themes (`widget`, `widgetBar`) so mod
- * widgets resolve directly from `hazelStyles` in symbolic mode with O(1) theme dragging.
+ * Bark's Strict Widget Design System: extends Hazel's canonical `hazelTokens` with Bark's live
+ * `hostColor` channels (`ink-*`, `bar-*`) and creates a strict `DesignSystem<"bark-widget">`
+ * (`barkWidgetDesign`) with sparse delta themes (`widgetTheme`, `widgetBarTheme`) so mod widgets
+ * resolve directly from `hazelStyles` + strict `widgetPartStyles` in symbolic mode with O(1) dragging.
  */
 import { hazelStyles, hazelTokens } from "@mapletechlabs/tessera/ui/hazel"
 import {
 	alpha,
+	createDesignSystem,
 	createEngine,
-	createStyles,
-	createTheme,
 	mix,
-	variants,
 	type ResolveContext,
 	type Style,
 } from "@mapletechlabs/tessera/style"
@@ -18,6 +17,12 @@ import { bindBarkRune, derivedRunePalette, serializeBarkRuneColor } from "./Bark
 
 export const barkWidgetTokens = hazelTokens
 	.extend(() => ({
+		palette: {
+			widgetSuccess: "#10b981",
+			widgetWarning: "#f59e0b",
+			widgetDanger: "#ef4444",
+			widgetInfo: "#0ea5e9",
+		},
 		hostColor: {
 			"ink-text": { light: "#18181b", dark: "#fafafa", cssVar: "--text" },
 			"ink-muted": { light: "#52525b", dark: "#a1a1aa", cssVar: "--muted" },
@@ -45,10 +50,32 @@ export const barkWidgetTokens = hazelTokens
 		},
 	}))
 
+export const barkWidgetDesign = createDesignSystem(barkWidgetTokens, {
+	name: "bark-widget",
+	scales: {
+		size: {
+			hairline: 1,
+			iconXs: 14,
+			iconSm: 16,
+			iconMd: 18,
+			iconLg: 20,
+			checkboxMinH: 24,
+		},
+		opacity: {
+			detail: 0.75,
+		},
+	},
+})
+
 const widgetColors = (prefix: "ink" | "bar") => {
 	const h = <K extends "text" | "muted" | "accent" | "palette" | "key" | "line" | "pressed">(name: K) =>
 		barkWidgetTokens.hostColor[`${prefix}-${name}`]
-	return {
+	return (p: {
+		readonly widgetSuccess: Parameters<typeof alpha>[0]
+		readonly widgetWarning: Parameters<typeof alpha>[0]
+		readonly widgetDanger: Parameters<typeof alpha>[0]
+		readonly widgetInfo: Parameters<typeof alpha>[0]
+	}) => ({
 		fg: h("text"),
 		"muted-fg": h("muted"),
 		"fg-2": h("muted"),
@@ -71,71 +98,75 @@ const widgetColors = (prefix: "ink" | "bar") => {
 		"toggle-edge": h("line"),
 		"chip-selected": alpha(h("accent"), 0.08),
 		"chip-selected-border": alpha(h("accent"), 0.5),
-		"success-subtle": alpha("#10b981", 0.16),
-		"success-subtle-fg": mix("#10b981", h("text"), 0.4, { space: "srgb" }),
-		"warning-subtle": alpha("#f59e0b", 0.16),
-		"warning-subtle-fg": mix("#f59e0b", h("text"), 0.4, { space: "srgb" }),
-		"danger-subtle": alpha("#ef4444", 0.16),
-		"danger-subtle-fg": mix("#ef4444", h("text"), 0.4, { space: "srgb" }),
-		"info-subtle": alpha("#0ea5e9", 0.16),
-		"info-subtle-fg": mix("#0ea5e9", h("text"), 0.4, { space: "srgb" }),
-	}
+		"success-subtle": alpha(p.widgetSuccess, 0.16),
+		"success-subtle-fg": mix(p.widgetSuccess, h("text"), 0.4, { space: "srgb" }),
+		"warning-subtle": alpha(p.widgetWarning, 0.16),
+		"warning-subtle-fg": mix(p.widgetWarning, h("text"), 0.4, { space: "srgb" }),
+		"danger-subtle": alpha(p.widgetDanger, 0.16),
+		"danger-subtle-fg": mix(p.widgetDanger, h("text"), 0.4, { space: "srgb" }),
+		"info-subtle": alpha(p.widgetInfo, 0.16),
+		"info-subtle-fg": mix(p.widgetInfo, h("text"), 0.4, { space: "srgb" }),
+	})
 }
 
-export const widgetTheme = createTheme(barkWidgetTokens, {
+export const widgetTheme = barkWidgetDesign.createTheme((_, p) => ({
 	name: "widget",
-	color: widgetColors("ink"),
-})
+	color: widgetColors("ink")(p),
+}))
 
-export const widgetBarTheme = widgetTheme.extend({
+export const widgetBarTheme = barkWidgetDesign.extendTheme(widgetTheme, (_, p) => ({
 	name: "widgetBar",
 	colorScheme: barkWidgetTokens.hostScheme["bar-scheme"],
-	color: widgetColors("bar"),
-})
+	color: widgetColors("bar")(p),
+}))
 
 /** Symbolic Tessera v4 engine for mod widgets, reusing Hazel tokens & styles directly. */
 export const barkWidgetsEngine = createEngine(barkWidgetTokens, { colorMode: "symbolic" })
 const widgetRune = bindBarkRune(barkWidgetsEngine, { glass: true }, derivedRunePalette)
 
-// Part-level widget styles that complement `hazelStyles` for Bark's Rune widget helper tree.
-const widgetPartStyles = createStyles({
+const wt = barkWidgetDesign.tokens
+const wsz = barkWidgetDesign.size
+const wop = barkWidgetDesign.opacity
+
+// Strict token-closed part-level widget styles that complement `hazelStyles` for Bark's Rune widget helper tree.
+export const widgetPartStyles = barkWidgetDesign.createStyles({
 	spacer: { grow: true },
-	dividerLine: { width: "full", height: 1, background: barkWidgetTokens.color.border },
-	progressRoot: { layout: "column", gap: barkWidgetTokens.space[1], grow: true },
-	progressLabel: { text: barkWidgetTokens.text.caption, color: barkWidgetTokens.color["muted-fg"] },
+	dividerLine: { width: "full", height: wsz.hairline, background: wt.color.border },
+	progressRoot: { layout: "column", gap: wt.space[1], grow: true },
+	progressLabel: { text: wt.text.caption, color: wt.color["muted-fg"] },
 	checkboxControl: {
 		layout: "row",
 		align: "center",
 		justify: "center",
-		minHeight: 24,
+		minHeight: wsz.checkboxMinH,
 	},
 	checkboxBox: {
 		layout: "row",
 		align: "center",
 		justify: "center",
-		size: 16,
-		radius: barkWidgetTokens.radius.sm,
-		ring: { color: barkWidgetTokens.color.input, width: 1 },
+		size: wsz.iconSm,
+		radius: wt.radius.sm,
+		ring: { color: wt.color.input, width: 1 },
 		selected: {
-			background: barkWidgetTokens.color.primary,
-			color: barkWidgetTokens.color["primary-fg"],
+			background: wt.color.primary,
+			color: wt.color["primary-fg"],
 			ring: null,
 		},
 	},
-	toggleText: { layout: "column", gap: 2, shrink: true },
-	toggleLabel: { text: barkWidgetTokens.text.label, color: barkWidgetTokens.color.fg },
-	toggleDescription: { text: barkWidgetTokens.text.caption, color: barkWidgetTokens.color["muted-fg"] },
-	badgeDetail: { text: barkWidgetTokens.text.caption, color: barkWidgetTokens.color["muted-fg"] },
-	buttonDetail: { text: barkWidgetTokens.text.caption, opacity: 0.75 },
-	buttonIcon: variants({
-		base: { size: 16 },
+	toggleText: { layout: "column", gap: wt.space["0.5"], shrink: true },
+	toggleLabel: { text: wt.text.label, color: wt.color.fg },
+	toggleDescription: { text: wt.text.caption, color: wt.color["muted-fg"] },
+	badgeDetail: { text: wt.text.caption, color: wt.color["muted-fg"] },
+	buttonDetail: { text: wt.text.caption, opacity: wop.detail },
+	buttonIcon: barkWidgetDesign.variants({
+		base: { size: wsz.iconSm },
 		variants: {
 			size: {
-				xsmall: { size: 14 },
-				toolbar: { size: 16 },
-				small: { size: 16 },
-				regular: { size: 18 },
-				large: { size: 20 },
+				xsmall: { size: wsz.iconXs },
+				toolbar: { size: wsz.iconSm },
+				small: { size: wsz.iconSm },
+				regular: { size: wsz.iconMd },
+				large: { size: wsz.iconLg },
 			},
 		},
 		defaultVariants: { size: "regular" },

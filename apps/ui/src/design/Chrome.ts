@@ -1,44 +1,45 @@
-import { createStyles, variants } from "@mapletechlabs/tessera/style"
-import { barkTokens as t, FIND_BAR_HEIGHT, SWITCHER_MEASURES } from "./Tokens.ts"
+import { registerRuneMeta } from "./RuneMeta.ts"
+import { barkDesign } from "./Tokens.ts"
+
+const t = barkDesign.tokens
+const sz = barkDesign.size
+const op = barkDesign.opacity
+const fr = barkDesign.focusRing
 
 /** Narrow Form Sheet (Feedback) — clean form field, button, and heading styles. */
-export const formSheetStyles = createStyles({
-	textField: { layout: "column", gap: 0 },
+export const formSheetStyles = barkDesign.createStyles({
+	textField: { layout: "column", gap: t.space[0] },
 	textFieldLabel: { hidden: true },
 	textFieldInput: {
-		height: 13 * 1.3 + 16,
-		paddingX: 10,
-		paddingY: 8,
-		radius: 8,
+		height: sz.formInputH,
+		paddingX: t.space[10],
+		paddingY: t.space[8],
+		radius: t.radius.tile,
 		background: t.color.card,
 		color: t.color.fg,
-		fontSize: 13,
-		lineHeight: 13 * 1.3,
+		text: t.text.bodyMd,
 		caretColor: t.color.accent,
 		selectionBackground: t.color.accent,
 		selectionColor: t.color.bg,
 		placeholderColor: t.color.muted,
-		shadow: [{ x: 0, y: 0, blur: 0, spread: 1, color: t.color.line, inset: true }],
+		shadow: t.shadow.fieldInset,
 		focusVisible: {
-			shadow: [
-				{ x: 0, y: 0, blur: 0, spread: 1, color: t.color.accent, inset: true },
-				{ x: 0, y: 0, blur: 0, spread: 3, color: t.color["accent-wash"] },
-			],
+			shadow: t.shadow.fieldFocus,
 		},
-		disabled: { opacity: 0.6 },
+		disabled: { opacity: op.muted },
 	},
-	button: variants({
+	button: barkDesign.variants({
 		base: {
 			layout: "row",
 			align: "center",
 			justify: "center",
-			height: 30,
-			paddingX: 14,
-			radius: 8,
-			fontSize: 13,
+			height: sz.controlMd,
+			paddingX: t.space[14],
+			radius: t.radius.tile,
+			text: t.text.bodyMd,
 			fontWeight: t.weight.strong,
-			focusVisible: { focusRing: { color: t.color.muted, width: 2, offset: 2 } },
-			disabled: { opacity: 0.45 },
+			focusVisible: { focusRing: fr.muted },
+			disabled: { opacity: op.disabledMid },
 		},
 		variants: {
 			variant: {
@@ -60,45 +61,49 @@ export const formSheetStyles = createStyles({
 		},
 		defaultVariants: { variant: "primary" },
 	}),
-	heading: { paddingStart: 2, fontSize: 14, fontWeight: t.weight.semibold, color: t.color.fg },
+	heading: {
+		paddingStart: t.space[2],
+		text: t.text.control,
+		fontWeight: t.weight.semibold,
+		color: t.color.fg,
+	},
 })
 
 /** Tab Switcher (`TabSwitcher.ts`) — exact Arc 1.170 fractional measures & overlay favicon. */
-export const switcherStyles = createStyles({
+export const switcherStyles = barkDesign.createStyles({
 	sheetBackdrop: {
-		pin: { anchor: "topStart", offsetX: 0, offsetY: 0 },
+		pin: { anchor: "topStart", offsetX: t.space[0], offsetY: t.space[0] },
 		width: "full",
 		height: "full",
 	},
 	sheetPanel: {
 		layout: "row",
 		align: "center",
-		gap: SWITCHER_MEASURES.card.pitch - SWITCHER_MEASURES.card.width,
-		paddingY: SWITCHER_MEASURES.top,
-		paddingX: SWITCHER_MEASURES.side,
-		radius: 26,
+		gap: t.space.switcherGap,
+		paddingY: t.space.switcherTop,
+		paddingX: t.space.switcherSide,
+		radius: t.radius.switcherPanel,
 		background: t.color.bg,
 		shadow: t.shadow.palette,
-		ring: { color: t.color.line, width: 0.5 },
-		host: { rune: { panel: true } },
+		ring: { color: t.color.line },
 	},
 	list: {
 		layout: "row",
 		align: "center",
-		gap: SWITCHER_MEASURES.card.pitch - SWITCHER_MEASURES.card.width,
+		gap: t.space.switcherGap,
 	},
-	listStart: { width: 0, height: 0 },
+	listStart: { width: sz.zero, height: sz.zero },
 	item: { layout: "column" },
-	itemControl: variants({
+	itemControl: barkDesign.variants({
 		base: {
 			layout: "column",
-			width: SWITCHER_MEASURES.card.width,
-			height: SWITCHER_MEASURES.card.height,
-			paddingTop: SWITCHER_MEASURES.thumb.top,
-			paddingStart: SWITCHER_MEASURES.thumb.left,
-			paddingEnd: SWITCHER_MEASURES.thumb.left,
-			gap: 0,
-			radius: 8,
+			width: sz.switcherCardW,
+			height: sz.switcherCardH,
+			paddingTop: t.space.switcherThumbTop,
+			paddingStart: t.space.switcherThumbLeft,
+			paddingEnd: t.space.switcherThumbLeft,
+			gap: t.space[0],
+			radius: t.radius.tile,
 		},
 		variants: {
 			current: { true: { background: t.color["card-lit"] } },
@@ -108,68 +113,77 @@ export const switcherStyles = createStyles({
 		layout: "row",
 		align: "center",
 		justify: "center",
-		width: SWITCHER_MEASURES.thumb.width,
-		height: SWITCHER_MEASURES.thumb.height,
-		radius: 6.5,
+		width: sz.switcherThumbW,
+		height: sz.switcherThumbH,
+		radius: t.radius.thumb,
 		background: t.color.key,
 		shadow: t.shadow.card,
 		overflow: "clip",
 	},
 	itemImg: { width: "full", height: "full", objectFit: "cover", objectPosition: "top" },
-	itemFallback: { layout: "row", align: "center", justify: "center", size: 32, radius: 8 },
-	itemFallbackIcon: { size: 32 },
+	itemFallback: {
+		layout: "row",
+		align: "center",
+		justify: "center",
+		size: sz.controlLg,
+		radius: t.radius.tile,
+	},
+	itemFallbackIcon: { size: sz.controlLg },
 	itemTitle: {
 		layout: "row",
 		align: "center",
-		width: SWITCHER_MEASURES.thumb.width,
-		height: 41,
-		paddingStart: 26,
-		paddingEnd: 2,
-		fontSize: 14,
+		width: sz.switcherThumbW,
+		height: sz.switcherTitleH,
+		paddingStart: t.space[26],
+		paddingEnd: t.space[2],
+		text: t.text.control,
 		fontWeight: t.weight.strong,
 	},
 	itemTrailing: {
 		pin: {
 			anchor: "topStart",
-			offsetX: SWITCHER_MEASURES.thumb.left + 2,
-			offsetY: SWITCHER_MEASURES.thumb.top + SWITCHER_MEASURES.thumb.height + 12.5,
+			offsetX: t.space.switcherTrailingX,
+			offsetY: t.space.switcherTrailingY,
 		},
-		size: 16,
+		size: sz.iconBase,
 	},
-	itemFavicon: { size: 16 },
+	itemFavicon: { size: sz.iconBase },
 })
 
+registerRuneMeta(switcherStyles.sheetPanel, { panel: true })
+
 /** Find Bar (`FindBar.ts`). */
-export const findBarStyles = createStyles({
-	searchField: { layout: "row", align: "center", grow: true, gap: 2 },
-	searchIcon: { color: t.color.muted, marginEnd: 8 },
+export const findBarStyles = barkDesign.createStyles({
+	searchField: { layout: "row", align: "center", grow: true, gap: t.space[2] },
+	searchIcon: { color: t.color.muted, marginEnd: t.space[8] },
 	searchBox: { layout: "row", align: "center", grow: true, shrink: true },
 	searchInput: {
 		grow: true,
-		paddingY: (FIND_BAR_HEIGHT - 14 * 1.3) / 2,
+		paddingY: t.space.findBarInputPadY,
 		color: t.color.fg,
-		fontSize: 14,
+		text: t.text.control,
 		placeholderColor: t.color.muted,
 		caretColor: t.color.accent,
 		selectionBackground: t.color.accent,
 		selectionColor: t.color.bg,
 	},
-	searchTrailing: { layout: "row", align: "center", gap: 2 },
-	banner: { fontSize: 12, color: t.color.muted, numeric: true, marginX: 6 },
-	bannerDescription: { fontSize: 12, color: t.color.muted, numeric: true, marginX: 6 },
+	searchTrailing: { layout: "row", align: "center", gap: t.space[2] },
+	banner: { text: t.text.caption, color: t.color.muted, numeric: true, marginX: t.space[6] },
+	bannerDescription: { text: t.text.caption, color: t.color.muted, numeric: true, marginX: t.space[6] },
 	button: {
 		layout: "row",
 		align: "center",
 		justify: "center",
-		size: 28,
-		radius: 8,
+		size: sz.controlSm,
+		radius: t.radius.tile,
 		color: t.color.muted,
 		hover: { backgroundOverlay: t.color.tile },
 		press: { backgroundOverlay: t.color["tile-hover"] },
-		disabled: { opacity: 0.4 },
-		host: { rune: { hoverGroup: true } },
+		disabled: { opacity: op.disabled },
 	},
 	buttonIcon: {
 		groupHover: { color: t.color.fg },
 	},
 })
+
+registerRuneMeta(findBarStyles.button, { hoverGroup: true })

@@ -5,7 +5,7 @@
  * `downloadsBox`, `tileColumns`), profile-theme repaints, and canvas/blur maths stay here.
  */
 import { backdropOf, type BrowserState, CONTENT_INSET, DEFAULT_THEME, pageTopOf } from "@bark/protocol"
-import type { PrimitiveStateKey, Style } from "@mapletechlabs/tessera/style"
+import type { BrandedStyle, PrimitiveStateKey } from "@mapletechlabs/tessera/style"
 import { averageColor, blendedColors, grainOpacity, shownTheme } from "../theme.ts"
 import {
 	barkThemes,
@@ -53,8 +53,8 @@ const TILE = { side: 8, ring: 40 }
 const DL_WELL = "ink-text@0.05"
 const over = { absolute: "1", left: "0", top: "0", width: "100%", height: "100%" } satisfies Attrs
 
-// Class -> Tessera v4 Style for ThemeEditor (`.te-*`) & Downloads sub-elements (`.dl-*`).
-const TE_CLASS_STYLES = new Map<string, Style>([
+// Class -> strict Bark style for ThemeEditor (`.te-*`) & Downloads sub-elements (`.dl-*`).
+const TE_CLASS_STYLES = new Map<string, BrandedStyle<"bark">>([
 	["te-pad", cardStyles.tePad],
 	["te-modes", cardStyles.teModes],
 	["te-mode", cardStyles.teMode],
@@ -71,7 +71,7 @@ const TE_CLASS_STYLES = new Map<string, Style>([
 	["te-dial", cardStyles.teDial],
 ])
 
-const DL_CLASS_STYLES = new Map<string, Style>([
+const DL_CLASS_STYLES = new Map<string, BrandedStyle<"bark">>([
 	["dl-list", cardStyles.dlList],
 	["dl-row", cardStyles.dlRow],
 	["dl-tile", cardStyles.dlTile],

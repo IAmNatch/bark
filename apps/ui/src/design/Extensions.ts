@@ -1,104 +1,105 @@
-import { alpha, createStyles, linearGradient, variants } from "@mapletechlabs/tessera/style"
-import { barkTokens as t } from "./Tokens.ts"
+import { barkDesign } from "./Tokens.ts"
 
-export const extensionStyles = createStyles({
+const t = barkDesign.tokens
+const sz = barkDesign.size
+const op = barkDesign.opacity
+const sc = barkDesign.scale
+
+export const extensionStyles = barkDesign.createStyles({
 	// AppKit renders the labels inside each glass capsule.
 	linkCapsule: { material: t.material.floating, radius: t.radius.full },
 	toastPill: { material: t.material.floating, radius: t.radius.full },
 
-	mark: variants({
+	mark: barkDesign.variants({
 		base: {},
 		variants: {
 			surface: {
 				about: {
-					size: 48,
-					radius: 12,
+					size: sz.markAbout,
+					radius: t.radius.card,
 					align: "center",
 					justify: "center",
 					background: t.color.cedar,
 					color: t.color.white,
 				},
 				nav: {
-					size: 34,
-					radius: 10,
+					size: sz.markNav,
+					radius: t.radius.sheet,
 					align: "center",
 					justify: "center",
-					backgroundGradient: linearGradient(145, [t.color.amber, 0], [t.color.cedar, 0.7]),
-					shadow: [
-						{ x: 0, y: 1, blur: 0, color: "#ffffff59", inset: true },
-						{ x: 0, y: 2, blur: 6, color: alpha(t.color["cedar-deep"], 0.3) },
-					],
+					backgroundGradient: barkDesign.linearGradient(
+						145,
+						[t.color.amber, 0],
+						[t.color.cedar, 0.7],
+					),
+					shadow: t.shadow.markNav,
 				},
 			},
 		},
 		defaultVariants: { surface: "about" },
 	}),
-	markGlyph: variants({
+	markGlyph: barkDesign.variants({
 		base: {},
 		variants: {
 			surface: {
-				about: { size: 34, color: t.color.white },
-				nav: { size: 20, color: t.color.white },
+				about: { size: sz.markNav, color: t.color.white },
+				nav: { size: sz.iconXl, color: t.color.white },
 			},
 		},
 		defaultVariants: { surface: "about" },
 	}),
 
-	tile: variants({
+	tile: barkDesign.variants({
 		base: {
-			size: 28,
-			radius: 8,
+			size: sz.controlSm,
+			radius: t.radius.tile,
 			align: "center",
 			justify: "center",
 			color: t.color.white,
-			shadow: [
-				{ x: 0, y: 1, blur: 0, color: "#ffffff4d", inset: true },
-				{ x: 0, y: -1, blur: 0, color: "#0000001f", inset: true },
-				{ x: 0, y: 1, blur: 2, color: "#0000002e" },
-			],
+			shadow: t.shadow.tile,
 		},
 		variants: {
 			size: {
 				regular: {},
-				catalog: { size: 34, radius: 10 },
-				large: { size: 44, radius: 12 },
+				catalog: { size: sz.markNav, radius: t.radius.sheet },
+				large: { size: sz.tileLg, radius: t.radius.card },
 			},
-			letter: { true: { fontSize: 14, fontWeight: t.weight.bold } },
+			letter: { true: { text: t.text.control, fontWeight: t.weight.bold } },
 		},
 		defaultVariants: { size: "regular" },
 	}),
-	tileIcon: variants({
+	tileIcon: barkDesign.variants({
 		base: { color: t.color.white },
 		variants: {
 			size: {
 				regular: {},
-				catalog: { size: 20, color: t.color.white },
-				large: { size: 24, color: t.color.white },
+				catalog: { size: sz.iconXl, color: t.color.white },
+				large: { size: sz.swatchSm, color: t.color.white },
 			},
 		},
 		defaultVariants: { size: "regular" },
 	}),
 
-	profileMark: variants({
+	profileMark: barkDesign.variants({
 		base: {},
 		variants: {
 			place: {
 				row: {
-					size: 32,
+					size: sz.controlLg,
 					radius: t.radius.md,
 					align: "center",
 					justify: "center",
 					background: t.color.card,
 					shadow: t.shadow.card,
-					fontSize: 16,
+					text: t.text.titleSm,
 				},
 				nav: {
-					size: 28,
-					radius: 14,
+					size: sz.controlSm,
+					radius: t.radius.lg,
 					align: "center",
 					justify: "center",
-					fontSize: 14,
-					shadow: [{ x: 0, y: 0, blur: 0, spread: 1, color: t.color.divider, inset: true }],
+					text: t.text.control,
+					shadow: t.shadow.profileNav,
 				},
 				pickerTitle: {
 					layout: "row",
@@ -114,7 +115,7 @@ export const extensionStyles = createStyles({
 		},
 		defaultVariants: { place: "row" },
 	}),
-	profileMarkGlyph: variants({
+	profileMarkGlyph: barkDesign.variants({
 		base: {},
 		variants: {
 			place: {
@@ -130,14 +131,14 @@ export const extensionStyles = createStyles({
 		},
 		defaultVariants: { place: "row" },
 	}),
-	profileMarkEmoji: variants({
+	profileMarkEmoji: barkDesign.variants({
 		base: {},
 		variants: {
 			place: {
 				row: {},
-				nav: { fontSize: 14, lineHeight: 14 },
-				pickerTitle: { fontSize: 16 },
-				pickerChoice: { fontSize: 17 },
+				nav: { text: t.text.emojiSm },
+				pickerTitle: { text: t.text.titleSm },
+				pickerChoice: { text: t.text.emojiLg },
 			},
 		},
 		defaultVariants: { place: "row" },
@@ -145,50 +146,37 @@ export const extensionStyles = createStyles({
 
 	themeSwatch: {
 		radius: t.radius.md,
-		ring: { color: t.color["swatch-ring"], width: 0.5 },
-		hover: { scale: 1.03 },
+		ring: { color: t.color["swatch-ring"] },
+		hover: { scale: sc.hoverSwatch },
 		selected: {
-			shadow: [
-				{ x: 0, y: 0, blur: 0, spread: 2, color: t.color.bg },
-				{ x: 0, y: 0, blur: 0, spread: 4, color: t.color.fg },
-			],
+			shadow: t.shadow.swatchSelected,
 		},
 	},
 
 	windowPreview: {
-		height: 54,
+		height: sz.windowPreviewH,
 		radius: t.radius.md,
 		selected: {
-			shadow: [
-				{ x: 0, y: 0, blur: 0, spread: 2, color: t.color["settings-surface"] },
-				{ x: 0, y: 0, blur: 0, spread: 4, color: t.color.fg },
-			],
+			shadow: t.shadow.windowPreviewSelected,
 		},
 	},
 	windowPreviewPage: {
-		radius: 4,
+		radius: t.radius.xs,
 		background: t.color.surface,
-		shadow: [
-			{ x: 0, y: 1, blur: 3, color: "#0000001f" },
-			{ x: 0, y: 0, blur: 0, spread: 1, color: t.color.divider, inset: true },
-		],
+		shadow: t.shadow.windowPreviewPage,
 	},
 	windowPreviewTabs: {
-		width: 16,
-		height: 3,
-		radius: 1.5,
+		width: sz.iconBase,
+		height: sz.barThin,
+		radius: t.radius.hair,
 		background: t.color.muted,
-		opacity: 0.55,
-		shadow: [
-			{ x: 0, y: 7, blur: 0, color: t.color.muted },
-			{ x: 0, y: 14, blur: 0, color: t.color.muted },
-			{ x: 0, y: 21, blur: 0, color: t.color.muted },
-		],
+		opacity: op.subtle,
+		shadow: t.shadow.windowPreviewTabs,
 	},
 	windowPreviewAddress: {
-		height: 5,
-		radius: 2.5,
+		height: sz.barAddress,
+		radius: t.radius.pillXs,
 		background: t.color.fg,
-		opacity: 0.76,
+		opacity: op.strong,
 	},
 })

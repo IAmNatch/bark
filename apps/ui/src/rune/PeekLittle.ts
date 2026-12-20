@@ -3,7 +3,7 @@
  * resolved declaratively from `BarkDesign.ts` (`barkThemes.peek` and `barkThemes.littleArc`).
  */
 import { type BrowserState, LITTLE_ARC_TOOLBAR_HEIGHT } from "@bark/protocol"
-import type { Style } from "@mapletechlabs/tessera/style"
+import type { BrandedStyle } from "@mapletechlabs/tessera/style"
 import { barkThemes, peekStyles, resolveStyle } from "./BarkDesign.ts"
 import type { Node } from "./Host.ts"
 import { nativeStyle } from "./Styles.ts"
@@ -17,8 +17,8 @@ const NARROW = 520
 /** `.little-arc::after`: the page's place under the toolbar, 8 in from the window's other sides. */
 const PAGE = { side: 8, radius: 8 }
 
-// Non-Tessera Little Arc class -> Tessera v4 Style.
-const LITTLE_ARC_STYLES = new Map<string, Style>([
+// Non-Tessera Little Arc class -> strict Bark style.
+const LITTLE_ARC_STYLES = new Map<string, BrandedStyle<"bark">>([
 	["little-arc-toolbar", peekStyles.littleArcToolbar],
 	["little-arc-site", peekStyles.littleArcSite],
 	["little-arc-page", peekStyles.littleArcPage],
