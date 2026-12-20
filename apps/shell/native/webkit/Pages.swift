@@ -956,6 +956,23 @@ extension Tab {
     let others = current & ~1
     WebKitPrivate.setUInt(view, "_setPageMuted:", muted ? others | 1 : others)
   }
+
+  /// Draws the page dark or not with WebKit's Adaptive Dark Mode, Safari's from macOS 27.3
+  /// (`_axCustomColorModeEnabled`), the site controls' Dark Mode. The preference is the page's own: each
+  /// page makes its configuration, and WebKit applies a change at once, with no reload. A WebKit built
+  /// without the mode keeps the setter as a stub that does nothing, so it is read back and said once.
+  func setAdaptiveDark(_ dark: Bool) {
+    let preferences = view.configuration.preferences
+    WebKitPrivate.setBool(preferences, "_setAXCustomColorModeEnabled:", dark)
+    if dark, WebKitPrivate.bool(preferences, "_axCustomColorModeEnabled") == false,
+      !Tab.adaptiveDarkMissing
+    {
+      Tab.adaptiveDarkMissing = true
+      FileHandle.standardError.write(
+        Data("WebKit has no Adaptive Dark Mode on this system: WebKit sites stay light\n".utf8))
+    }
+  }
+  private static var adaptiveDarkMissing = false
 }
 
 // MARK: - Find
@@ -1662,6 +1679,7 @@ private func apply(_ cmd: Object) {
     if let tab, tab.holds(radius: cmd.number("value")) { return }
     squircle((tab?.surface ?? view)?.layer, radius: cmd.number("value"))
   case "mute": tab?.setMuted(value)
+  case "autoDark": tab?.setAdaptiveDark(value)
   case "background": if let color = cmd["value"] as? String { tab?.setBackground(color) }
   case "popup":
     if let tab, let url = (cmd["url"] as? String).flatMap({ URL(string: $0) }) {

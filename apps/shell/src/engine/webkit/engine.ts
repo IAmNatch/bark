@@ -23,16 +23,45 @@ export const storeIdOf = (root: string, profile: string) => {
 }
 
 /**
+ * The first macOS whose WebKit lets an app draw a light page dark (`_axCustomColorModeEnabled` on
+ * `WKPreferences`, Safari's Adaptive Dark Mode), as WebKit marks it (`WK_API_AVAILABLE(macos(27.3))`).
+ */
+const ADAPTIVE_DARK_MODE = [27, 3] as const
+
+/** Whether the macOS `version` names (`27.3.1`, say) is the `[major, minor]` given or later. */
+const atLeast = (version: string, [major, minor]: readonly [number, number]) => {
+	const [have = 0, haveMinor = 0] = version.split(".").map(Number)
+	return have > major || (have === major && haveMinor >= minor)
+}
+
+/**
  * What the native host's WebKit pages do of what a portable host otherwise lacks (`PageEngine.swift`):
  * WebKit's inspector, `view-source:` pages, the site's camera, microphone and location asked of the
- * browser, and WebKit's Picture in Picture.
+ * browser, and WebKit's Picture in Picture; and on the macOS `macOS` names from 27.3 on, its Adaptive
+ * Dark Mode for the site controls' Dark Mode (`AutoDarkMode`).
  */
-export const WEBKIT_FEATURES: PageTransportDefinition["features"] = [
+export const webKitFeatures = (macOS: string | undefined): PageTransportDefinition["features"] => [
 	"DevTools",
 	"ViewSource",
 	"SitePermissions",
 	"PictureInPicture",
+	...(macOS !== undefined && atLeast(macOS, ADAPTIVE_DARK_MODE) ? (["AutoDarkMode"] as const) : []),
 ]
+
+const SYSTEM_VERSION = "/System/Library/CoreServices/SystemVersion.plist"
+
+/** The version a `SystemVersion.plist` names (`ProductVersion`), or none when it names none. */
+export const productVersion = (plist: string): string | undefined =>
+	/<key>ProductVersion<\/key>\s*<string>([^<]{1,32})<\/string>/.exec(plist)?.[1]
+
+/** The macOS the shell runs on, or none off macOS. */
+export const systemMacOS = (): string | undefined => {
+	try {
+		return productVersion(readFileSync(SYSTEM_VERSION, "utf8"))
+	} catch {
+		return undefined
+	}
+}
 
 /** The system's WebKit, whose version is the engine's: pages are drawn by the one macOS carries. */
 const WEBKIT_INFO = "/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist"

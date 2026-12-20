@@ -1,4 +1,4 @@
-import { WEBKIT_FEATURES, webKitEngine } from "./engine.ts"
+import { systemMacOS, webKitEngine, webKitFeatures } from "./engine.ts"
 import { Option, Schema } from "effect"
 import { securityKeyDevice, securityKeys, securityKeysAvailable } from "../webauthn/host.ts"
 import { installSecurityKeys } from "../webauthn/page.ts"
@@ -46,7 +46,7 @@ export const webKit: NativeEngine<"WebKit"> = {
 		extensionTab: true,
 		extensionRuntime: webKitExtensions,
 	},
-	features: WEBKIT_FEATURES,
+	features: webKitFeatures(systemMacOS()),
 	drive: webKitDevTools,
 	automates: true,
 	connect(send) {
