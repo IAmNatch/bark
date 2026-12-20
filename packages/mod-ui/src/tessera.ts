@@ -1,18 +1,17 @@
-import { UI as Tessera } from "@mapletechlabs/tessera"
-import { makeWebHost } from "@mapletechlabs/tessera/web/host"
-import { registerIcons } from "@mapletechlabs/tessera/web/icons"
-import { tablerIcons } from "@mapletechlabs/tessera/web/tabler"
-import { makeRegistry } from "@mapletechlabs/tessera/web/primitives"
-import { primitive as badge } from "@mapletechlabs/tessera/web/primitives/content/badge"
-import { primitive as progress } from "@mapletechlabs/tessera/web/primitives/content/progress"
-import { primitive as text } from "@mapletechlabs/tessera/web/primitives/content/text"
-import { primitive as button } from "@mapletechlabs/tessera/web/primitives/controls/button"
-import { primitive as toggle } from "@mapletechlabs/tessera/web/primitives/controls/toggle"
-import { primitive as divider } from "@mapletechlabs/tessera/web/primitives/layout/divider"
-import { primitive as spacer } from "@mapletechlabs/tessera/web/primitives/layout/spacer"
-import { primitive as stack } from "@mapletechlabs/tessera/web/primitives/layout/stack"
-
-registerIcons(tablerIcons)
+import { Legacy as Tessera } from "@mapletechlabs/tessera/ui"
+import { WebHost } from "@mapletechlabs/tessera/web/host"
+import { webIconsLayer } from "@mapletechlabs/tessera/ui/web/icons"
+import { tablerIcons } from "@mapletechlabs/tessera/ui/web/tabler"
+import { webPrimitivesLayer } from "@mapletechlabs/tessera/web/primitives"
+import { primitive as badge } from "@mapletechlabs/tessera/ui/web/primitives/content/badge"
+import { primitive as progress } from "@mapletechlabs/tessera/ui/web/primitives/content/progress"
+import { primitive as text } from "@mapletechlabs/tessera/ui/web/primitives/content/text"
+import { primitive as button } from "@mapletechlabs/tessera/ui/web/primitives/controls/button"
+import { primitive as toggle } from "@mapletechlabs/tessera/ui/web/primitives/controls/toggle"
+import { primitive as divider } from "@mapletechlabs/tessera/ui/web/primitives/layout/divider"
+import { primitive as spacer } from "@mapletechlabs/tessera/ui/web/primitives/layout/spacer"
+import { primitive as stack } from "@mapletechlabs/tessera/ui/web/primitives/layout/stack"
+import { Layer } from "effect"
 
 // One list defines the available builders, DOM renderers and generated theme.
 const controls = [badge, progress, text, button, toggle, divider, spacer, stack]
@@ -25,4 +24,6 @@ export const UI = {
 }
 // A screen may require fewer controls than Bark provides.
 export type Elements = Tessera.Requires<Key>
-export const host = makeWebHost(makeRegistry(controls))
+export const hostLayer = WebHost.layer().pipe(
+	Layer.provide(Layer.merge(webPrimitivesLayer(controls).pipe(Layer.orDie), webIconsLayer(tablerIcons))),
+)

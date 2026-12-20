@@ -5,7 +5,7 @@ import { tablerIcons } from "@bark/mod-ui/icons"
 import { Style } from "@bark/mod-ui/style"
 import { Equal, Option, Schema } from "effect"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
-import { resolveWidgetColor, resolveWidgetStyle } from "./WidgetDesign.ts"
+import { resolveWidgetColor, resolveWidgetStyle, type WidgetColorToken } from "./WidgetDesign.ts"
 import type { Node, Input } from "./Host.ts"
 import { numberRow, WIDGET_CONTROL_ACTIONS } from "./Wire.ts"
 
@@ -158,7 +158,7 @@ function tessera(tag: string, a: Readonly<Attrs>, bar: boolean, inRow: boolean):
 	const on = (name: string) => a[name] === "true"
 	const kids: Kid[] = []
 	const activeFlags = (...names: ReadonlyArray<string>) => names.filter((name) => on(name))
-	const ink = (token: Parameters<typeof resolveWidgetColor>[0]) => resolveWidgetColor(token, bar)
+	const ink = (token: WidgetColorToken) => resolveWidgetColor(token, bar)
 
 	// Drawn only from the regular size class, which no widget frame reaches.
 	if (on("regularOnly")) return { tag: "div", attrs: { hidden: "1" }, kids, wraps: true }

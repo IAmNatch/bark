@@ -21,7 +21,7 @@ import {
 import { Style } from "./style.ts"
 import { styled } from "./html-style.ts"
 import { styles } from "./styles.ts"
-import { type Elements, host, UI } from "./tessera.ts"
+import { type Elements, hostLayer as tesseraHostLayer, UI } from "./tessera.ts"
 
 declare const __TESSERA_CSS__: string
 
@@ -84,7 +84,7 @@ const screen = <Name extends string, Props, Model, Msg, Events, R, L, RP = never
 		args.length === 1
 			? Layer.effectDiscard(Renderer.mount(args[0], {}, root))
 			: Layer.effectDiscard(Renderer.mount(args[0], args[1], root))
-	return mount.pipe(Layer.provide(host.layer()))
+	return mount.pipe(Layer.provide(tesseraHostLayer))
 }
 
 const run = <E>(app: Layer.Layer<never, E, Host>) => {

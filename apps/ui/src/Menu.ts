@@ -15,7 +15,7 @@
 import { BrowserState, hasOverlay, type MenuEntry, type OpenMenu, ShellCommand } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Match, Schema, Stream } from "effect"
 import {
 	columnHeight,

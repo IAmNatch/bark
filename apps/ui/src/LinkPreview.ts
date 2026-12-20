@@ -9,7 +9,7 @@
  */
 import { BrowserState, linkPreviewFill, linkPreviewWords } from "@bark/protocol"
 import { Subscription, UiSchema } from "@effect/ui"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema, Stream } from "effect"
 import { ShellBridge } from "./ShellBridge.ts"
 import { LinkCapsule } from "./tessera/extensions.ts"

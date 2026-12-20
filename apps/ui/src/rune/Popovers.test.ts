@@ -215,7 +215,9 @@ it("scrolls a long menu to the row the arrow keys reach", async () => {
 	})
 	try {
 		await waitFor(() => expect(doc.find("Page 59")).toBeDefined())
-		const menu = projected(patches).get(doc.find("bark-menu")!)!.attrs
+		const menuItems = projected(patches)
+		capture("history-menu", menuItems)
+		const menu = menuItems.get(doc.find("bark-menu")!)!.attrs
 		// Taller than the window, it is cut 8 short of the foot and scrolls.
 		expect(menu).toMatchObject({ material: "glass", top: "8", maxHeight: "884", scroll: "1" })
 		doc.input({ id: 0, kind: "keydown", value: "ArrowUp" })
@@ -238,6 +240,7 @@ it("sets the find bar 16 into its fitted view, with a field as tall as the bar",
 	try {
 		await waitFor(() => expect(doc.find("find-bar")).toBeDefined())
 		const items = projected(patches)
+		capture("find-bar", items)
 		expect(items.get(doc.find("find-bar")!)!.attrs).toMatchObject({
 			left: "16",
 			top: "16",

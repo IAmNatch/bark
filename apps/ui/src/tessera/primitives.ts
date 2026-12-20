@@ -6,7 +6,7 @@
  */
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
-import type { UI } from "@mapletechlabs/tessera"
+import type { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import * as Revisions from "@mapletechlabs/tessera/native/revisions"
 import { Schema } from "effect"
 import { NativeClass, nativeAttributes } from "../native-contract.ts"
@@ -45,7 +45,7 @@ export interface Primitive<N> {
 	readonly focus?: N
 	/** After a patch changed anything: work out what depends on other primitives (a field's listbox). */
 	readonly sync?: () => void
-	readonly scrollTo?: (to: UI.ScrollTarget) => void
+	readonly scrollTo?: (to: UI.ScrollTarget) => boolean
 	/** Whether a listbox list (`role` `listbox`), and its content's id. */
 	readonly listbox?: () => string | undefined
 	/** A listbox row that is current: its option's id. */
@@ -443,19 +443,22 @@ const list: Make = (kit, key) => {
 		},
 		listbox: () => listbox,
 		scrollTo: (to) => {
-			if ("to" in to && to.to === "start")
+			if ("to" in to && to.to === "start") {
 				kit.html.scrollIntoView(kit.element(start), { block: "start" })
-			else if ("key" in to)
-				for (const each of kit.primitives()) {
-					if (each.rowKey !== to.key) continue
-					for (const above of kit.ancestors(each.outer))
-						if (above === outer) {
-							kit.html.scrollIntoView(kit.element(each.outer), {
-								block: to.center === true ? "center" : "nearest",
-							})
-							return
-						}
-				}
+				return true
+			}
+			if (!("key" in to)) return false
+			for (const each of kit.primitives()) {
+				if (each.rowKey !== to.key) continue
+				for (const above of kit.ancestors(each.outer))
+					if (above === outer) {
+						kit.html.scrollIntoView(kit.element(each.outer), {
+							block: to.center === true ? "center" : "nearest",
+						})
+						return true
+					}
+			}
+			return false
 		},
 	}
 	return self

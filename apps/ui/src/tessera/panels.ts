@@ -3,7 +3,7 @@
  * Each extension renders its native Rune surface (`te-*`, `site-*`, `boost-*`) with full ARIA and
  * pointer/input semantics while its screen is `UI.core`.
  */
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { NativeClass } from "../native-contract.ts"

@@ -6,8 +6,8 @@
  */
 import { Renderer, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { UI } from "@mapletechlabs/tessera"
-import { Effect } from "effect"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { Effect, Result } from "effect"
 import { create, type Kit, type Listener, type Primitive } from "./primitives.ts"
 
 type Handlers = Readonly<Record<string, View.Handler<unknown, any>>>
@@ -119,7 +119,7 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 		createElement: (tag, props) => {
 			if (!tag.startsWith("ts:")) return inner.createElement(tag, props)
 			// Rune draws its own controls. Reject a required system control before allocating any parts.
-			UI.resolvePresentation(tag, props[UI.ANNOTATIONS_PROP], false)
+			Result.getOrThrow(UI.resolvePresentationResult(tag, props[UI.ANNOTATIONS_PROP], false))
 			const primitive = create(kit, tag, props)
 			live.set(primitive.outer, primitive)
 			if (primitive.sync !== undefined) syncable.add(primitive)
@@ -141,7 +141,7 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 			changed = true
 			// Universal Tessera wire props: row key, styling surface, semantic role, and hover group.
 			if (name === UI.ANNOTATIONS_PROP) {
-				UI.resolvePresentation("ts:" + primitive.key, value, false)
+				Result.getOrThrow(UI.resolvePresentationResult("ts:" + primitive.key, value, false))
 				primitive.annotations?.(value)
 			} else if (name === UI.KEY_PROP) {
 				primitive.rowKey = typeof value === "string" ? value : undefined
@@ -232,21 +232,44 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 		return kit.element(created.get(own)?.focus ?? own)
 	}
 	const commands: UI.Host["Service"] = {
-		focus: (node) => Effect.sync(() => html.focus(target(node), { preventScroll: false })),
-		blur: (node) => Effect.sync(() => html.blur(target(node))),
-		scrollTo: (node, to) =>
-			Effect.sync(() => {
-				// SAFETY: as in `target`.
-				const primitive = live.get(node as N)
-				if (primitive?.scrollTo !== undefined) primitive.scrollTo(to)
-			}),
-		measure: (node) => Effect.sync(() => html.measure(target(node))),
-		select: (node, { start, end }) =>
+		setFocus: (node, focused) =>
 			Effect.sync(() => {
 				const field = target(node)
-				html.focus(field, { preventScroll: false })
-				html.select(field, { start, end })
+				if (focused) html.focus(field, { preventScroll: false })
+				else html.blur(field)
+				return { focused }
 			}),
+		scrollTo: (node, to) =>
+			Effect.suspend(() => {
+				// SAFETY: as in `target`.
+				const list = live.get(node as N)
+				return list?.scrollTo?.(to)
+					? Effect.void
+					: Effect.fail(
+							new UI.CommandRefusedError({ command: "scrollTo", reason: "target unavailable" }),
+						)
+			}),
+		// Rune reports bounds on input, not after the scroll settles. Its cached
+		// rectangles cannot verify a row's position. Use scrollTo for unverified jumps.
+		revealRow: () =>
+			Effect.fail(
+				new UI.CommandRefusedError({
+					command: "revealRow",
+					reason: "post-scroll measurements unavailable",
+				}),
+			),
+		measure: (node) => Effect.sync(() => html.measure(target(node))),
+		select: (node, range) => {
+			if (!UI.validRange(range)) {
+				return Effect.fail(new UI.CommandRefusedError({ command: "select", reason: "invalid range" }))
+			}
+			return Effect.sync(() => {
+				const field = target(node)
+				html.focus(field, { preventScroll: false })
+				html.select(field, range)
+				return { focused: true as const, start: range.start, end: range.end }
+			})
+		},
 	}
 	return { host, commands }
 }

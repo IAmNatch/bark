@@ -1,5 +1,5 @@
 import {
-	compileTheme,
+	compileLinkedTheme,
 	parseColor,
 	type RecipeTarget,
 	type ResolvedInteractive,
@@ -8,9 +8,10 @@ import {
 	type Rgba,
 	type State,
 	type SymbolicColor,
-	linkSheets,
+	linkSheetsResult,
 } from "@mapletechlabs/tessera/style"
 import { bindRune, toRuneAttrs, type DerivedRunePalette } from "@mapletechlabs/tessera/rune"
+import { Result } from "effect"
 import { panelStyles } from "./sheets/Materials.ts"
 import { b } from "./sheets/Tokens.ts"
 import {
@@ -170,8 +171,8 @@ export const barkSystem = b.defineSystem({
 })
 
 /** Compiled immutable symbolic theme snapshot for Bark's Rune renderer. */
-const sheets = linkSheets(barkSystem)
-export const barkTheme = compileTheme(sheets, { colorMode: "symbolic" })
+const sheets = Result.getOrThrow(linkSheetsResult(barkSystem))
+export const barkTheme = compileLinkedTheme(sheets, { colorMode: "symbolic" })
 
 // Bark understands the material operation on every platform. The native host
 // picks its fallback at paint time, including on live accessibility changes.

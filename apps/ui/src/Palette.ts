@@ -40,8 +40,8 @@ import {
 } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
-import { Clock, Effect, Layer, Match, Option, Schema, Stream } from "effect"
+import { Legacy as UI, TesseraCommand, TextField } from "@mapletechlabs/tessera/ui"
+import { Clock, Effect, Layer, Match, Result, Schema, Stream } from "effect"
 import type { Glyph as GlyphName } from "./Icon.ts"
 import { isMac, shortcutText } from "./keys.ts"
 import { selectionStep } from "./palette-keys.ts"
@@ -474,9 +474,9 @@ const measureExtension = (id: string, from: Renderer.Ref<unknown>) =>
 	TesseraCommand.measure(from, (rect) =>
 		PaletteMessage.CompletedMeasureExtension({
 			id,
-			anchor: Option.match(rect, {
-				onNone: () => null,
-				onSome: ({ x, y, width, height }) => ({ x, y, width, height }),
+			anchor: Result.match(rect, {
+				onFailure: () => null,
+				onSuccess: ({ x, y, width, height }) => ({ x, y, width, height }),
 			}),
 		}),
 	)

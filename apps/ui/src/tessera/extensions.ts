@@ -6,7 +6,7 @@
  */
 import { ProfileIcon } from "@bark/protocol"
 import type { View } from "@effect/ui"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { NativeClass, DRAG_HANDLE, nativeAttributes } from "../native-contract.ts"
 import { firstGlyph } from "../tabs.ts"

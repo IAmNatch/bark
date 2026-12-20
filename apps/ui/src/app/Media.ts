@@ -8,7 +8,7 @@
  */
 import { NowPlaying, ShellCommand, TabId } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Clock, Schema, Stream } from "effect"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
 import { MediaStackView } from "../tessera/media.ts"

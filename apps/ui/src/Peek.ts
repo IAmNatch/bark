@@ -12,7 +12,7 @@
 import { BrowserState, hasOverlay, Peek as PeekPage, ShellCommand } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
 import { closeOverlay, finishExit, PEEK_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"

@@ -17,7 +17,7 @@ import {
 } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
+import { TesseraCommand, TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { ShellBridge } from "./ShellBridge.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"

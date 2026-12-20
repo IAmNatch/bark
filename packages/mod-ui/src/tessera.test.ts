@@ -1,5 +1,6 @@
-import { iconNames } from "@mapletechlabs/tessera"
-import { svg } from "@mapletechlabs/tessera/web/icons"
+import { iconNames } from "@mapletechlabs/tessera/ui"
+import { makeWebIcons } from "@mapletechlabs/tessera/ui/web/icons"
+import { tablerIcons } from "@mapletechlabs/tessera/ui/web/tabler"
 import { expect, it } from "vitest"
 import { widgetCss } from "../scripts/theme.ts"
 import { keys } from "./tessera.ts"
@@ -19,5 +20,6 @@ it("takes the widget ink, dividers and primary action from the live Bark theme",
 })
 
 it("provides artwork for every icon in the widget vocabulary", () => {
-	for (const name of iconNames) expect(svg(name), name).toMatch(/<(path|rect|circle) /)
+	const icons = makeWebIcons(tablerIcons)
+	for (const name of iconNames) expect(icons.svg(name), name).toMatch(/<(path|rect|circle) /)
 })

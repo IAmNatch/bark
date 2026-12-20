@@ -651,8 +651,18 @@ Rune controls by ID. They do not measure display timing or verify macOS event de
 
 #### Tessera styles and motion on Rune
 
+Bark imports the `Legacy` catalog from `@mapletechlabs/tessera/ui` to keep control tags such as
+`ts:sheet` and `ts:list` on the wire. The [Rune host](../apps/ui/src/tessera/host.ts) builds their
+parts and handles presentation and focus. The default `UI` catalog expands controls into shared
+primitives before the host sees them. The [mod web host](../packages/mod-ui/src/tessera.ts) supplies
+its own controls and icons through Effect layers.
+
+Use `TesseraCommand.scrollTo` for list navigation. Rune reports bounds on input events, so the host
+cannot confirm a row's position after scrolling. A request for verified placement (`revealRow`)
+returns `CommandRefusedError`.
+
 Bark and the mod widgets link their [sheets](../apps/ui/src/rune/sheets) once. A binding maps a
-resolved slot to the attributes Rune reads. Application roles use `skin`. Controls with parts and
+resolved slot to the attributes Rune reads. Application roles use `role`. Controls with parts and
 states use the recipe input to the same linker. Keep colours symbolic so changing a palette or a
 page's top bar colour updates the root table without walking the tree. The Settings and palette
 modules also own their window measurements. The host supplies the viewport, current state and slots.

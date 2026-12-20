@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 # Settings uses the native player. Keep its dependency independent of the offscreen tools.
-tessera-slice = { git = "https://github.com/MapleTechLabs/tessera", rev = "e63e301db852e9bf235a8add46bed8ddc7bf04b6", optional = true }
+tessera-slice = { git = "https://github.com/MapleTechLabs/tessera", rev = "01853bd14d17475dad19f0f394caf1589e7efbfd", optional = true }
 base64 = "0.22"
 rune = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e", default-features = false, features = [
 	"accessibility",

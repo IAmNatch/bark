@@ -1,5 +1,5 @@
 import { TestHost } from "@effect/ui/testing"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Effect } from "effect"
 import { expect, it } from "vitest"
 import { runPlay } from "../test-play.ts"
@@ -46,5 +46,28 @@ it("uses the current tab layout independently of tint and restores a strip after
 			host.setProp(node, UI.ANNOTATIONS_PROP, undefined)
 			expect(node.attrs["aria-orientation"]).toBeUndefined()
 			expect(indicator()).toBeUndefined()
+		}),
+	))
+
+it("distinguishes a requested scroll from verified row placement", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { host } = yield* TestHost.TestHost
+			const commands = yield* UI.Host
+			const list = host.createElement("ts:list", {})
+			const row = host.createElement("ts:item", {})
+			host.setProp(row, UI.KEY_PROP, "match")
+			host.insertBefore(list, row, undefined)
+			yield* commands.scrollTo(list, { to: "start" })
+			yield* commands.scrollTo(list, { key: "match" })
+			expect(yield* Effect.flip(commands.scrollTo(list, { key: "missing" }))).toMatchObject({
+				command: "scrollTo",
+			})
+			expect(
+				yield* Effect.flip(commands.revealRow(list, { key: "match", center: true })),
+			).toMatchObject({
+				command: "revealRow",
+				reason: "post-scroll measurements unavailable",
+			})
 		}),
 	))

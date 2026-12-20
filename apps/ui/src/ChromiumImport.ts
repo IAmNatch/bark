@@ -16,7 +16,7 @@ import {
 	type ChromiumSelection,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Match, Schema, Stream } from "effect"
 import {
 	CHROMIUM_STEP_LINES,

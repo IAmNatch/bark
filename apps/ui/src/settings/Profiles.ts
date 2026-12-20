@@ -12,8 +12,8 @@ import {
 	ShellCommand,
 } from "@bark/protocol"
 import { Component, Renderer, UiSchema } from "@effect/ui"
-import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
-import { Option, Schema } from "effect"
+import { Legacy as UI, TesseraCommand, TextField } from "@mapletechlabs/tessera/ui"
+import { Result, Schema } from "effect"
 import { isMac, shortcutText } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { SyncSettings } from "../SyncSettings.ts"
@@ -202,9 +202,9 @@ export const ProfilesSettings = ProfilesDef.make({
 				TesseraCommand.measure(MoreButton.at(id), (rect) =>
 					ProfilesMessage.CompletedMeasureMore({
 						id,
-						...Option.match(rect, {
-							onNone: () => ({ x: 0, y: 0 }),
-							onSome: ({ x, y, width, height }) => ({
+						...Result.match(rect, {
+							onFailure: () => ({ x: 0, y: 0 }),
+							onSuccess: ({ x, y, width, height }) => ({
 								x: Math.round(x + width / 2),
 								y: Math.round(y + height / 2),
 							}),

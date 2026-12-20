@@ -17,7 +17,7 @@ import {
 	Toast,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema, Stream } from "effect"
 import { isMac, shortcutKeys } from "./keys.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"

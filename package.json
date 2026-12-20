@@ -18,12 +18,12 @@
 		],
 		"catalogs": {
 			"effect": {
-				"effect": "4.2.0",
-				"@effect/platform-node": "4.2.0"
+				"effect": "4.2.1",
+				"@effect/platform-node": "4.2.1"
 			},
 			"ui": {
 				"@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
-				"@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/e63e301db852e9bf235a8add46bed8ddc7bf04b6"
+				"@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/01853bd14d17475dad19f0f394caf1589e7efbfd"
 			},
 			"tooling": {
 				"typescript": "^7.0.2"
@@ -76,8 +76,5 @@
 	"engines": {
 		"bun": ">=1.5.0"
 	},
-	"packageManager": "bun@canary",
-	"patchedDependencies": {
-		"@mapletechlabs/tessera@https://codeload.github.com/MapleTechLabs/tessera/tar.gz/e63e301db852e9bf235a8add46bed8ddc7bf04b6": "patches/tessera-motion-query.patch"
-	}
+	"packageManager": "bun@canary"
 }

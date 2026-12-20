@@ -3,7 +3,7 @@
  * Draws the shared `arc-*` sheet surface, tinted cards, tiles, extension chips, progress bar and footer,
  * keeping `rune/Imports.ts` and every ARIA / keyboard contract intact while both screens are `UI.core`.
  */
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { NativeClass } from "../native-contract.ts"
