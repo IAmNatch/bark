@@ -16,6 +16,7 @@ import { isMac, shortcutText } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { BarkMark } from "../tessera/extensions.ts"
 import { TsActionButton, TsGroup, TsPage, TsRow, TsSwitch } from "./ts-parts.ts"
+import { settingsStyles } from "../design/index.ts"
 
 const AboutMessage = UiSchema.TaggedEnum({
 	ClickedAction: { id: ActionId },
@@ -54,7 +55,7 @@ export const AboutSettings = barkScreen({
 			const shortcuts = shortcutOf("ShowShortcuts", browser.keyBindings)
 			return TsPage(h).children(
 				h.stack
-					.styleRole("settings.aboutHeader")
+					.style(settingsStyles.aboutHeader)
 					.axis("horizontal")
 					.density("relaxed")
 					.align("center")

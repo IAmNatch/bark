@@ -1,36 +1,51 @@
 import { describe, expect, it } from "vitest"
 import { backdropOf, DEFAULT_THEME } from "@bark/protocol"
-import { bindRune, createDerivedRunePalette } from "@mapletechlabs/tessera/rune"
 import {
-	barkSystem,
-	barkTheme,
+	barkEngine,
+	barkThemes,
+	barkTokens,
+	bindBarkRune,
+	controlStyles,
 	evaluateDerivedPalette,
-	resolveExtension,
-	resolveForRune,
-	resolveRole,
+	extensionStyles,
+	formSheetStyles,
+	macPopoverStyles,
+	paletteStyles,
+	panelStyles,
+	popoverStyles,
+	profileEditorStyles,
+	promptPopoverStyles,
+	resolveStyle,
+	serializeBarkRuneColor,
+	settingsStyles,
 } from "./BarkDesign.ts"
-import { panelFrame, rowTitleWidth } from "./sheets/Palette.ts"
+import { panelFrame, rowTitleWidth } from "../design/Palette.ts"
 import { surfaces } from "./sheets/Motion.ts"
 import { PALETTE_EXIT_MS, EXIT_EARLY_MS, PEEK_EXIT_MS, SHEET_EXIT_MS } from "../overlay-exit.ts"
 import { themePaint } from "./Styles.ts"
-import { barkWidgetsSystem, resolveWidgetColor, resolveWidgetStyle } from "./WidgetDesign.ts"
+import {
+	barkWidgetTokens,
+	resolveWidgetColor,
+	resolveWidgetStyle,
+	widgetBarTheme,
+	widgetTheme,
+} from "./WidgetDesign.ts"
 
-describe("BarkDesign declarative Tessera style system", () => {
+describe("BarkDesign declarative Tessera v4 style system", () => {
 	it("keeps shape and themed fallback independent of native glass availability", () => {
-		const native = bindRune(barkTheme, undefined, { glass: true })
-		const reduced = bindRune(barkTheme, undefined, { glass: true, reduceTransparency: true })
-		const unsupported = bindRune(barkTheme)
-		for (const [name, token, paint] of [
-			["menu.panel", "floating", "sheet"],
-			["site.panel", "floating", "sheet"],
-			["findBar.bar", "floating", "sheet"],
-			["sidebar.floating", "elevated", "ink-palette"],
-			["menu.darkPanel", "menu", "new-menu"],
-			["folder.preview", "preview", "#1d1c1fff"],
-			["downloads.panel", "elevated", "ink-palette"],
+		const native = bindBarkRune(barkEngine, { glass: true })
+		const reduced = bindBarkRune(barkEngine, { glass: true, reduceTransparency: true })
+		const unsupported = bindBarkRune(barkEngine, {})
+		for (const [style, token, paint] of [
+			[panelStyles.menuPanel, "floating", "sheet"],
+			[panelStyles.sitePanel, "floating", "sheet"],
+			[panelStyles.findBarBar, "floating", "sheet"],
+			[panelStyles.sidebarFloating, "elevated", "ink-palette"],
+			[panelStyles.menuDarkPanel, "menu", "new-menu"],
+			[panelStyles.folderPreview, "preview", "#1d1c1f"],
+			[panelStyles.downloadsPanel, "elevated", "ink-palette"],
 		] as const) {
-			const query = { target: "frame", role: name }
-			const attrs = native.attributes(query)
+			const attrs = native.resolve(style)
 			expect(attrs).toMatchObject({
 				material: "glass",
 				materialVariant: "regular",
@@ -39,40 +54,44 @@ describe("BarkDesign declarative Tessera style system", () => {
 			})
 			expect(attrs).not.toHaveProperty("fill")
 			expect(attrs).not.toHaveProperty("glass")
-			expect(resolveRole(name)).toMatchObject(attrs)
+			expect(resolveStyle(style)).toMatchObject(attrs)
 			const { material, ...rest } = attrs
 			expect(material).toBe("glass")
 			for (const binding of [unsupported, reduced]) {
-				expect(binding.attributes(query)).toEqual({ ...rest, fill: paint })
+				expect(binding.resolve(style)).toEqual({ ...rest, fill: paint })
 			}
 		}
-		const command = { target: "sheet", role: "palette.command", surface: "palette" }
-		expect(native.attributes({ ...command, part: "panel" })).toMatchObject({
+		expect(native.resolve(panelStyles.paletteCommandPanel, { theme: barkThemes.palette })).toMatchObject({
 			material: "glass",
 			clip: "1",
 			radius: "18",
 		})
-		expect(reduced.attributes({ ...command, part: "panel" })).toMatchObject({
-			fill: "ink-palette",
-			shadow: "palette",
-		})
-		expect(native.attributes({ ...command, part: "backdrop" })).not.toHaveProperty("material")
-		expect(native.attributes({ target: "sheet", part: "panel", surface: "palette" })).not.toHaveProperty(
+		expect(reduced.resolve(panelStyles.paletteCommandPanel, { theme: barkThemes.palette })).toMatchObject(
+			{
+				fill: "ink-palette",
+				shadow: "palette",
+			},
+		)
+		expect(native.resolve(paletteStyles.sheetBackdrop, { theme: barkThemes.palette })).not.toHaveProperty(
+			"material",
+		)
+		expect(native.resolve(paletteStyles.sheetPanel, { theme: barkThemes.palette })).not.toHaveProperty(
 			"material",
 		)
 	})
 
-	it("resolves permission colors and glyph sizes from the popover surface", () => {
-		for (const [surface, side] of [
-			["popovers", "18"],
-			["macPopovers", "16"],
-			["macSettings", "16"],
+	it("resolves permission colors and glyph sizes for default and mac popover styles", () => {
+		for (const [scope, side, glyphStyle, rowIconStyle] of [
+			["popovers", "18", popoverStyles.siteGlyph, popoverStyles.siteRowIcon],
+			["macPopovers", "16", macPopoverStyles.siteGlyph, macPopoverStyles.siteRowIcon],
+			["macSettings", "16", macPopoverStyles.siteGlyph, macPopoverStyles.siteRowIcon],
 		] as const) {
-			expect(resolveRole("site.glyph", { surface })).toMatchObject({ width: side, height: side })
-			const checked = resolveRole("site.rowIcon", { surface, states: ["checked"] })
-			const blocked = resolveRole("site.rowIcon", { surface, states: ["invalid"] })
+			const theme = barkThemes[scope]
+			expect(resolveStyle(glyphStyle, { theme })).toMatchObject({ width: side, height: side })
+			const checked = resolveStyle(rowIconStyle({ state: "checked" }), { theme })
+			const blocked = resolveStyle(rowIconStyle({ state: "invalid" }), { theme })
 			expect(blocked.color).toBe("blocked")
-			if (surface === "popovers") {
+			if (scope === "popovers") {
 				expect(checked).toMatchObject({ fill: "on", color: "on-glyph" })
 				expect(blocked.fill).toBe("blocked@0.18")
 			} else {
@@ -83,13 +102,12 @@ describe("BarkDesign declarative Tessera style system", () => {
 		}
 	})
 
-	it("binds by role and surface and reuses equivalent widget queries", () => {
-		const base = { target: "frame", surface: "settings" } as const
-		const nav = resolveForRune({ ...base, role: "settings.navTitle" })
-		const panel = resolveForRune({ ...base, role: "settings.panelTitle" })
-		expect(nav).toMatchObject({ ...resolveRole("settings.navTitle"), size: "16" })
-		expect(panel).toMatchObject({ ...resolveRole("settings.panelTitle"), size: "22" })
-		expect(resolveForRune({ ...base, role: "settings.navTitle" })).toBe(nav)
+	it("memoizes style resolution by style and theme and reuses equivalent widget queries", () => {
+		const nav = resolveStyle(settingsStyles.navTitle, { theme: barkThemes.settings })
+		const panel = resolveStyle(settingsStyles.panelTitle, { theme: barkThemes.settings })
+		expect(nav).toMatchObject({ size: "16" })
+		expect(panel).toMatchObject({ size: "22" })
+		expect(resolveStyle(settingsStyles.navTitle, { theme: barkThemes.settings })).toBe(nav)
 		const button = resolveWidgetStyle("button", false, { options: { variant: "primary", size: "md" } })
 		expect(resolveWidgetStyle("button", false, { options: { size: "md", variant: "primary" } })).toBe(
 			button,
@@ -135,33 +153,38 @@ describe("BarkDesign declarative Tessera style system", () => {
 		}
 	})
 
-	it("remaps TopBar adaptive contrast channels and shadowScheme transitively via topBar surface", () => {
-		expect(barkTheme.surfaceNames).toContain("topBar")
-		const palette = createDerivedRunePalette()
+	it("remaps TopBar adaptive contrast channels and shadowScheme transitively via topBar theme", () => {
+		expect(barkThemes.topBar.name).toBe("topBar")
 
-		const fgInDefault = palette.intern(barkTheme.resolveColor("fg"))
-		const fgInTopBar = palette.intern(barkTheme.resolveColor("fg", { surface: "topBar" }))
-		const dividerInDefault = palette.intern(barkTheme.resolveColor("divider"))
-		const dividerInTopBar = palette.intern(barkTheme.resolveColor("divider", { surface: "topBar" }))
+		const fgInDefault = serializeBarkRuneColor(barkEngine.resolveColor("fg"))
+		const fgInTopBar = serializeBarkRuneColor(barkEngine.resolveColor("fg", { theme: barkThemes.topBar }))
+		const dividerInDefault = serializeBarkRuneColor(barkEngine.resolveColor("divider"))
+		const dividerInTopBar = serializeBarkRuneColor(
+			barkEngine.resolveColor("divider", { theme: barkThemes.topBar }),
+		)
 
 		expect(fgInDefault).toBe("ink-text")
 		expect(fgInTopBar).toBe("bar-text")
-		// Derived token `divider` (`alpha("fg", 0.09)`) transitively re-evaluates to `bar-text@0.09`!
+		// Derived token `divider` (`alpha(t.color.fg, 0.09)`) transitively re-evaluates to `bar-text@0.09`!
 		expect(dividerInDefault).toBe("ink-text@0.09")
 		expect(dividerInTopBar).toBe("bar-text@0.09")
 
-		// Elevated panel on `topBar` surface binds `shadowScheme: "bar-scheme"` from `hostScheme`.
-		const cardInTopBar = resolveForRune({ target: "sheet", part: "panel", surface: "topBar" })
+		// Elevated panel under `barkThemes.topBar` binds `shadowScheme: "bar-scheme"` from `hostScheme`.
+		const cardInTopBar = resolveStyle(paletteStyles.sheetPanel, { theme: barkThemes.topBar })
 		expect(cardInTopBar.shadow).toBe("palette")
 		expect(cardInTopBar.shadowScheme).toBe("bar-scheme")
 	})
 
-	it("resolves surface-scoped recipes cleanly across Bark surfaces without imperative resets", () => {
-		const paletteInput = resolveForRune({ target: "textField", part: "input", surface: "palette" })
-		const formInput = resolveForRune({ target: "textField", part: "input", surface: "formSheet" })
-		const settingsInput = resolveForRune({ target: "textField", part: "input", surface: "settings" })
-		const promptInput = resolveForRune({ target: "textField", part: "input", surface: "promptPopover" })
-		const pickerInput = resolveForRune({ target: "textField", part: "input", surface: "profileEditor" })
+	it("resolves theme-scoped styles cleanly across Bark views without imperative resets", () => {
+		const paletteInput = resolveStyle(controlStyles.textFieldInput(), { theme: barkThemes.palette })
+		const formInput = resolveStyle(formSheetStyles.textFieldInput, { theme: barkThemes.formSheet })
+		const settingsInput = resolveStyle(settingsStyles.textFieldInput, { theme: barkThemes.settings })
+		const promptInput = resolveStyle(promptPopoverStyles.textFieldInput, {
+			theme: barkThemes.promptPopover,
+		})
+		const pickerInput = resolveStyle(profileEditorStyles.textFieldInput, {
+			theme: barkThemes.profileEditor,
+		})
 
 		expect(paletteInput.fill).toBe("ink-key")
 		expect(paletteInput.height).toBe("26")
@@ -175,8 +198,7 @@ describe("BarkDesign declarative Tessera style system", () => {
 		expect(pickerInput.autofocus).toBe("1")
 		expect(pickerInput.focusFill).toBe("well")
 
-		// Named semantic roles and custom extensions resolve cleanly in symbolic mode
-		expect(resolveRole("settings.closeButton", { surface: "settings" })).toMatchObject({
+		expect(resolveStyle(settingsStyles.closeButton, { theme: barkThemes.settings })).toMatchObject({
 			width: "28",
 			height: "28",
 			radius: "14",
@@ -185,7 +207,7 @@ describe("BarkDesign declarative Tessera style system", () => {
 			pressScale: "0.96",
 		})
 		expect(
-			resolveExtension("bark.mark", { surface: "settings", options: { surface: "about" } }),
+			resolveStyle(extensionStyles.mark({ surface: "about" }), { theme: barkThemes.settings }),
 		).toMatchObject({
 			width: "48",
 			height: "48",
@@ -196,7 +218,6 @@ describe("BarkDesign declarative Tessera style system", () => {
 	})
 
 	it("evaluates derived palette entries for O(1) live theme dragging", () => {
-		// Trigger resolution of widget & bark styles so symbolic mixes / derived entries are interned
 		const primaryBtn = resolveWidgetStyle("button", false, {
 			options: { variant: "primary", size: "md" },
 		})
@@ -208,20 +229,22 @@ describe("BarkDesign declarative Tessera style system", () => {
 		const derivedLight = evaluateDerivedPalette(lightPaint)
 		const derivedDark = evaluateDerivedPalette(darkPaint)
 
-		// Every interned derived entry evaluates to a valid hex colour and updates when theme palette changes
 		const keys = Object.keys(derivedLight)
+		expect(keys.length).toBeGreaterThan(0)
 		for (const key of keys) {
 			expect(key.startsWith("ts-derived-")).toBe(true)
 			expect(derivedLight[key]).toMatch(/^#[0-9a-f]{6,8}$/)
 			expect(derivedDark[key]).toMatch(/^#[0-9a-f]{6,8}$/)
 		}
-		if (keys.length > 0) {
-			expect(derivedLight).not.toEqual(derivedDark)
-		}
+		expect(derivedLight).not.toEqual(derivedDark)
 	})
 
-	it("layers Bark widgets on upstream Hazel recipes via extendSystem(hazelSystem, ...)", () => {
-		expect(barkWidgetsSystem.name).toBe("bark-widgets")
+	it("layers Bark widgets on upstream Hazel tokens and styles via hazelTokens.extend(...)", () => {
+		expect(barkWidgetTokens.$tokens).toBe(true)
+		expect(barkTokens.$tokens).toBe(true)
+		expect(widgetTheme.name).toBe("widget")
+		expect(widgetBarTheme.name).toBe("widgetBar")
+
 		const barText = resolveWidgetColor("fg", true)
 		const sidebarText = resolveWidgetColor("fg", false)
 		expect(sidebarText).toBe("ink-text")
@@ -240,7 +263,5 @@ describe("BarkDesign declarative Tessera style system", () => {
 			states: ["selected"],
 		})
 		expect(barToggleOn.fill).toBe("bar-accent")
-
-		expect(barkSystem.name).toBe("bark")
 	})
 })

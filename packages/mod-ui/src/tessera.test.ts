@@ -1,18 +1,22 @@
 import { View } from "@effect/ui"
+import { isStyle } from "@mapletechlabs/tessera/style"
 import { widgets } from "./controls.ts"
 import { iconNames, type UI } from "@mapletechlabs/tessera/ui"
 import { makeWebIcons } from "@mapletechlabs/tessera/ui/web/icons"
 import { tablerIcons } from "@mapletechlabs/tessera/ui/web/tabler"
 import { expect, it } from "vitest"
-import { widgetCss } from "../scripts/theme.ts"
+import { widgetCss, widgetStyles } from "../scripts/theme.ts"
 import { keys } from "./tessera.ts"
 import { styles } from "./styles.ts"
 
 it("ships the styles for the widget builders without the rest of the catalog", () => {
 	expect(new Set(keys).size).toBe(keys.length)
-	for (const key of keys) expect(widgetCss).toContain(`[data-ts="${key}"]`)
-	expect(widgetCss).not.toContain('[data-ts="message"]')
-	expect(widgetCss).not.toContain('[data-ts="dialog"]')
+	expect(widgetStyles.length).toBeGreaterThan(0)
+	expect(widgetCss).toContain("--ts-color-fg:")
+	expect(widgetCss).toContain("--ts-color-primary:")
+	expect(widgetCss).toContain(".ts-")
+	// Excludes unrelated full-catalog styles (e.g. toast/dialog backdrop blur or modal max-width).
+	expect(widgetCss).not.toContain("--ts-z-toast")
 })
 
 it("takes the widget ink, dividers and primary action from the live Bark theme", () => {
@@ -57,6 +61,7 @@ it("composes every widget builder into shared primitive parts", () => {
 			{ props: { part: "remove", glyph: "close" } },
 		],
 	})
+	expect(isStyle((node.children[3] as View.Element<unknown, unknown>).props.style)).toBe(true)
 	expect(node.children[6]).toMatchObject({ children: [{ props: { part: "track", fraction: 0.4 } }] })
 })
 

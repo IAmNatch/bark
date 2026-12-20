@@ -26,6 +26,7 @@ import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
+import { barkThemes, popoverStyles } from "./design/index.ts"
 import { finishExit, SITE_EXIT_MS, waitForExit, WaitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -102,7 +103,7 @@ const originHost = (origin: string): string =>
 const Card = (h: H, prompt: Prompt, armed: boolean) =>
 	h.stack.children(
 		h.stack
-			.styleRole("prompt.glyphs")
+			.style(popoverStyles.promptGlyphs)
 			.axis("horizontal")
 			.align("center")
 			.children(
@@ -113,18 +114,18 @@ const Card = (h: H, prompt: Prompt, armed: boolean) =>
 				),
 			),
 		h.text
-			.styleRole("prompt.text")
+			.style(popoverStyles.promptText)
 			.children(
 				h.text.strong().children(originHost(prompt.origin)),
 				` wants to ${promptWish(prompt.permissions, prompt.link)}`,
 			),
 		prompt.embedder !== null &&
 			h.text
-				.styleRole("prompt.frame")
+				.style(popoverStyles.promptFrame)
 				.tone("muted")
 				.children(`In a frame on ${originHost(prompt.embedder)}`),
 		h.grid
-			.styleRole("prompt.buttons")
+			.style(popoverStyles.promptButtons)
 			.children(
 				h.button
 					.variant("secondary")
@@ -224,7 +225,7 @@ const PermissionPromptNoDeps = PermissionPromptDef.make({
 		const prompt = promptOf(browser, littleArc)
 		if (browser === null || prompt === null) return h.stack
 		return h.popover
-			.styleSurface("promptPopover")
+			.theme(barkThemes.promptPopover)
 			.open(open)
 			.width("regular")
 			.title("Permission Request")

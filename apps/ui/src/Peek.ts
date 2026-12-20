@@ -15,6 +15,7 @@ import { HtmlSubscription } from "@effect/ui/html"
 import { UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
+import { barkThemes, peekStyles } from "./design/index.ts"
 import { closeOverlay, finishExit, PEEK_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -48,27 +49,27 @@ const pageOf = (browser: BrowserState | null): PeekPage | null =>
 const Header = (h: H, page: PeekPage) => {
 	const address = displayAddress(page.url)
 	return h.stack
-		.styleRole("peek.header")
+		.style(peekStyles.header)
 		.axis("horizontal")
 		.align("center")
 		.children(
 			h.stack
-				.styleRole("peek.heading")
+				.style(peekStyles.heading)
 				.axis("horizontal")
 				.align("center")
 				.children(
 					h.text
-						.styleRole("peek.title")
+						.style(peekStyles.title({ loading: page.loading || undefined }))
 						.strong()
 						.tone(page.loading ? "muted" : "default")
 						.children(page.title === "" ? address : page.title),
-					page.title !== "" && h.text.styleRole("peek.address").tone("muted").children(address),
+					page.title !== "" && h.text.style(peekStyles.address).tone("muted").children(address),
 				),
 			h
 				.extension(PeekOpenButton, {})
 				.on("press", ({ inSourceTab }) => PeekMessage.ClickedOpenInTab({ inSourceTab })),
 			h.button
-				.styleRole("peek.close")
+				.style(peekStyles.close)
 				.iconOnly()
 				.icon("close")
 				.label("Close")
@@ -119,7 +120,7 @@ const PeekNoDeps = PeekDef.make({
 		if (page === null) return h.stack
 		return h.dialog
 			.annotate(UI.Presentation, "custom")
-			.styleSurface("peek")
+			.theme(barkThemes.peek)
 			.open(open !== null)
 			.size("large")
 			.title(page.title === "" ? "Peek" : page.title)

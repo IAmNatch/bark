@@ -150,9 +150,9 @@ const renderers = (["box", "text", "pressable", "image"] as const).map((kind) =>
 				else if (!state.shortcut) node.removeAttribute("aria-keyshortcuts")
 			}
 			if (props.recipe === "progress") {
-				attribute(node, "aria-hidden", state.style === "inline" && !state.label && "true")
-				const meter = state.style === "meter"
-				const spin = state.style === "spinner" || state.style === "inline"
+				attribute(node, "aria-hidden", state.appearance === "inline" && !state.label && "true")
+				const meter = state.appearance === "meter"
+				const spin = state.appearance === "spinner" || state.appearance === "inline"
 				node.setAttribute("role", meter ? "meter" : "progressbar")
 				node.setAttribute("aria-valuemin", "0")
 				node.setAttribute("aria-valuemax", "100")
@@ -164,8 +164,8 @@ const renderers = (["box", "text", "pressable", "image"] as const).map((kind) =>
 						!state.indeterminate &&
 						String(meter ? percent : Math.max(0, Math.min(100, percent))),
 				)
-				if (name === "style") {
-					if (state.style === "spinner") onShow(node, "enter")
+				if (name === "appearance") {
+					if (state.appearance === "spinner") onShow(node, "enter")
 					else stop(node, "enter")
 				}
 			}

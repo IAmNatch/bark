@@ -6,7 +6,7 @@ fn main() {
         let sheet = "../../scripts/settings-player.ts";
         println!("cargo:rerun-if-changed={sheet}");
         println!("cargo:rerun-if-changed=../../src/rune/sheets/Travel.ts");
-        println!("cargo:rerun-if-changed=../../node_modules/@mapletechlabs/tessera/src/sheets.ts");
+        println!("cargo:rerun-if-changed=../../src/rune/sheets/Slice.ts");
         let status = Command::new("bun")
             .args([sheet, &dir])
             .status()

@@ -1,5 +1,6 @@
 import { View } from "@effect/ui"
 import { TestHost } from "@effect/ui/testing"
+import { style } from "@mapletechlabs/tessera/style"
 import { UI } from "@mapletechlabs/tessera/ui"
 import { Effect } from "effect"
 import { expect, it } from "vitest"
@@ -41,11 +42,12 @@ it("keeps a field across edits and replaces its editor when the field kind chang
 })
 
 it("retains style hooks, row identity and shortcut labels on primitive buttons", () => {
-	const button = View.build(h.button.key("open").styleRole("menu.action").label("Open").shortcut("⌘O"), [])
+	const actionStyle = style({ height: 32 })
+	const button = View.build(h.button.key("open").style(actionStyle).label("Open").shortcut("⌘O"), [])
 	expect(button).toMatchObject({
 		tag: "ts:pressable",
 		elementKey: "open",
-		props: { key: "open", styleRole: "menu.action" },
+		props: { key: "open", style: actionStyle },
 		attrs: { "aria-label": "Open", title: "Open" },
 		children: [
 			{

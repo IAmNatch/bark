@@ -1,24 +1,24 @@
 /**
- * Rune styles for Tessera Settings screens and controls (`surface: "settings"`),
- * resolved declaratively from `BarkDesign.ts` via `resolveForRune`, `resolveRole`, and `resolveExtension`.
+ * Rune styles for Tessera Settings screens and controls (`barkThemes.settings`),
+ * resolved declaratively from `BarkDesign.ts` via `settingsStyles`, `controlStyles`, and `extensionStyles`.
  * Only viewport-responsive frame dimensions and live `BrowserState`-driven values (theme backdrops,
  * grain, slider ranges, select option lists, tab indicator shift) are computed dynamically here.
  */
 import { backdropOf, type BrowserState } from "@bark/protocol"
-import type { State } from "@mapletechlabs/tessera/style"
+import type { PrimitiveStateKey } from "@mapletechlabs/tessera/style"
 import { grainOpacity, shownTheme } from "../theme.ts"
-import { resolveExtension, resolveForRune, resolveRole } from "./BarkDesign.ts"
+import { barkThemes, controlStyles, extensionStyles, resolveStyle, settingsStyles } from "./BarkDesign.ts"
 import type { Node } from "./Host.ts"
-import { tag, part, partOf, option, ownerOf, roleOf } from "./TesseraParts.ts"
+import { tag, part, partOf, option, ownerOf } from "./TesseraParts.ts"
 import { backdropPaint } from "./Styles.ts"
-import { settingsFrame, themeColumns, columnsOf, TILES } from "./sheets/Settings.ts"
+import { settingsFrame, themeColumns, columnsOf, TILES } from "../design/Settings.ts"
 import { navRow } from "./sheets/Travel.ts"
 import { numberRow } from "./Wire.ts"
 
 type Size = { width: number; height: number }
 type Attributes = Record<string, string>
 
-const SURFACE = "settings"
+const THEME = barkThemes.settings
 
 // Preserve the regular paint attributes alongside bindings so
 // the same document can be replayed by a stock Rune build for comparison.
@@ -44,20 +44,20 @@ const themed = (backdrop: Parameters<typeof backdropPaint>[0], strength = 1): At
 	backdrop: String(strength),
 })
 
-/** Whether `n` sits inside the Settings surface (`styleSurface("settings")`). */
-export const inSettingsPage = (n: Node): boolean => n.style?.surface === SURFACE
+/** Whether `n` sits inside the Settings theme (`.theme(barkThemes.settings)`). */
+export const inSettingsPage = (n: Node): boolean => n.style?.themeName === "settings"
 
 /** Styles text nodes inside a Tessera Settings page. */
 export function tesseraSettingsText(n: Node, a: Attributes): boolean {
-	if (n.style?.surface !== SURFACE) return false
+	if (n.style?.themeName !== "settings") return false
 	const parent = n.parent
 	if (
 		(part(parent) === "description" &&
 			part(parent?.parent) === "text" &&
 			tag(parent?.parent?.parent) === "property") ||
-		roleOf(parent) === "settings.intro" ||
+		parent?.tsStyle === settingsStyles.intro() ||
 		(tag(parent) === "text" &&
-			(roleOf(parent?.parent) === "settings.page" || partOf(parent?.parent, "content", "section")))
+			(parent?.parent?.tsStyle === settingsStyles.page || partOf(parent?.parent, "content", "section")))
 	) {
 		a.wrap = "1"
 		a.pretty = "wrap"
@@ -83,26 +83,26 @@ export function tesseraSettingsText(n: Node, a: Attributes): boolean {
 	return true
 }
 
-/** Styles Tessera nodes inside the Settings sheet & standalone Settings pages (`surface: "settings"`). */
+/** Styles Tessera nodes inside the Settings sheet & standalone Settings pages (`barkThemes.settings`). */
 export function tesseraSettingsStyle(
 	n: Node,
 	a: Attributes,
 	{ width: w, height: h }: Size,
 	state: BrowserState | null,
 ): boolean {
-	if (n.style?.surface !== SURFACE) return false
+	if (n.style?.themeName !== "settings") return false
 	const t = tag(n)
 	const p = part(n)
-	const role = roleOf(n)
+	const ownStyle = n.tsStyle
 	const frame = settingsFrame(w, h)
 
-	// 1. Settings sheet backdrop & panel (dynamic responsive frame over declarative recipe)
+	// 1. Settings sheet backdrop & panel (dynamic responsive frame over declarative style)
 	if (partOf(n, "backdrop", "sheet")) {
-		Object.assign(a, resolveForRune({ target: "sheet", part: "backdrop", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.sheetBackdrop, { theme: THEME }))
 		return true
 	}
 	if (partOf(n, "panel", "sheet")) {
-		Object.assign(a, resolveForRune({ target: "sheet", part: "panel", surface: SURFACE }), {
+		Object.assign(a, resolveStyle(settingsStyles.sheetPanel, { theme: THEME }), {
 			width: String(frame.width),
 			height: String(frame.height),
 			absolute: "1",
@@ -112,10 +112,10 @@ export function tesseraSettingsStyle(
 		return true
 	}
 
-	// 2. Semantic Settings roles (eliminating all parent?.parent?.parent?.parent DOM forensics)
-	if (role !== undefined && role !== "settings.windowPreviewGroup") {
-		if (role === "settings.nav") {
-			Object.assign(a, resolveRole(role, { surface: SURFACE }), { width: String(frame.nav) })
+	// 2. Explicit `.style(...)` attached directly on Settings containers & elements
+	if (ownStyle !== undefined && ownStyle !== settingsStyles.windowPreviewGroup) {
+		if (ownStyle === settingsStyles.nav) {
+			Object.assign(a, resolveStyle(ownStyle, { theme: THEME }), { width: String(frame.nav) })
 			if (state) {
 				const { backdrop } = shownTheme(state)
 				Object.assign(a, themed(backdrop, 0.4), {
@@ -125,8 +125,8 @@ export function tesseraSettingsStyle(
 			}
 			return true
 		}
-		if (role === "settings.navHeader") {
-			Object.assign(a, resolveRole(role, { surface: SURFACE }), { height: String(frame.header) })
+		if (ownStyle === settingsStyles.navHeader) {
+			Object.assign(a, resolveStyle(ownStyle, { theme: THEME }), { height: String(frame.header) })
 			if (frame.compact) {
 				delete a["padding-left"]
 				delete a["padding-right"]
@@ -134,82 +134,98 @@ export function tesseraSettingsStyle(
 			}
 			return true
 		}
-		if (role === "settings.navTitle") {
+		if (ownStyle === settingsStyles.navTitle) {
 			if (frame.compact) a.hidden = "1"
-			else Object.assign(a, resolveRole(role, { surface: SURFACE }))
+			else Object.assign(a, resolveStyle(ownStyle, { theme: THEME }))
 			return true
 		}
-		if (role === "settings.panel") {
-			Object.assign(a, resolveRole(role, { surface: SURFACE }), {
+		if (ownStyle === settingsStyles.panel) {
+			Object.assign(a, resolveStyle(ownStyle, { theme: THEME }), {
 				before: numberRow("before", [-1, 0, null, 0, 1, null, null], DIVIDER),
 			})
 			return true
 		}
-		if (role === "settings.panelHeader") {
-			Object.assign(a, resolveRole(role, { surface: SURFACE }), {
+		if (ownStyle === settingsStyles.panelHeader) {
+			Object.assign(a, resolveStyle(ownStyle, { theme: THEME }), {
 				height: String(frame.header),
 				"padding-left": String(frame.gutter),
 				"padding-right": String(frame.gutter - 6),
 			})
 			return true
 		}
-		if (role === "settings.page") {
-			Object.assign(a, resolveRole(role, { surface: SURFACE }), {
+		if (ownStyle === settingsStyles.page) {
+			Object.assign(a, resolveStyle(ownStyle, { theme: THEME }), {
 				"padding-left": String(frame.gutter),
 				"padding-right": String(frame.gutter),
 			})
 			return true
 		}
-		if (role === "settings.groupFoot") {
+		if (ownStyle === settingsStyles.groupFoot()) {
 			Object.assign(
 				a,
-				resolveRole(role, { surface: SURFACE, flags: n.children.length > 1 ? ["split"] : undefined }),
+				resolveStyle(settingsStyles.groupFoot({ split: n.children.length > 1 || undefined }), {
+					theme: THEME,
+				}),
 			)
 			return true
 		}
-		if (role === "settings.cardRow" || role === "settings.cardSubSection") {
+		if (ownStyle === settingsStyles.cardRow()) {
 			const subsequent = n.parent?.children[0] !== n
 			Object.assign(
 				a,
-				resolveRole(role, { surface: SURFACE, flags: subsequent ? ["subsequent"] : undefined }),
+				resolveStyle(settingsStyles.cardRow({ subsequent: subsequent || undefined }), {
+					theme: THEME,
+				}),
 			)
 			return true
 		}
-		if (role === "settings.fieldBar") {
+		if (ownStyle === settingsStyles.cardSubSection()) {
+			const subsequent = n.parent?.children[0] !== n
+			Object.assign(
+				a,
+				resolveStyle(settingsStyles.cardSubSection({ subsequent: subsequent || undefined }), {
+					theme: THEME,
+				}),
+			)
+			return true
+		}
+		if (ownStyle === settingsStyles.fieldBar()) {
 			const inCard = tag(n.parent?.parent) === "frame"
 			Object.assign(
 				a,
-				resolveRole(role, { surface: SURFACE, options: { place: inCard ? "inCard" : "standalone" } }),
+				resolveStyle(settingsStyles.fieldBar({ place: inCard ? "inCard" : "standalone" }), {
+					theme: THEME,
+				}),
 			)
 			return true
 		}
-		if (role === "settings.cardBody") {
+		if (ownStyle === settingsStyles.cardBody()) {
 			const density = option(n, "density") === "relaxed" ? "relaxed" : "regular"
 			const align = option(n, "align") === "start" ? "start" : "stretch"
-			Object.assign(a, resolveRole(role, { surface: SURFACE, options: { density, align } }))
+			Object.assign(a, resolveStyle(settingsStyles.cardBody({ density, align }), { theme: THEME }))
 			return true
 		}
-		if (role === "settings.intro") {
+		if (ownStyle === settingsStyles.intro()) {
 			const inSection = partOf(n.parent, "content", "section")
 			Object.assign(
 				a,
-				resolveRole(role, { surface: SURFACE, flags: inSection ? ["inSection"] : undefined }),
+				resolveStyle(settingsStyles.intro({ inSection: inSection || undefined }), { theme: THEME }),
 			)
 			return true
 		}
-		Object.assign(a, resolveRole(role, { surface: SURFACE }))
+		Object.assign(a, resolveStyle(ownStyle, { theme: THEME }))
 		return true
 	}
 
 	// 3. Vertical tab bar for Settings navigation
 	if (t === "tabBar") {
-		Object.assign(a, resolveForRune({ target: "tabBar", surface: SURFACE }))
+		Object.assign(a, resolveStyle(controlStyles.tabBar, { theme: THEME }))
 		return true
 	}
 	if (partOf(n, "indicator", "tabBar")) {
 		bindPlayer(a, "indicator", n.parent)
 		const index = Number(n.attrs.get("data-at") ?? 0)
-		Object.assign(a, resolveForRune({ target: "tabBar", part: "indicator", surface: SURFACE }), {
+		Object.assign(a, resolveStyle(controlStyles.tabBarIndicator, { theme: THEME }), {
 			shift: "0 " + index * (ROW_HEIGHT + ROW_GAP),
 			shiftMs: "230",
 		})
@@ -219,10 +235,8 @@ export function tesseraSettingsStyle(
 		const selected = option(n, "selected") !== undefined
 		Object.assign(
 			a,
-			resolveForRune({
-				target: "tabBar",
-				part: "tab",
-				surface: SURFACE,
+			resolveStyle(controlStyles.tabBarTab, {
+				theme: THEME,
 				states: selected ? ["selected"] : undefined,
 			}),
 		)
@@ -238,10 +252,8 @@ export function tesseraSettingsStyle(
 		const selected = option(n.parent, "selected") !== undefined
 		Object.assign(
 			a,
-			resolveForRune({
-				target: "tabBar",
-				part: "tile",
-				surface: SURFACE,
+			resolveStyle(controlStyles.tabBarTile, {
+				theme: THEME,
 				states: selected ? ["selected"] : undefined,
 			}),
 		)
@@ -256,29 +268,19 @@ export function tesseraSettingsStyle(
 	}
 	if (p === "label" && part(n.parent) === "tab") {
 		if (frame.compact) a.hidden = "1"
-		else Object.assign(a, resolveForRune({ target: "tabBar", part: "label", surface: SURFACE }))
+		else Object.assign(a, resolveStyle(controlStyles.tabBarLabel, { theme: THEME }))
 		return true
 	}
 
 	// 4. Custom extensions (`bark.mark`, `bark.tile`, `bark.profileMark`, `bark.themeSwatch`, `bark.windowPreview`)
 	if (p === "barkMark") {
 		const markSurface = option(n, "surface") === "nav" ? "nav" : "about"
-		Object.assign(
-			a,
-			resolveExtension("bark.mark", { surface: SURFACE, options: { surface: markSurface } }),
-		)
+		Object.assign(a, resolveStyle(extensionStyles.mark({ surface: markSurface }), { theme: THEME }))
 		return true
 	}
 	if (n.has("mark") && part(n.parent) === "barkMark") {
 		const markSurface = option(n.parent, "surface") === "nav" ? "nav" : "about"
-		Object.assign(
-			a,
-			resolveExtension("bark.mark", {
-				surface: SURFACE,
-				part: "glyph",
-				options: { surface: markSurface },
-			}),
-		)
+		Object.assign(a, resolveStyle(extensionStyles.markGlyph({ surface: markSurface }), { theme: THEME }))
 		return true
 	}
 	if (p === "barkTile") {
@@ -287,10 +289,12 @@ export function tesseraSettingsStyle(
 			tag(n.parent?.parent?.parent?.parent) === "grid" &&
 			option(n.parent?.parent?.parent?.parent, "density") === "tight"
 		const tileSize = inCatalog ? "catalog" : option(n, "large") !== undefined ? "large" : "regular"
-		const flags = option(n, "letter") !== undefined ? ["letter"] : undefined
+		const letter = option(n, "letter") !== undefined
 		Object.assign(
 			a,
-			resolveExtension("bark.tile", { surface: SURFACE, options: { size: tileSize }, flags }),
+			resolveStyle(extensionStyles.tile({ size: tileSize, letter: letter || undefined }), {
+				theme: THEME,
+			}),
 		)
 		const pair = TILES.get(option(n, "tint") ?? "")
 		if (pair) a.linear = `160 ${pair[0]} 0 ${pair[1]} 1`
@@ -303,20 +307,14 @@ export function tesseraSettingsStyle(
 			tag(tile?.parent?.parent?.parent?.parent) === "grid" &&
 			option(tile?.parent?.parent?.parent?.parent, "density") === "tight"
 		const tileSize = inCatalog ? "catalog" : option(tile, "large") !== undefined ? "large" : "regular"
-		Object.assign(
-			a,
-			resolveExtension("bark.tile", { surface: SURFACE, part: "icon", options: { size: tileSize } }),
-		)
+		Object.assign(a, resolveStyle(extensionStyles.tileIcon({ size: tileSize }), { theme: THEME }))
 		return true
 	}
 	if (p === "profileMark") {
-		const inNav = option(n.parent?.parent?.parent, "style") === "account"
+		const inNav = option(n.parent?.parent?.parent, "appearance") === "account"
 		Object.assign(
 			a,
-			resolveExtension("bark.profileMark", {
-				surface: SURFACE,
-				options: { place: inNav ? "nav" : "row" },
-			}),
+			resolveStyle(extensionStyles.profileMark({ place: inNav ? "nav" : "row" }), { theme: THEME }),
 		)
 		if (inNav) {
 			if (state) Object.assign(a, themed(shownTheme(state).backdrop))
@@ -328,15 +326,16 @@ export function tesseraSettingsStyle(
 		return true
 	}
 	if ((n.has("profile-glyph") || n.has("profile-emoji")) && part(n.parent) === "profileMark") {
-		const inNav = option(n.parent?.parent?.parent?.parent, "style") === "account"
+		const inNav = option(n.parent?.parent?.parent?.parent, "appearance") === "account"
 		if (inNav) {
 			Object.assign(
 				a,
-				resolveExtension("bark.profileMark", {
-					surface: SURFACE,
-					part: n.has("profile-glyph") ? "glyph" : "emoji",
-					options: { place: "nav" },
-				}),
+				resolveStyle(
+					n.has("profile-glyph")
+						? extensionStyles.profileMarkGlyph({ place: "nav" })
+						: extensionStyles.profileMarkEmoji({ place: "nav" }),
+					{ theme: THEME },
+				),
 			)
 		}
 		return true
@@ -346,8 +345,8 @@ export function tesseraSettingsStyle(
 		const selected = option(n.parent?.parent?.parent, "selected") !== undefined
 		Object.assign(
 			a,
-			resolveExtension("bark.themeSwatch", {
-				surface: SURFACE,
+			resolveStyle(extensionStyles.themeSwatch, {
+				theme: THEME,
 				states: selected ? ["selected"] : undefined,
 			}),
 			{ height: String(((frame.content - (columns - 1) * 14) / columns) * 0.625) },
@@ -371,8 +370,8 @@ export function tesseraSettingsStyle(
 		const selected = option(n.parent, "selected") !== undefined
 		Object.assign(
 			a,
-			resolveExtension("bark.windowPreview", {
-				surface: SURFACE,
+			resolveStyle(extensionStyles.windowPreview, {
+				theme: THEME,
 				states: selected ? ["selected"] : undefined,
 			}),
 			{ width: String(tight ? 74 : 86) },
@@ -394,13 +393,13 @@ export function tesseraSettingsStyle(
 			if (tall !== undefined) a.height = String(tall)
 		}
 		if (p === "windowPage") {
-			Object.assign(a, resolveExtension("bark.windowPreview", { surface: SURFACE, part: "page" }))
+			Object.assign(a, resolveStyle(extensionStyles.windowPreviewPage, { theme: THEME }))
 			at(26, unified ? 15 : 4, width - 30, unified ? 35 : 46)
 		} else if (p === "windowTabs") {
-			Object.assign(a, resolveExtension("bark.windowPreview", { surface: SURFACE, part: "tabs" }))
+			Object.assign(a, resolveStyle(extensionStyles.windowPreviewTabs, { theme: THEME }))
 			at(5, 17, 16)
 		} else if (p === "windowAddress") {
-			Object.assign(a, resolveExtension("bark.windowPreview", { surface: SURFACE, part: "address" }))
+			Object.assign(a, resolveStyle(extensionStyles.windowPreviewAddress, { theme: THEME }))
 			if (layout === "Sidebar") at(4, 8, 18)
 			else if (unified) at(20, 5, width - 40)
 			else at(32, 8, width - 42)
@@ -424,7 +423,7 @@ export function tesseraSettingsStyle(
 		return true
 	}
 	if (t === "item") {
-		if (option(n, "style") === "account") {
+		if (option(n, "appearance") === "account") {
 			const tabBarNode = n.parent?.children.find((child) => tag(child) === "tabBar")
 			const rows = tabBarNode?.children.filter((child) => part(child) === "tab").length ?? 0
 			const above = frame.header + rows * ROW_HEIGHT + Math.max(0, rows - 1) * ROW_GAP + 12
@@ -435,11 +434,7 @@ export function tesseraSettingsStyle(
 			const catalog = option(n.parent, "density") === "tight"
 			Object.assign(
 				a,
-				resolveForRune({
-					target: "item",
-					surface: SURFACE,
-					options: { style: catalog ? "catalog" : "theme" },
-				}),
+				resolveStyle(settingsStyles.item({ style: catalog ? "catalog" : "theme" }), { theme: THEME }),
 			)
 			const index = n.parent?.children.indexOf(n) ?? 0
 			if (!catalog && index >= themeColumns(frame.content)) a["margin-top"] = "2"
@@ -455,41 +450,44 @@ export function tesseraSettingsStyle(
 		const owner = ownerOf(n.parent, "item", 4)
 		if (owner !== undefined) {
 			const itemStyle =
-				option(owner, "style") === "account"
-					? "account"
+				option(owner, "appearance") === "account"
+					? ("account" as const)
 					: tag(owner.parent) === "grid" && option(owner.parent, "density") === "tight"
-						? "catalog"
-						: "theme"
-			const states: ReadonlyArray<State> | undefined =
+						? ("catalog" as const)
+						: ("theme" as const)
+			const states: ReadonlyArray<PrimitiveStateKey> | undefined =
 				option(owner, "selected") !== undefined ? ["selected"] : undefined
 			const itemPart = partOf(n, "control", "item")
-				? "control"
+				? ("control" as const)
 				: p === "words"
-					? "words"
+					? ("words" as const)
 					: p === "title"
-						? "title"
+						? ("title" as const)
 						: p === "subtitle"
-							? "subtitle"
+							? ("subtitle" as const)
 							: option(n, "ts-slot") === "trailing"
-								? "trailing"
+								? ("trailing" as const)
 								: t === "icon" && option(n.parent, "ts-slot") === "trailing"
-									? "trailingIcon"
+									? ("trailingIcon" as const)
 									: undefined
 			if (itemPart !== undefined) {
 				if (itemStyle === "account" && itemPart === "title" && frame.compact) {
 					a.hidden = "1"
 					return true
 				}
-				Object.assign(
-					a,
-					resolveForRune({
-						target: "item",
-						part: itemPart,
-						surface: SURFACE,
-						options: { style: itemStyle },
-						states,
-					}),
-				)
+				const partStyle =
+					itemPart === "control"
+						? settingsStyles.itemControl({ style: itemStyle })
+						: itemPart === "words"
+							? settingsStyles.itemWords({ style: itemStyle })
+							: itemPart === "title"
+								? settingsStyles.itemTitle({ style: itemStyle })
+								: itemPart === "subtitle"
+									? settingsStyles.itemSubtitle({ style: itemStyle })
+									: itemPart === "trailing"
+										? settingsStyles.itemTrailing({ style: itemStyle })
+										: settingsStyles.itemTrailingIcon({ style: itemStyle })
+				Object.assign(a, resolveStyle(partStyle, { theme: THEME, states }))
 				if (itemStyle === "account" && itemPart === "control" && frame.compact) {
 					delete a["padding-left"]
 					delete a["padding-right"]
@@ -499,7 +497,7 @@ export function tesseraSettingsStyle(
 			}
 		}
 	}
-	if (n.has("icon") && tag(n.parent) === "button" && roleOf(n.parent) === "settings.themeDelete") {
+	if (n.has("icon") && tag(n.parent) === "button" && n.parent?.tsStyle === settingsStyles.themeDelete) {
 		Object.assign(a, { width: "12", height: "12", color: "#ffffff" })
 		return true
 	}
@@ -516,27 +514,22 @@ export function tesseraSettingsStyle(
 		(p === "name" && part(n.parent) === "choice")
 	) {
 		const group = ownerOf(n, "choiceGroup", 5)
-		const style =
-			roleOf(group) === "settings.windowPreviewGroup"
-				? "previews"
-				: option(group, "style") === "cards"
-					? "cards"
-					: "segmented"
+		const styleName =
+			group?.tsStyle === settingsStyles.windowPreviewGroup
+				? ("previews" as const)
+				: option(group, "appearance") === "cards"
+					? ("cards" as const)
+					: ("segmented" as const)
 		if (t === "choiceGroup") {
-			Object.assign(a, resolveForRune({ target: "choiceGroup", surface: SURFACE, options: { style } }))
+			Object.assign(a, resolveStyle(settingsStyles.choiceGroup({ style: styleName }), { theme: THEME }))
 			return true
 		}
 		if (partOf(n, "choices", "choiceGroup")) {
 			Object.assign(
 				a,
-				resolveForRune({
-					target: "choiceGroup",
-					part: "choices",
-					surface: SURFACE,
-					options: { style },
-				}),
+				resolveStyle(settingsStyles.choiceGroupChoices({ style: styleName }), { theme: THEME }),
 			)
-			if (style === "cards") {
+			if (styleName === "cards") {
 				a.columns = String(Math.max(1, Math.floor((frame.content - 16) / 74)))
 			}
 			return true
@@ -545,26 +538,15 @@ export function tesseraSettingsStyle(
 			const selected = option(n, "selected") !== undefined
 			Object.assign(
 				a,
-				resolveForRune({
-					target: "choiceGroup",
-					part: "choice",
-					surface: SURFACE,
-					options: { style },
+				resolveStyle(settingsStyles.choiceGroupChoice({ style: styleName }), {
+					theme: THEME,
 					states: selected ? ["selected"] : undefined,
 				}),
 			)
 			return true
 		}
 		if (p === "picture") {
-			Object.assign(
-				a,
-				resolveForRune({
-					target: "choiceGroup",
-					part: "picture",
-					surface: SURFACE,
-					options: { style },
-				}),
-			)
+			Object.assign(a, resolveStyle(settingsStyles.choiceGroupPicture, { theme: THEME }))
 			if (option(n.parent, "selected") !== undefined) {
 				Object.assign(a, {
 					before: numberRow("before", [0, 0, 0, 0, null, null, 15], "#00000000", "2", "ink-text"),
@@ -573,38 +555,37 @@ export function tesseraSettingsStyle(
 			}
 			return true
 		}
-		const choicePart =
-			n.tag === "img" ? "img" : p === "check" ? "check" : n.has("icon") ? "checkIcon" : "name"
-		Object.assign(
-			a,
-			resolveForRune({ target: "choiceGroup", part: choicePart, surface: SURFACE, options: { style } }),
-		)
+		const choiceStyle =
+			n.tag === "img"
+				? settingsStyles.choiceGroupImg
+				: p === "check"
+					? settingsStyles.choiceGroupCheck
+					: n.has("icon")
+						? settingsStyles.choiceGroupCheckIcon
+						: settingsStyles.choiceGroupName
+		Object.assign(a, resolveStyle(choiceStyle, { theme: THEME }))
 		return true
 	}
 
 	// 7. Section & Card Frame & Property rows
 	if (t === "section") {
-		Object.assign(a, resolveForRune({ target: "section", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.section, { theme: THEME }))
 		return true
 	}
 	if (partOf(n, "title", "section")) {
 		if (n.children.every((c) => c.text === "")) a.hidden = "1"
-		else Object.assign(a, resolveForRune({ target: "section", part: "title", surface: SURFACE }))
+		else Object.assign(a, resolveStyle(settingsStyles.sectionTitle, { theme: THEME }))
 		return true
 	}
 	if (partOf(n, "content", "section")) {
-		Object.assign(a, resolveForRune({ target: "section", part: "content", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.sectionContent, { theme: THEME }))
 		return true
 	}
 	if (t === "frame" && (option(n, "surface") === undefined || option(n, "surface") === "card")) {
 		const fullWidth = tag(n.parent) === "scroll" || tag(n.parent) === "stack"
 		Object.assign(
 			a,
-			resolveForRune({
-				target: "frame",
-				surface: SURFACE,
-				flags: fullWidth ? ["fullWidth"] : undefined,
-			}),
+			resolveStyle(settingsStyles.frame({ fullWidth: fullWidth || undefined }), { theme: THEME }),
 		)
 		return true
 	}
@@ -612,94 +593,106 @@ export function tesseraSettingsStyle(
 		const subsequent = n.parent?.children[0] !== n
 		Object.assign(
 			a,
-			resolveForRune({
-				target: "property",
-				surface: SURFACE,
-				flags: subsequent ? ["subsequent"] : undefined,
-			}),
+			resolveStyle(settingsStyles.property({ subsequent: subsequent || undefined }), { theme: THEME }),
 		)
 		return true
 	}
-	if (
-		partOf(n, "text", "property") ||
-		partOf(n, "label", "property") ||
-		partOf(n, "description", "property") ||
-		partOf(n, "value", "property")
-	) {
-		Object.assign(a, resolveForRune({ target: "property", part: p, surface: SURFACE }))
+	if (partOf(n, "text", "property")) {
+		Object.assign(a, resolveStyle(settingsStyles.propertyText, { theme: THEME }))
+		return true
+	}
+	if (partOf(n, "label", "property")) {
+		Object.assign(a, resolveStyle(settingsStyles.propertyLabel, { theme: THEME }))
+		return true
+	}
+	if (partOf(n, "description", "property")) {
+		Object.assign(a, resolveStyle(settingsStyles.propertyDescription, { theme: THEME }))
+		return true
+	}
+	if (partOf(n, "value", "property")) {
+		Object.assign(a, resolveStyle(settingsStyles.propertyValue, { theme: THEME }))
 		return true
 	}
 
 	// 8. Switch toggle
-	if (t === "toggle" && option(n, "style") !== "checkbox") {
+	if (t === "toggle" && option(n, "appearance") !== "checkbox") {
 		bindPlayer(a, "switch")
-		const states: State[] = []
-		if (option(n, "checked") !== undefined) states.push("checked")
-		if (option(n, "disabled") !== undefined) states.push("disabled")
+		const checked = option(n, "checked") !== undefined
+		const disabled = option(n, "disabled") !== undefined
 		Object.assign(
 			a,
-			resolveForRune({
-				target: "toggle",
-				surface: SURFACE,
-				states: states.length ? states : undefined,
+			resolveStyle(settingsStyles.toggle({ checked: checked || undefined }), {
+				theme: THEME,
+				states: disabled ? ["disabled"] : undefined,
 			}),
 		)
 		return true
 	}
 	if (partOf(n, "knob", "toggle")) {
 		bindPlayer(a, "knob", n.parent)
-		Object.assign(a, resolveForRune({ target: "toggle", part: "knob", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.toggleKnob, { theme: THEME }))
 		return true
 	}
 
 	// 9. Buttons & shortcut caps
 	if (t === "button") {
-		const variant = option(n, "iconOnly") !== undefined ? "iconOnly" : (option(n, "variant") ?? "primary")
-		const flags =
-			variant !== "iconOnly" && variant !== "chip" && n.children.some((c) => c.has("icon"))
-				? ["hasIcon"]
-				: undefined
-		const states: State[] = []
+		const rawVariant =
+			option(n, "iconOnly") !== undefined ? "iconOnly" : (option(n, "variant") ?? "primary")
+		const variant =
+			rawVariant === "secondary" ||
+			rawVariant === "danger" ||
+			rawVariant === "ghost" ||
+			rawVariant === "chip" ||
+			rawVariant === "iconOnly"
+				? rawVariant
+				: "primary"
+		const hasIcon = variant !== "iconOnly" && variant !== "chip" && n.children.some((c) => c.has("icon"))
+		const destructive = option(n, "destructive") !== undefined
+		const states: PrimitiveStateKey[] = []
 		if (option(n, "selected") !== undefined) states.push("selected")
-		if (option(n, "destructive") !== undefined) states.push("destructive")
 		if (option(n, "disabled") !== undefined || n.attrs.has("disabled")) states.push("disabled")
 		Object.assign(
 			a,
-			resolveForRune({
-				target: "button",
-				surface: SURFACE,
-				options: { variant },
-				flags,
-				states: states.length ? states : undefined,
-			}),
+			resolveStyle(
+				settingsStyles.button({
+					variant,
+					hasIcon: hasIcon || undefined,
+					destructive: destructive || undefined,
+				}),
+				{ theme: THEME, states: states.length ? states : undefined },
+			),
 		)
 		return true
 	}
 	if (n.has("icon") && tag(n.parent) === "button") {
-		const variant =
+		const rawVariant =
 			option(n.parent, "iconOnly") !== undefined
 				? "iconOnly"
 				: (option(n.parent, "variant") ?? "primary")
-		const states: ReadonlyArray<State> | undefined =
-			option(n.parent, "selected") !== undefined ? ["selected"] : undefined
+		const variant =
+			rawVariant === "secondary" ||
+			rawVariant === "danger" ||
+			rawVariant === "ghost" ||
+			rawVariant === "chip" ||
+			rawVariant === "iconOnly"
+				? rawVariant
+				: "primary"
+		const selected = option(n.parent, "selected") !== undefined
 		Object.assign(
 			a,
-			resolveForRune({
-				target: "button",
-				part: "icon",
-				surface: SURFACE,
-				options: { variant },
-				states,
+			resolveStyle(settingsStyles.buttonIcon({ variant }), {
+				theme: THEME,
+				states: selected ? ["selected"] : undefined,
 			}),
 		)
 		return true
 	}
 	if (p === "shortcut" && tag(n.parent) === "button") {
-		Object.assign(a, resolveForRune({ target: "button", part: "shortcut", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.buttonShortcut, { theme: THEME }))
 		return true
 	}
 	if (n.tag === "kbd" && part(n.parent) === "shortcut") {
-		Object.assign(a, resolveForRune({ target: "button", part: "kbd", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.buttonKbd, { theme: THEME }))
 		return true
 	}
 
@@ -709,9 +702,8 @@ export function tesseraSettingsStyle(
 		const disabled = option(n, "disabled") !== undefined || n.attrs.has("disabled")
 		Object.assign(
 			a,
-			resolveForRune({
-				target: "select",
-				surface: SURFACE,
+			resolveStyle(settingsStyles.select, {
+				theme: THEME,
 				states: disabled ? ["disabled"] : undefined,
 			}),
 			{
@@ -726,7 +718,7 @@ export function tesseraSettingsStyle(
 	if (n.tag === "option" && n.parent && tag(n.parent) === "select") {
 		const selected = choicesOf(n.parent).chosen === n
 		if (n.parent.attrs.has("expanded")) {
-			Object.assign(a, resolveForRune({ target: "select", part: "option", surface: SURFACE }), {
+			Object.assign(a, resolveStyle(settingsStyles.selectOption, { theme: THEME }), {
 				check: selected ? "1" : "0",
 			})
 		} else if (!selected) {
@@ -738,11 +730,11 @@ export function tesseraSettingsStyle(
 
 	// 11. Range slider
 	if (t === "slider") {
-		Object.assign(a, resolveForRune({ target: "slider", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.slider, { theme: THEME }))
 		return true
 	}
 	if (partOf(n, "input", "slider")) {
-		Object.assign(a, resolveForRune({ target: "slider", part: "input", surface: SURFACE }), {
+		Object.assign(a, resolveStyle(settingsStyles.sliderInput, { theme: THEME }), {
 			slider: numberRow("slider", [8, 16]),
 			range: n.attrs.get("value") ?? "0",
 			min: n.attrs.get("min") ?? "0",
@@ -765,93 +757,88 @@ export function tesseraSettingsStyle(
 		return true
 	}
 	if (partOf(n, "value", "slider")) {
-		Object.assign(a, resolveForRune({ target: "slider", part: "value", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.sliderValue, { theme: THEME }))
 		return true
 	}
 
 	// 12. Badge
 	if (t === "badge") {
-		Object.assign(a, resolveForRune({ target: "badge", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.badge, { theme: THEME }))
 		return true
 	}
 	if (n.has("icon") && tag(n.parent) === "badge") {
-		Object.assign(a, resolveForRune({ target: "badge", part: "icon", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.badgeIcon, { theme: THEME }))
 		return true
 	}
 
 	// 13. TextField & TextArea
 	if (t === "textField") {
-		const parentRole = roleOf(n.parent)
+		const parentStyle = n.parent?.tsStyle
 		const inBar =
-			parentRole === "settings.fieldBar" ||
-			parentRole === "settings.storeSearch" ||
+			parentStyle === settingsStyles.fieldBar() ||
+			parentStyle === settingsStyles.storeSearch ||
 			(tag(n.parent) === "stack" &&
 				option(n.parent, "axis") === "horizontal" &&
 				n.parent?.children.some((c) => tag(c) === "icon" || c.attrs.has("data-ext")))
 		Object.assign(
 			a,
-			resolveForRune({
-				target: "textField",
-				surface: SURFACE,
-				options: { place: inBar ? "inBar" : "standalone" },
+			resolveStyle(settingsStyles.textField({ place: inBar ? "inBar" : "standalone" }), {
+				theme: THEME,
 			}),
 		)
 		return true
 	}
 	if (t === "textArea") {
-		Object.assign(a, resolveForRune({ target: "textArea", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.textArea, { theme: THEME }))
 		return true
 	}
 	if (partOf(n, "label", "textField") || partOf(n, "label", "textArea")) {
 		Object.assign(
 			a,
-			resolveForRune({
-				target: tag(n.parent) === "textArea" ? "textArea" : "textField",
-				part: "label",
-				surface: SURFACE,
-			}),
+			resolveStyle(
+				tag(n.parent) === "textArea" ? settingsStyles.textAreaLabel : settingsStyles.textFieldLabel,
+				{ theme: THEME },
+			),
 		)
 		return true
 	}
 	if (partOf(n, "input", "textField")) {
-		Object.assign(a, resolveForRune({ target: "textField", part: "input", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.textFieldInput, { theme: THEME }))
 		return true
 	}
 	if (partOf(n, "input", "textArea")) {
-		Object.assign(a, resolveForRune({ target: "textArea", part: "input", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.textAreaInput, { theme: THEME }))
 		return true
 	}
 
 	// 14. Banner & EmptyState
 	if (t === "banner") {
-		const inFoot = roleOf(n.parent) === "settings.groupFoot"
-		const options: Record<string, string> = {}
-		options.place = inFoot ? "inFoot" : "note"
-		const tone = option(n, "tone")
-		if (tone === "danger" || tone === "success") options.tone = tone
-		Object.assign(a, resolveForRune({ target: "banner", surface: SURFACE, options }))
+		const inFoot = n.parent?.tsStyle === settingsStyles.groupFoot()
+		const rawTone = option(n, "tone")
+		const tone = rawTone === "danger" || rawTone === "success" ? rawTone : "neutral"
+		Object.assign(
+			a,
+			resolveStyle(settingsStyles.banner({ place: inFoot ? "inFoot" : "note", tone }), {
+				theme: THEME,
+			}),
+		)
 		return true
 	}
 	if (partOf(n, "description", "banner")) {
-		if (roleOf(n.parent?.parent) === "settings.groupFoot") {
+		if (n.parent?.parent?.tsStyle === settingsStyles.groupFoot()) {
 			Object.assign(
 				a,
-				resolveForRune({
-					target: "banner",
-					part: "description",
-					surface: SURFACE,
-					options: { place: "inFoot" },
-				}),
+				resolveStyle(settingsStyles.bannerDescription({ place: "inFoot" }), { theme: THEME }),
 			)
 		}
 		return true
 	}
 	if (t === "emptyState") {
-		Object.assign(a, resolveForRune({ target: "emptyState", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.emptyState, { theme: THEME }))
 		return true
 	}
 	if (n.has("icon") && tag(n.parent) === "emptyState") {
-		Object.assign(a, resolveForRune({ target: "emptyState", part: "icon", surface: SURFACE }))
+		Object.assign(a, resolveStyle(settingsStyles.emptyStateIcon, { theme: THEME }))
 		return true
 	}
 
@@ -867,7 +854,7 @@ export function tesseraSettingsStyle(
 			if (option(n, "align") === "center") a.align = "center"
 			if (option(n, "wrap") !== undefined) a.flexWrap = "1"
 		} else {
-			if (roleOf(n.parent) === "settings.popularCard") {
+			if (n.parent?.tsStyle === settingsStyles.popularCard) {
 				Object.assign(a, { axis: "column", gap: "2", grow: "1", shrink: "1" })
 			} else {
 				const inRow = tag(n.parent) === "stack" && option(n.parent, "axis") === "horizontal"
@@ -882,17 +869,21 @@ export function tesseraSettingsStyle(
 		return true
 	}
 	if (t === "heading") {
-		Object.assign(a, resolveForRune({ target: "heading", surface: SURFACE }))
+		Object.assign(a, resolveStyle(controlStyles.heading, { theme: THEME }))
 		return true
 	}
 	if (t === "text") {
-		const options: Record<string, string> = {}
-		const textRole = option(n, "role")
-		const tone = option(n, "tone")
-		if (textRole !== undefined) options.role = textRole
-		if (tone !== undefined) options.tone = tone
-		const flags = option(n, "strong") !== undefined ? ["strong"] : undefined
-		Object.assign(a, resolveForRune({ target: "text", surface: SURFACE, options, flags }))
+		const rawRole = option(n, "role")
+		const textRole = rawRole === "caption" || rawRole === "kbd" ? rawRole : "body"
+		const rawTone = option(n, "tone")
+		const tone = rawTone === "muted" || rawTone === "danger" ? rawTone : "default"
+		const strong = option(n, "strong") !== undefined
+		Object.assign(
+			a,
+			resolveStyle(settingsStyles.text({ role: textRole, tone, strong: strong || undefined }), {
+				theme: THEME,
+			}),
+		)
 		return true
 	}
 

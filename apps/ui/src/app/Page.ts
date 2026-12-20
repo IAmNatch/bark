@@ -7,6 +7,7 @@ import { BrowserState, type SidePanel, shortcutOf, splitOf, TabId } from "@bark/
 import { isMac, shortcutKeys } from "../keys.ts"
 import { problemText } from "../page-problem.ts"
 import { EmptyStartPage, SidePanelFrame, SplitPagePanes } from "../tessera/chrome-page.ts"
+import { barkThemes } from "../design/index.ts"
 import { AppMessage, type H } from "./def.ts"
 
 /**
@@ -23,7 +24,7 @@ export const EmptyPage = (h: H, browser: BrowserState) => {
 					? shortcutKeys(shortcutOf("ReopenClosedTab", browser.keyBindings) ?? "", mac)
 					: null,
 		})
-		.styleSurface("topBar")
+		.theme(barkThemes.topBar)
 		.key("empty-page")
 		.on("newTab", () => AppMessage.ClickedNewTab())
 		.on("reopenClosedTab", () => AppMessage.ClickedReopenClosedTab())

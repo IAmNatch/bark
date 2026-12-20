@@ -273,8 +273,8 @@ or Peek window.
 through, announce their text to assistive technology and respect Reduce Motion.
 On macOS 26 and later, toasts, the zoom readout and [link previews](../apps/ui/native/rune/LinkPreview.swift)
 share a [Liquid Glass pill](../apps/ui/native/rune/GlassPill.swift). The
-[Tessera extension recipes](../apps/ui/src/rune/sheets/Extensions.ts) and
-[panel styles](../apps/ui/src/rune/sheets/Materials.ts) select semantic materials.
+[Tessera extension styles](../apps/ui/src/design/Extensions.ts) and
+[panel styles](../apps/ui/src/design/Materials.ts) select semantic materials.
 Tessera's Rune binding sends the variant and themed fallback alongside the shape.
 [The compositor](../apps/ui/native/rune/src/material.rs) places earlier content, such as the
 palette scrim or a parent menu, on a Metal layer behind the native material. It splits the
@@ -659,16 +659,17 @@ style hooks there. The [host](../apps/ui/src/tessera/host.ts) handles focus, pla
 list navigation, selection and overlay motion. Their arguments come from Tessera's control schemas.
 
 Widget authors use the same eight builders on both platforms. The [widget vocabulary](../packages/mod-ui/src/controls.ts)
-builds one tree of primitive parts for the frame and the native helper. Both hosts apply Hazel recipes.
+builds one tree of primitive parts for the frame and the native helper. Both hosts apply Hazel styles (`hazelStyles`).
 The native helper sends icon names and the host supplies the artwork.
 
 Use `TesseraCommand.scrollTo` for list navigation. Rune reports bounds on input events, so the host
 cannot confirm a row's position after scrolling. A request for verified placement (`revealRow`)
 returns `CommandRefusedError`.
 
-Bark and the mod widgets link their [sheets](../apps/ui/src/rune/sheets) once. A binding maps a
-resolved slot to the attributes Rune reads. Application roles use `role`. Controls with parts and
-states use the recipe input to the same linker. Keep colours symbolic so changing a palette or a
+Bark and the mod widgets define their tokens, scoped themes, and styles in [sheets](../apps/ui/src/rune/sheets)
+using `@mapletechlabs/tessera/style` (`defineTokens`, `createTheme`, `createStyles`, `variants`, `createEngine`).
+Elements attach `.style(...)`, `.theme(...)`, and `.group(...)` directly, and `BarkDesign.ts` binds the symbolic
+engine to Rune wire attributes. Keep colours symbolic so changing a palette or a
 page's top bar colour updates the root table without walking the tree. The Settings and palette
 modules also own their window measurements. The host supplies the viewport, current state and slots.
 
@@ -683,7 +684,8 @@ The native code also handles gestures, snapshots and presentation lifetimes. No 
 Settings uses the player by default in development and release builds. The launcher enables the Rust
 feature and document bindings together. Set `BARK_SETTINGS_PLAYER=0` at build time to compare
 stock Rune. Shipping builds omit the offscreen tools in either configuration. The linked
-[Settings sheets](../apps/ui/scripts/settings-player.ts) import `@mapletechlabs/tessera/sheets`.
+[Settings sheets](../apps/ui/scripts/settings-player.ts) use [Slice.ts](../apps/ui/src/rune/sheets/Slice.ts)
+to emit JSON for the [Rust player](../apps/ui/native/rune/Cargo.toml) (`tessera-slice`).
 Keep the TypeScript package and [Rust player](../apps/ui/native/rune/Cargo.toml) at the same revision.
 The player and the fallback use [the same tile pose and row dimensions](../apps/ui/src/rune/sheets/Travel.ts).
 

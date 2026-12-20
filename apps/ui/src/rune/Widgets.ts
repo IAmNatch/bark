@@ -174,7 +174,7 @@ function tessera(p: Part, scope: Scope, bar: boolean): Look | undefined {
 				tone: root.tone,
 				size: root.size,
 				variant: root.variant,
-				style: root.style,
+				appearance: root.appearance,
 				severity: root.severity,
 			},
 		})
@@ -188,14 +188,14 @@ function tessera(p: Part, scope: Scope, bar: boolean): Look | undefined {
 		if (name === "text" || (name === "stack" && a.axis !== "horizontal")) out.shrink = "1"
 		if (name === "badge" && on("truncate")) Object.assign(out, { maxWidth: "128", shrink: "1" })
 		if (a.label) out.label = cut(a.label)
-		if (name === "toggle" && a.style !== "checkbox")
+		if (name === "toggle" && a.appearance !== "checkbox")
 			Object.assign(out, {
 				switch: on("checked") ? "on" : "off",
 				switchSize: "40 24 3",
 				switchTrack: ink("toggle-track"),
 				switchEdge: ink("toggle-edge"),
 			})
-		if (name === "progress" && a.style !== "meter" && scope.attrs.axis !== "row") delete out.grow
+		if (name === "progress" && a.appearance !== "meter" && scope.attrs.axis !== "row") delete out.grow
 	}
 	if (name === "divider" && (part?.startsWith("line") || (!a.label && !part))) {
 		const line = style("line")
@@ -219,7 +219,7 @@ function tessera(p: Part, scope: Scope, bar: boolean): Look | undefined {
 	if (name === "toggle") {
 		if (part === "text") out.shrink = "1"
 		if (part === "control") {
-			if (root.style !== "checkbox") out.hidden = "1"
+			if (root.appearance !== "checkbox") out.hidden = "1"
 			else out.height = out.minHeight ?? "24"
 		}
 		if (part === "box" && !on("checked") && !on("indeterminate")) out.border = out.ring ?? ink("input")
@@ -227,7 +227,7 @@ function tessera(p: Part, scope: Scope, bar: boolean): Look | undefined {
 	if (part === "track") {
 		const value = Number(a.fraction)
 		Object.assign(out, {
-			height: out.minHeight ?? (root.style === "meter" ? "4" : "6"),
+			height: out.minHeight ?? (root.appearance === "meter" ? "4" : "6"),
 			radius: "3",
 			fill: out.fill ?? ink("secondary"),
 			label: cut(a.label ?? ""),

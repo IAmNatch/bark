@@ -22,6 +22,7 @@ import { HtmlSubscription } from "@effect/ui/html"
 import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera/ui"
 import { Clock, Effect, Layer, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
+import { barkThemes, paletteStyles } from "./design/index.ts"
 import { ago } from "./download-text.ts"
 import { archiveMatches } from "./results.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
@@ -109,13 +110,13 @@ const ArchiveRow = (h: H, tab: ArchivedTab, at: number, model: ArchiveModel) =>
 /** How long Today tabs may go unseen before they are archived, as a row of four choices. */
 const AfterPicker = (h: H, browser: BrowserState) =>
 	h.stack
-		.styleRole("palette.band")
+		.style(paletteStyles.band)
 		.axis("horizontal")
 		.align("center")
 		.children(
-			h.text.styleRole("palette.bandText").tone("muted").children("Archive inactive Today tabs after"),
+			h.text.style(paletteStyles.bandText).tone("muted").children("Archive inactive Today tabs after"),
 			h.choiceGroup
-				.style("segmented")
+				.appearance("segmented")
 				.label("Archive inactive Today tabs after")
 				.labelHidden()
 				.options(ARCHIVE_AFTER.map((after) => ({ value: after, label: archiveAfterLabel(after) })))
@@ -213,7 +214,7 @@ export const ArchiveNoDeps = ArchiveDef.make({
 		const total = browser?.archive.tabs.length ?? 0
 		return h.sheet
 			.annotate(UI.Presentation, "custom")
-			.styleSurface("palette")
+			.theme(barkThemes.palette)
 			.open(open)
 			.chrome("none")
 			.placement("top")
@@ -225,7 +226,7 @@ export const ArchiveNoDeps = ArchiveDef.make({
 				browser !== null && [
 					h.searchField
 						.ref(Query)
-						.style("bare")
+						.appearance("bare")
 						.label("Search the Archive")
 						.placeholder("Search the Archive…")
 						.value(model.query)

@@ -2,16 +2,27 @@
  * What floats on the web's site surface: the site controls with their boost section, the permission
  * and sign-in prompts under the address, Bark's own menus and the find bar.
  *
- * Visual tokens and recipes are resolved declaratively from `BarkDesign.ts` across surfaces
- * `findBar`, `promptPopover`, and `popovers`. Dynamic anchor/viewport geometry (`hungBox`,
- * `site-arrow`, `bark-menu`) and live state hooks (`boost-switch`, `site-row` blocked/on) stay here.
+ * Visual tokens and styles are resolved declaratively from `BarkDesign.ts` across themes
+ * `findBar`, `promptPopover`, `popovers`, `macPopovers`, and `macSettings`. Dynamic anchor/viewport
+ * geometry (`hungBox`, `site-arrow`, `bark-menu`) and live state hooks stay here.
  */
 import type { BrowserState } from "@bark/protocol"
-import type { State } from "@mapletechlabs/tessera/style"
-import { MENU_MARGIN, MENU_ROW_HEIGHT, MENU_WIDTH } from "../menu-nav.ts"
+import type { Style } from "@mapletechlabs/tessera/style"
+import { MENU_MARGIN, MENU_WIDTH } from "../menu-nav.ts"
 import { isMac } from "../keys.ts"
 import { addressAnchor } from "../top-bar.ts"
-import { FIND_BAR_HEIGHT, FIND_BAR_WIDTH, resolveForRune, resolveRole } from "./BarkDesign.ts"
+import {
+	barkThemes,
+	FIND_BAR_HEIGHT,
+	FIND_BAR_WIDTH,
+	findBarStyles,
+	macPopoverStyles,
+	macSettingsStyles,
+	panelStyles,
+	popoverStyles,
+	promptPopoverStyles,
+	resolveStyle,
+} from "./BarkDesign.ts"
 import type { Node } from "./Host.ts"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
 import { numberRow } from "./Wire.ts"
@@ -27,6 +38,7 @@ const ARROW_HEIGHT = 14
 const ARROW_WIDTH = 36
 /** `.find-bar`: 340 by 44, 16 into the view the shell fits round it (`findBounds`). */
 const FIND_BAR = { left: 16, top: 16, width: FIND_BAR_WIDTH, height: FIND_BAR_HEIGHT }
+void FIND_BAR
 
 /**
  * Where a panel hangs under the point its arrow starts from, as `.site-layer` places it: centred on
@@ -39,7 +51,6 @@ export const hungBox = (x: number, bottom: number, width: number, window: Size, 
 	return { left, top, maxHeight: Math.max(1, window.height - top - 12), arrow: x - left }
 }
 
-/** The point a popover's arrow starts from: the sliders button's foot, or the address for a prompt. */
 /** Where a popover hangs from: the point under its arrow's tip, and whether the arrow shows. */
 type Hang = { readonly x: number; readonly bottom: number; readonly detached: boolean }
 
@@ -70,51 +81,100 @@ export const FIELD_INKS = {
 	selectionInk: "ink-palette",
 }
 
-// Class -> BarkDesign semantic role name for non-Tessera popovers (SiteControls, Boost, BarkMenu).
-const CLASS_ROLES = new Map<string, string>(
-	Object.entries({
-		"site-popover": "site.panel",
-		"site-actions": "site.actions",
-		"site-action": "site.action",
-		"site-scroll": "site.scroll",
-		"site-heading": "site.heading",
-		"site-extensions": "site.extensions",
-		"site-tile": "site.tile",
-		"site-pin": "site.pin",
-		"site-row": "site.row",
-		"site-row-icon": "site.rowIcon",
-		"site-row-text": "site.rowText",
-		"site-row-title": "site.rowTitle",
-		"site-row-state": "site.rowState",
-		"site-zoom": "site.zoom",
-		"site-round": "site.round",
-		"site-footer": "site.footer",
-		"site-secure": "site.secure",
-		"boost-heading": "boost.heading",
-		"boost-switch": "boost.switch",
-		"boost-settings": "boost.settings",
-		"boost-setting": "boost.setting",
-		"boost-setting-label": "boost.settingLabel",
-		"boost-chips": "boost.chips",
-		"boost-chip": "boost.chip",
-		"boost-font": "boost.font",
-		"boost-row-button": "boost.rowButton",
-		"boost-code": "boost.code",
-		"boost-code-header": "boost.codeHeader",
-		"boost-code-title": "boost.codeTitle",
-		"boost-code-label": "boost.codeLabel",
-		"boost-code-note": "boost.codeNote",
-		"boost-code-buttons": "boost.codeButtons",
-		"boost-text-button": "boost.textButton",
-		"boost-code-field": "boost.codeField",
-		"bark-menu": "menu.panel",
-		"bark-menu-row": "barkMenu.row",
-		"bark-menu-check": "barkMenu.check",
-		"bark-menu-label": "barkMenu.label",
-		"bark-menu-header": "barkMenu.header",
-		"bark-menu-rule": "barkMenu.rule",
-	}),
-)
+type PopoverScope = "popovers" | "macPopovers" | "macSettings"
+type RowState = "default" | "invalid" | "checked"
+
+function popoverStyleForClass(name: string, scope: PopoverScope, rowState: RowState): Style | undefined {
+	const mac = scope === "macPopovers" || scope === "macSettings"
+	switch (name) {
+		case "site-popover":
+			return panelStyles.sitePanel
+		case "site-actions":
+			return popoverStyles.siteActions
+		case "site-action":
+			return mac ? macPopoverStyles.siteAction : popoverStyles.siteAction
+		case "site-scroll":
+			return popoverStyles.siteScroll
+		case "site-heading":
+			return mac ? macPopoverStyles.siteHeading : popoverStyles.siteHeading
+		case "site-extensions":
+			return popoverStyles.siteExtensions
+		case "site-tile":
+			return popoverStyles.siteTile
+		case "site-pin":
+			return popoverStyles.sitePin
+		case "site-row":
+			return scope === "macSettings" ? macSettingsStyles.siteRow : popoverStyles.siteRow
+		case "site-row-icon":
+			return mac
+				? macPopoverStyles.siteRowIcon({ state: rowState })
+				: popoverStyles.siteRowIcon({ state: rowState })
+		case "site-row-text":
+			return scope === "macSettings" ? macSettingsStyles.siteRowText : popoverStyles.siteRowText
+		case "site-row-title":
+			return mac ? macPopoverStyles.siteRowTitle : popoverStyles.siteRowTitle
+		case "site-row-state":
+			return mac
+				? macPopoverStyles.siteRowState({ invalid: rowState === "invalid" || undefined })
+				: popoverStyles.siteRowState({ invalid: rowState === "invalid" || undefined })
+		case "site-zoom":
+			return popoverStyles.siteZoom
+		case "site-round":
+			return popoverStyles.siteRound
+		case "site-footer":
+			return popoverStyles.siteFooter
+		case "site-secure":
+			return mac ? macPopoverStyles.siteSecure : popoverStyles.siteSecure
+		case "boost-heading":
+			return popoverStyles.boostHeading
+		case "boost-switch":
+			return popoverStyles.boostSwitch
+		case "boost-settings":
+			return popoverStyles.boostSettings
+		case "boost-setting":
+			return popoverStyles.boostSetting
+		case "boost-setting-label":
+			return popoverStyles.boostSettingLabel
+		case "boost-chips":
+			return popoverStyles.boostChips
+		case "boost-chip":
+			return popoverStyles.boostChip
+		case "boost-font":
+			return popoverStyles.boostFont
+		case "boost-row-button":
+			return popoverStyles.boostRowButton
+		case "boost-code":
+			return popoverStyles.boostCode
+		case "boost-code-header":
+			return popoverStyles.boostCodeHeader
+		case "boost-code-title":
+			return popoverStyles.boostCodeTitle
+		case "boost-code-label":
+			return popoverStyles.boostCodeLabel
+		case "boost-code-note":
+			return popoverStyles.boostCodeNote
+		case "boost-code-buttons":
+			return popoverStyles.boostCodeButtons
+		case "boost-text-button":
+			return popoverStyles.boostTextButton
+		case "boost-code-field":
+			return popoverStyles.boostCodeField
+		case "bark-menu":
+			return panelStyles.menuPanel
+		case "bark-menu-row":
+			return popoverStyles.barkMenuRow
+		case "bark-menu-check":
+			return popoverStyles.barkMenuCheck
+		case "bark-menu-label":
+			return popoverStyles.barkMenuLabel
+		case "bark-menu-header":
+			return popoverStyles.barkMenuHeader
+		case "bark-menu-rule":
+			return popoverStyles.barkMenuRule
+		default:
+			return undefined
+	}
+}
 
 // Non-Tessera HTML controls inside SiteControls / BarkMenu arrive with `Panels.ts` generic button/field attrs.
 const CONTROLS = new Set(["button", "input", "textarea", "hr"])
@@ -137,14 +197,15 @@ const BOX = [
 	),
 ]
 
-// Map each icon container to its glyph role.
-const GLYPHS: readonly (readonly [part: string, role: string])[] = [
-	["site-action", "site.glyph"],
-	["site-row-icon", "site.glyph"],
-	["site-pin", "site.pinGlyph"],
-	["bark-menu-check", "menu.glyph"],
-	["bark-menu-row", "menu.glyph"],
-]
+function glyphStyleFor(parent: Node, scope: PopoverScope): Style | undefined {
+	const mac = scope === "macPopovers" || scope === "macSettings"
+	if (parent.has("site-action") || parent.has("site-row-icon")) {
+		return mac ? macPopoverStyles.siteGlyph : popoverStyles.siteGlyph
+	}
+	if (parent.has("site-pin")) return popoverStyles.sitePinGlyph
+	if (parent.has("bark-menu-check") || parent.has("bark-menu-row")) return popoverStyles.menuGlyph
+	return undefined
+}
 
 // The face a font chip shows its sample in (`.font-*`); a text takes its parent's.
 const FACES: readonly (readonly [name: string, face: Attrs])[] = [
@@ -168,11 +229,10 @@ const within = (n: Node, name: string) => {
 const tsTag = (n: Node | undefined) => n?.attrs.get("data-ts")
 const tsPart = (n: Node | undefined) => n?.attrs.get("data-ts-part")
 const tsOption = (n: Node | undefined, name: string) => n?.attrs.get(`data-${name}`)
-const roleOf = (n: Node | undefined) => n?.attrs.get("data-ts-role")
 
 /** Whether `n` sits inside a Tessera popover (`findBar` or `promptPopover`). */
 export const inTesseraPopover = (n: Node): boolean =>
-	n.style?.surface === "findBar" || n.style?.surface === "promptPopover"
+	n.style?.themeName === "findBar" || n.style?.themeName === "promptPopover"
 
 const surface: ShellStyle = { background: "sheet", shadow: "site" }
 
@@ -185,15 +245,15 @@ export function popoverStyle(
 	promptHang?: Hang,
 ): void {
 	const parent = n.parent
-	const activeSurface = n.style?.surface
+	const activeTheme = n.style?.themeName
 
 	if (n.tag === "text") {
 		if (parent?.has("boost-font")) Object.assign(a, faceOf(parent))
 		if (parent?.has("site-row-state")) a.wrap = "1"
 		if (
 			parent?.has("prompt-frame") ||
-			roleOf(parent) === "prompt.frame" ||
-			(activeSurface === "promptPopover" &&
+			parent?.tsStyle === popoverStyles.promptFrame ||
+			(activeTheme === "promptPopover" &&
 				tsTag(parent) === "text" &&
 				tsOption(parent, "tone") === "muted")
 		)
@@ -206,50 +266,47 @@ export function popoverStyle(
 	const style = (s: ShellStyle) => Object.assign(a, nativeStyle(s, false))
 	const disabled = n.attrs.has("disabled")
 
-	// 1. Declarative Tessera Find Bar (`surface: "findBar"` — ZERO imperative resets)
-	if (activeSurface === "findBar") {
+	// 1. Declarative Tessera Find Bar (`barkThemes.findBar`)
+	if (activeTheme === "findBar") {
+		const theme = barkThemes.findBar
 		if (has("find-bar")) {
-			Object.assign(a, resolveRole("findBar.bar", { surface: "findBar" }))
+			Object.assign(a, resolveStyle(panelStyles.findBarBar, { theme }))
 			return
 		}
 		const t = tsTag(n)
 		const p = tsPart(n)
 		if (t === "searchField") {
-			Object.assign(a, resolveForRune({ target: "searchField", surface: "findBar" }))
+			Object.assign(a, resolveStyle(findBarStyles.searchField, { theme }))
 			return
 		}
 		if (p === "icon" && tsTag(parent) === "searchField") {
-			Object.assign(a, resolveForRune({ target: "searchField", part: "icon", surface: "findBar" }))
+			Object.assign(a, resolveStyle(findBarStyles.searchIcon, { theme }))
 			return
 		}
 		if (p === "box" && tsTag(parent) === "searchField") {
-			Object.assign(a, resolveForRune({ target: "searchField", part: "box", surface: "findBar" }))
+			Object.assign(a, resolveStyle(findBarStyles.searchBox, { theme }))
 			return
 		}
 		if (p === "input" && tsPart(parent) === "box") {
-			Object.assign(a, resolveForRune({ target: "searchField", part: "input", surface: "findBar" }))
+			Object.assign(a, resolveStyle(findBarStyles.searchInput, { theme }))
 			return
 		}
 		if (tsOption(n, "ts-slot") === "trailing") {
-			Object.assign(a, resolveForRune({ target: "searchField", part: "trailing", surface: "findBar" }))
+			Object.assign(a, resolveStyle(findBarStyles.searchTrailing, { theme }))
 			return
 		}
 		if (t === "banner") {
-			Object.assign(a, resolveForRune({ target: "banner", surface: "findBar" }))
+			Object.assign(a, resolveStyle(findBarStyles.banner, { theme }))
 			return
 		}
 		if (p === "description" && tsTag(parent) === "banner") {
-			Object.assign(a, resolveForRune({ target: "banner", part: "description", surface: "findBar" }))
+			Object.assign(a, resolveStyle(findBarStyles.bannerDescription, { theme }))
 			return
 		}
 		if (t === "button") {
 			Object.assign(
 				a,
-				resolveForRune({
-					target: "button",
-					surface: "findBar",
-					states: disabled ? ["disabled"] : undefined,
-				}),
+				resolveStyle(findBarStyles.button, { theme, states: disabled ? ["disabled"] : undefined }),
 			)
 			return
 		}
@@ -257,10 +314,8 @@ export function popoverStyle(
 			const parentDisabled = parent?.attrs.has("disabled") === true
 			Object.assign(
 				a,
-				resolveForRune({
-					target: "button",
-					part: "icon",
-					surface: "findBar",
+				resolveStyle(findBarStyles.buttonIcon, {
+					theme,
 					states: parentDisabled ? ["disabled"] : undefined,
 				}),
 			)
@@ -268,8 +323,9 @@ export function popoverStyle(
 		return
 	}
 
-	// 2. Declarative Tessera Permission & Sign-In Prompts (`surface: "promptPopover"` — ZERO imperative resets)
-	if (activeSurface === "promptPopover") {
+	// 2. Declarative Tessera Permission & Sign-In Prompts (`barkThemes.promptPopover`)
+	if (activeTheme === "promptPopover") {
+		const theme = barkThemes.promptPopover
 		if (has("site-popover") && state) {
 			const hang = promptHang ?? hangOf(n, state, w)
 			const box = hungBox(hang.x, hang.bottom, PROMPT_WIDTH, { width: w, height: h })
@@ -304,10 +360,9 @@ export function popoverStyle(
 			})
 			return
 		}
-		const role = roleOf(n)
-		if (role !== undefined) {
-			Object.assign(a, resolveRole(role, { surface: "promptPopover" }))
-			if (role === "prompt.buttons") a.columns = String(Math.max(1, n.children.length))
+		if (n.tsStyle !== undefined) {
+			Object.assign(a, resolveStyle(n.tsStyle, { theme }))
+			if (n.tsStyle === popoverStyles.promptButtons) a.columns = String(Math.max(1, n.children.length))
 			return
 		}
 		const t = tsTag(n)
@@ -317,7 +372,7 @@ export function popoverStyle(
 			return
 		}
 		if (t === "frame" && tsOption(n, "surface") === "tile") {
-			Object.assign(a, resolveForRune({ target: "frame", surface: "promptPopover" }))
+			Object.assign(a, resolveStyle(promptPopoverStyles.frame, { theme }))
 			return
 		}
 		if (has("icon") && parent?.attrs.has("data-ext") && tsTag(parent?.parent) === "frame") {
@@ -332,47 +387,52 @@ export function popoverStyle(
 			const variant = tsOption(n, "variant") === "secondary" ? "secondary" : "primary"
 			Object.assign(
 				a,
-				resolveForRune({
-					target: "button",
-					surface: "promptPopover",
-					options: { variant },
+				resolveStyle(promptPopoverStyles.button({ variant }), {
+					theme,
 					states: disabled ? ["disabled"] : undefined,
 				}),
 			)
 			return
 		}
 		if (t === "textField") {
-			Object.assign(a, resolveForRune({ target: "textField", surface: "promptPopover" }))
+			Object.assign(a, resolveStyle(promptPopoverStyles.textField, { theme }))
 			return
 		}
 		if (p === "label" && tsTag(parent) === "textField") {
-			Object.assign(a, resolveForRune({ target: "textField", part: "label", surface: "promptPopover" }))
+			Object.assign(a, resolveStyle(promptPopoverStyles.textFieldLabel, { theme }))
 			return
 		}
 		if (p === "input" && tsTag(parent) === "textField") {
-			Object.assign(a, resolveForRune({ target: "textField", part: "input", surface: "promptPopover" }))
+			Object.assign(a, resolveStyle(promptPopoverStyles.textFieldInput, { theme }))
 		}
 		return
 	}
 
-	// 3. Non-Tessera HTML popovers (SiteControls, Boost, BarkMenu) — backed by `BarkDesign` roles
-	if (activeSurface !== undefined) return
-	const states: State[] = disabled ? ["disabled"] : []
+	// 3. Non-Tessera HTML popovers (SiteControls, Boost, BarkMenu) — backed by `BarkDesign` styles
+	if (activeTheme !== undefined) return
+	let rowState: RowState = "default"
 	if (has("site-row-icon") || has("site-row-state")) {
 		const row = within(n, "site-row")
-		if (row?.has("blocked")) states.push("invalid")
-		else if (row?.has("on")) states.push("checked")
+		if (row?.has("blocked")) rowState = "invalid"
+		else if (row?.has("on")) rowState = "checked"
 	}
 	const mac = isMac(state)
 	const section = parent?.has("site-settings") || parent?.parent?.has("site-settings")
-	const scope = !mac ? "popovers" : section ? "macSettings" : "macPopovers"
+	const scope: PopoverScope = !mac ? "popovers" : section ? "macSettings" : "macPopovers"
+	const scopeTheme = barkThemes[scope]
 	let mine = false
 	for (const name of classes) {
-		const roleName = CLASS_ROLES.get(name)
-		if (roleName === undefined) continue
+		const resolved = popoverStyleForClass(name, scope, rowState)
+		if (resolved === undefined) continue
 		if (!mine && CONTROLS.has(n.tag)) for (const key of BOX) delete a[key]
 		mine = true
-		Object.assign(a, resolveRole(roleName, { surface: scope, states }))
+		Object.assign(
+			a,
+			resolveStyle(resolved, {
+				theme: scopeTheme,
+				states: disabled ? ["disabled"] : undefined,
+			}),
+		)
 	}
 	if (n.tag === "button" && !has("site-row") && inPopover(n) && a.focusRing === undefined)
 		a.focusRing = numberRow("focusRing", [2, 2], "focus")
@@ -474,8 +534,8 @@ export function popoverStyle(
 
 	if (has("icon") && parent) {
 		if (parent.has("site-tile") && !parent.attrs.has("disabled")) a.hoverColor = "ink-text"
-		const glyph = GLYPHS.find(([part]) => parent.has(part))?.[1]
-		if (glyph) Object.assign(a, resolveRole(glyph, { surface: scope }))
+		const glyph = glyphStyleFor(parent, scope)
+		if (glyph) Object.assign(a, resolveStyle(glyph, { theme: scopeTheme }))
 		if (parent.has("site-pin")) a.turn = "35"
 	}
 }

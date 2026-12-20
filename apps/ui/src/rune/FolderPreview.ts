@@ -6,7 +6,7 @@
  */
 import type { BrowserState } from "@bark/protocol"
 import { PREVIEW, previewBox } from "../folder-preview.ts"
-import { resolveRole } from "./BarkDesign.ts"
+import { panelStyles, resolveStyle } from "./BarkDesign.ts"
 import type { Node } from "./Host.ts"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
 import { numberRow } from "./Wire.ts"
@@ -102,7 +102,7 @@ export function folderPreviewStyle(n: Node, a: Attrs, { height: h }: Size, state
 		const box = previewBox(overlay.anchor, state.sidebarWidth, rows, h)
 		Object.assign(
 			a,
-			resolveRole("folder.preview"),
+			resolveStyle(panelStyles.folderPreview),
 			nativeStyle({ width: box.width, height: box.height, radius: 12, gap: 0 }, false),
 			{
 				absolute: "1",

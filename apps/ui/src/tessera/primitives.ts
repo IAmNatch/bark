@@ -483,7 +483,7 @@ const item: Make = (kit, key) => {
 					kit.attr(control, "aria-label", buttonLabel())
 				if (itemStyle === "account")
 					kit.attr(control, "title", titleWords === "" ? undefined : `Profiles · ${titleWords}`)
-			} else if (name === "style") {
+			} else if (name === "appearance") {
 				itemStyle = textOf(value) || "row"
 				option(kit, outer, name, value)
 				if (isButton || (isOption && itemStyle === "switcher"))

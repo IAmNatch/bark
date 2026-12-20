@@ -1,13 +1,22 @@
 /**
  * The theme editor, the profile editor and the downloads card (`ThemeEditor.ts`, `ProfileEditor.ts`,
- * `Downloads.ts`), resolved declaratively from `BarkDesign.ts` across surfaces `profileEditor`,
+ * `Downloads.ts`), resolved declaratively from `BarkDesign.ts` across themes `profileEditor`,
  * `downloads`, and `cards`. Dynamic anchor/viewport geometry (`editorBox`, `pickerBox`,
  * `downloadsBox`, `tileColumns`), profile-theme repaints, and canvas/blur maths stay here.
  */
 import { backdropOf, type BrowserState, CONTENT_INSET, DEFAULT_THEME, pageTopOf } from "@bark/protocol"
-import type { State } from "@mapletechlabs/tessera/style"
+import type { PrimitiveStateKey, Style } from "@mapletechlabs/tessera/style"
 import { averageColor, blendedColors, grainOpacity, shownTheme } from "../theme.ts"
-import { PICKER_CHOICE_SIZE, resolveExtension, resolveForRune, resolveRole } from "./BarkDesign.ts"
+import {
+	barkThemes,
+	cardStyles,
+	downloadsStyles,
+	extensionStyles,
+	panelStyles,
+	PICKER_CHOICE_SIZE,
+	profileEditorStyles,
+	resolveStyle,
+} from "./BarkDesign.ts"
 import type { Node } from "./Host.ts"
 import { mixSrgb } from "./mix.ts"
 import { backdropPaint, nativeStyle, type ShellStyle, themePaint } from "./Styles.ts"
@@ -44,47 +53,43 @@ const TILE = { side: 8, ring: 40 }
 const DL_WELL = "ink-text@0.05"
 const over = { absolute: "1", left: "0", top: "0", width: "100%", height: "100%" } satisfies Attrs
 
-// Class -> BarkDesign semantic role name for ThemeEditor (`.te-*`) & legacy Downloads sub-elements (`.dl-*`).
-const TE_CLASS_ROLES = new Map<string, string>(
-	Object.entries({
-		"te-pad": "te.pad",
-		"te-modes": "te.modes",
-		"te-mode": "te.mode",
-		"te-pad-buttons": "te.padButtons",
-		"te-pad-button": "te.padButton",
-		"te-row": "te.row",
-		"te-page": "te.page",
-		"te-themes": "te.themes",
-		"te-theme": "te.theme",
-		"te-swatch": "te.swatch",
-		"te-theme-delete": "te.themeDelete",
-		"te-dials": "te.dials",
-		"te-wave": "te.wave",
-		"te-dial": "te.dial",
-	}),
-)
+// Class -> Tessera v4 Style for ThemeEditor (`.te-*`) & Downloads sub-elements (`.dl-*`).
+const TE_CLASS_STYLES = new Map<string, Style>([
+	["te-pad", cardStyles.tePad],
+	["te-modes", cardStyles.teModes],
+	["te-mode", cardStyles.teMode],
+	["te-pad-buttons", cardStyles.tePadButtons],
+	["te-pad-button", cardStyles.tePadButton],
+	["te-row", cardStyles.teRow],
+	["te-page", cardStyles.tePage],
+	["te-themes", cardStyles.teThemes],
+	["te-theme", cardStyles.teTheme],
+	["te-swatch", cardStyles.teSwatch],
+	["te-theme-delete", cardStyles.teThemeDelete],
+	["te-dials", cardStyles.teDials],
+	["te-wave", cardStyles.teWave],
+	["te-dial", cardStyles.teDial],
+])
 
-const DL_CLASS_ROLES = new Map<string, string>(
-	Object.entries({
-		"dl-list": "dl.list",
-		"dl-row": "dl.row",
-		"dl-tile": "dl.tile",
-		"dl-thumb": "dl.thumb",
-		"dl-kind": "dl.kind",
-		"dl-ring": "dl.ring",
-		"dl-text": "dl.text",
-		"dl-name": "dl.name",
-		"dl-detail": "dl.detail",
-		"dl-bar": "dl.bar",
-		"dl-round": "dl.round",
-		"dl-peek-footer": "dl.peekFooter",
-		"dl-show-all": "dl.showAll",
-		"dl-empty": "dl.empty",
-		"dl-header": "dl.header",
-		"dl-count": "dl.count",
-		"dl-folder": "dl.folder",
-	}),
-)
+const DL_CLASS_STYLES = new Map<string, Style>([
+	["dl-list", cardStyles.dlList],
+	["dl-row", cardStyles.dlRow],
+	["dl-tile", cardStyles.dlTile],
+	["dl-thumb", cardStyles.dlThumb],
+	["dl-kind", cardStyles.dlKind],
+	["dl-ring", cardStyles.dlRing],
+	["dl-text", cardStyles.dlText],
+	["dl-name", cardStyles.dlName],
+	["dl-detail", cardStyles.dlDetail],
+	["dl-bar", cardStyles.dlBar],
+	["dl-round", cardStyles.dlRound],
+	["dl-peek-footer", cardStyles.dlPeekFooter],
+	["dl-show-all", cardStyles.dlShowAll],
+	["dl-empty", cardStyles.dlEmpty],
+	["dl-header", cardStyles.dlHeader],
+	["dl-count", cardStyles.dlCount],
+	["dl-folder", cardStyles.dlFolder],
+])
 
 // Non-Tessera ThemeEditor HTML controls arrive with `Panels.ts` generic button/field attrs.
 const CONTROLS = new Set(["button", "input", "textarea", "hr"])
@@ -129,7 +134,6 @@ const within = (n: Node, name: string) => {
 }
 const tsTag = (n: Node | undefined) => n?.attrs.get("data-ts")
 const tsPart = (n: Node | undefined) => n?.attrs.get("data-ts-part")
-const roleOf = (n: Node | undefined) => n?.attrs.get("data-ts-role")
 const isChosenChoice = (n: Node | undefined) =>
 	n !== undefined &&
 	(n.has("chosen") || (tsPart(n) === "control" && n.parent?.attrs.has("data-selected") === true))
@@ -259,18 +263,18 @@ const painter = (state: BrowserState) => {
 }
 
 export function cardStyle(n: Node, a: Attrs, size: Size, state: BrowserState | null) {
-	const activeSurface = n.style?.surface
-	if (activeSurface === "profileEditor") {
+	const activeTheme = n.style?.themeName
+	if (activeTheme === "profileEditor") {
 		profileEditorStyle(n, a, size, state)
 		return
 	}
-	if (activeSurface === "downloads") {
+	if (activeTheme === "downloads") {
 		downloadsStyle(n, a, size, state)
 		return
 	}
-	if (activeSurface !== undefined) return
+	if (activeTheme !== undefined) return
 
-	// Non-Tessera ThemeEditor (`.te-*`) backed by `BarkDesign` roles on surface `"cards"`.
+	// Non-Tessera ThemeEditor (`.te-*`) backed by `BarkDesign` styles under `barkThemes.cards`.
 	const parent = n.parent
 	if (n.tag === "text") {
 		const ink = HOVER_INK.find(([name]) => parent?.has(name))?.[1]
@@ -280,18 +284,18 @@ export function cardStyle(n: Node, a: Attrs, size: Size, state: BrowserState | n
 	const classes = n.style?.classes ?? []
 	const disabled = n.attrs.has("disabled")
 	const selected = n.has("selected")
-	const states: State[] = []
+	const states: PrimitiveStateKey[] = []
 	if (selected) states.push("selected")
 	if (disabled) states.push("disabled")
 	let mine = false
 	for (const name of classes) {
-		const roleName = TE_CLASS_ROLES.get(name)
-		if (roleName === undefined) continue
+		const s = TE_CLASS_STYLES.get(name)
+		if (s === undefined) continue
 		if (!mine && CONTROLS.has(n.tag)) for (const key of BOX) delete a[key]
 		mine = true
 		Object.assign(
 			a,
-			resolveRole(roleName, { surface: "cards", states: states.length ? states : undefined }),
+			resolveStyle(s, { theme: barkThemes.cards, states: states.length ? states : undefined }),
 		)
 	}
 	themeEditor(n, a, size, state)
@@ -311,8 +315,9 @@ export function cardStyle(n: Node, a: Attrs, size: Size, state: BrowserState | n
 	}
 }
 
-/** Declarative Profile Editor (`surface: "profileEditor"` — ZERO imperative resets). */
+/** Declarative Profile Editor (`barkThemes.profileEditor`). */
 function profileEditorStyle(n: Node, a: Attrs, { width: w, height: h }: Size, state: BrowserState | null) {
+	const theme = barkThemes.profileEditor
 	const parent = n.parent
 	const repaint = state ? painter(state) : undefined
 	if (n.tag === "text") {
@@ -341,7 +346,7 @@ function profileEditorStyle(n: Node, a: Attrs, { width: w, height: h }: Size, st
 			),
 			{
 				absolute: "1",
-				...resolveRole("menu.panel"),
+				...resolveStyle(panelStyles.menuPanel),
 				left: String(box.left),
 				top: String(box.top),
 				height: String(box.height),
@@ -351,39 +356,36 @@ function profileEditorStyle(n: Node, a: Attrs, { width: w, height: h }: Size, st
 			},
 		)
 	} else if (t === "stack" && parent?.has("icon-picker")) {
-		Object.assign(a, resolveForRune({ target: "stack", surface: "profileEditor" }))
+		Object.assign(a, resolveStyle(profileEditorStyles.stack, { theme }))
 	} else if (t === "grid" && parent?.has("icon-picker")) {
-		Object.assign(a, resolveForRune({ target: "grid", surface: "profileEditor" }))
+		Object.assign(a, resolveStyle(profileEditorStyles.grid, { theme }))
 	} else if (t === "divider" && parent?.has("icon-picker")) {
-		Object.assign(a, resolveForRune({ target: "divider", surface: "profileEditor" }))
+		Object.assign(a, resolveStyle(profileEditorStyles.divider, { theme }))
 	} else if (t === "textField") {
-		Object.assign(a, resolveForRune({ target: "textField", surface: "profileEditor" }))
+		Object.assign(a, resolveStyle(profileEditorStyles.textField, { theme }))
 	} else if (p === "label" && tsTag(parent) === "textField") {
-		Object.assign(a, resolveForRune({ target: "textField", part: "label", surface: "profileEditor" }))
+		Object.assign(a, resolveStyle(profileEditorStyles.textFieldLabel, { theme }))
 	} else if (p === "input" && tsTag(parent) === "textField") {
-		Object.assign(a, resolveForRune({ target: "textField", part: "input", surface: "profileEditor" }))
+		Object.assign(a, resolveStyle(profileEditorStyles.textFieldInput, { theme }))
 	} else if (t === "item") {
-		Object.assign(a, resolveForRune({ target: "item", surface: "profileEditor" }))
+		Object.assign(a, resolveStyle(profileEditorStyles.item, { theme }))
 	} else if (p === "control" && tsTag(parent) === "item") {
 		const chosen = isChosenChoice(n)
 		Object.assign(
 			a,
-			resolveForRune({
-				target: "item",
-				part: "control",
-				surface: "profileEditor",
+			resolveStyle(profileEditorStyles.itemControl, {
+				theme,
 				states: chosen ? ["selected"] : undefined,
 			}),
 		)
 	} else if (p === "title" && tsPart(parent) === "control") {
-		Object.assign(a, resolveForRune({ target: "item", part: "title", surface: "profileEditor" }))
+		Object.assign(a, resolveStyle(profileEditorStyles.itemTitle, { theme }))
 	} else if (p === "profileMark") {
 		const inTitle = parent?.parent?.has("icon-picker") === true
 		Object.assign(
 			a,
-			resolveExtension("bark.profileMark", {
-				surface: "profileEditor",
-				options: { place: inTitle ? "pickerTitle" : "pickerChoice" },
+			resolveStyle(extensionStyles.profileMark({ place: inTitle ? "pickerTitle" : "pickerChoice" }), {
+				theme,
 			}),
 		)
 	} else if (parent && tsPart(parent) === "profileMark") {
@@ -394,17 +396,21 @@ function profileEditorStyle(n: Node, a: Attrs, { width: w, height: h }: Size, st
 			tsPart(parent.parent.parent) === "control"
 				? parent.parent.parent
 				: undefined
-		const place = inTitle ? "pickerTitle" : control !== undefined ? "pickerChoice" : undefined
+		const place = inTitle
+			? ("pickerTitle" as const)
+			: control !== undefined
+				? ("pickerChoice" as const)
+				: undefined
 		if (place !== undefined && (has("profile-glyph") || has("profile-emoji"))) {
 			const chosen = control !== undefined && isChosenChoice(control)
 			Object.assign(
 				a,
-				resolveExtension("bark.profileMark", {
-					surface: "profileEditor",
-					part: has("profile-glyph") ? "glyph" : "emoji",
-					options: { place },
-					states: chosen ? ["selected"] : undefined,
-				}),
+				resolveStyle(
+					has("profile-glyph")
+						? extensionStyles.profileMarkGlyph({ place })
+						: extensionStyles.profileMarkEmoji({ place }),
+					{ theme, states: chosen ? ["selected"] : undefined },
+				),
 			)
 		}
 	}
@@ -548,13 +554,14 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 	}
 }
 
-/** Declarative Downloads Card (`surface: "downloads"` — ZERO imperative `BOX` resets). */
+/** Declarative Downloads Card (`barkThemes.downloads`). */
 function downloadsStyle(n: Node, a: Attrs, { width: w, height: h }: Size, state: BrowserState | null) {
+	const theme = barkThemes.downloads
 	const parent = n.parent
 	if (n.tag === "text") {
 		if (
 			parent?.has("dl-show-all") ||
-			(tsTag(parent) === "button" && roleOf(parent?.parent) === "dl.peekFooter")
+			(tsTag(parent) === "button" && parent?.parent?.tsStyle === cardStyles.dlPeekFooter)
 		)
 			a.hoverColor = "ink-text"
 		return
@@ -568,10 +575,10 @@ function downloadsStyle(n: Node, a: Attrs, { width: w, height: h }: Size, state:
 		downloadsBox(overlay?.expanded ?? false, 0, state?.sidebarWidth ?? 260, { width: w, height: h })
 	const tile = within(n, "dl-tile")
 
-	// Apply declarative BarkDesign roles for `.dl-*` HTML item parts
+	// Apply declarative BarkDesign styles for `.dl-*` HTML item parts
 	for (const name of n.style?.classes ?? []) {
-		const roleName = DL_CLASS_ROLES.get(name)
-		if (roleName !== undefined) Object.assign(a, resolveRole(roleName, { surface: "downloads" }))
+		const s = DL_CLASS_STYLES.get(name)
+		if (s !== undefined) Object.assign(a, resolveStyle(s, { theme }))
 	}
 
 	if (tsTag(n) === "slot" && get("data-ts-slot") === "anchor" && tsTag(parent) === "popover") {
@@ -605,7 +612,7 @@ function downloadsStyle(n: Node, a: Attrs, { width: w, height: h }: Size, state:
 			height: h,
 		})
 		style({ shadow: "palette", width: box.width, height: box.height, radius: 16, gap: 0 })
-		Object.assign(a, resolveRole("downloads.panel"), {
+		Object.assign(a, resolveStyle(panelStyles.downloadsPanel), {
 			absolute: "1",
 			left: String(box.left),
 			top: String(box.top),
@@ -619,45 +626,41 @@ function downloadsStyle(n: Node, a: Attrs, { width: w, height: h }: Size, state:
 
 	const t = tsTag(n)
 	const p = tsPart(n)
-	const role = roleOf(n)
 
-	if (role !== undefined) {
-		Object.assign(a, resolveRole(role, { surface: "downloads" }))
+	if (n.tsStyle !== undefined) {
+		Object.assign(a, resolveStyle(n.tsStyle, { theme }))
 	} else if (t === "list") {
-		Object.assign(a, resolveForRune({ target: "list", surface: "downloads" }))
+		Object.assign(a, resolveStyle(downloadsStyles.list, { theme }))
 	} else if (p === "start" && tsTag(parent) === "list") {
-		Object.assign(a, resolveForRune({ target: "list", part: "start", surface: "downloads" }))
+		Object.assign(a, resolveStyle(downloadsStyles.listStart, { theme }))
 	} else if (t === "grid") {
-		Object.assign(a, resolveForRune({ target: "grid", surface: "downloads" }))
+		Object.assign(a, resolveStyle(downloadsStyles.grid, { theme }))
 	} else if (t === "emptyState") {
-		Object.assign(a, resolveForRune({ target: "emptyState", surface: "downloads" }))
+		Object.assign(a, resolveStyle(downloadsStyles.emptyState, { theme }))
 	} else if (has("icon") && tsTag(parent) === "emptyState") {
-		Object.assign(a, resolveForRune({ target: "emptyState", part: "icon", surface: "downloads" }))
+		Object.assign(a, resolveStyle(downloadsStyles.emptyStateIcon, { theme }))
 	} else if (t === "heading") {
-		Object.assign(a, resolveForRune({ target: "heading", surface: "downloads" }))
+		Object.assign(a, resolveStyle(downloadsStyles.heading, { theme }))
 	} else if (t === "badge") {
-		Object.assign(a, resolveForRune({ target: "badge", surface: "downloads" }))
+		Object.assign(a, resolveStyle(downloadsStyles.badge, { theme }))
 	} else if (t === "spacer") {
-		Object.assign(a, resolveForRune({ target: "spacer", surface: "downloads" }))
+		Object.assign(a, { grow: "1" })
 	} else if (t === "button") {
 		const variant =
-			roleOf(parent) === "dl.peekFooter"
-				? "ghost"
+			parent?.tsStyle === cardStyles.dlPeekFooter
+				? ("ghost" as const)
 				: n.attrs.has("data-iconOnly")
-					? "iconOnly"
-					: "secondary"
-		Object.assign(a, resolveForRune({ target: "button", surface: "downloads", options: { variant } }))
+					? ("iconOnly" as const)
+					: ("secondary" as const)
+		Object.assign(a, resolveStyle(downloadsStyles.button({ variant }), { theme }))
 	} else if (has("icon") && tsTag(parent) === "button") {
 		const variant =
-			roleOf(parent?.parent) === "dl.peekFooter"
-				? "ghost"
+			parent?.parent?.tsStyle === cardStyles.dlPeekFooter
+				? ("ghost" as const)
 				: parent?.attrs.has("data-iconOnly")
-					? "iconOnly"
-					: "secondary"
-		Object.assign(
-			a,
-			resolveForRune({ target: "button", part: "icon", surface: "downloads", options: { variant } }),
-		)
+					? ("iconOnly" as const)
+					: ("secondary" as const)
+		Object.assign(a, resolveStyle(downloadsStyles.buttonIcon({ variant }), { theme }))
 	}
 
 	if (has("dl-tile")) a.width = String(tileColumns(card().width).width)
@@ -738,6 +741,6 @@ function downloadsStyle(n: Node, a: Attrs, { width: w, height: h }: Size, state:
 	}
 	if (n.tag === "h2" && parent?.has("dl-header")) style({ size: 17, weight: 700, tracking: -0.255 })
 	if (has("dl-grid")) {
-		Object.assign(a, resolveForRune({ target: "grid", surface: "downloads" }))
+		Object.assign(a, resolveStyle(downloadsStyles.grid, { theme }))
 	}
 }

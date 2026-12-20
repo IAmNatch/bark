@@ -6,6 +6,7 @@ import { panelStyle, type Surface } from "./Panels.ts"
 import { isImportPart } from "./Imports.ts"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { UI } from "@mapletechlabs/tessera/ui"
+import { isStyle, isTheme, type AnyTheme, type Style } from "@mapletechlabs/tessera/style"
 import { tesseraPart, tesseraStates } from "./TesseraStyles.ts"
 import { wrapHost } from "../tessera/host.ts"
 import { Equal, Layer, Schema } from "effect"
@@ -109,6 +110,8 @@ export class Node {
 	parent?: Node
 	children: Node[] = []
 	attrs = new Map<string, string>()
+	tsStyle?: Style
+	tsTheme?: AnyTheme
 	events?: Renderer.Events
 	style?: ReturnType<ReturnType<typeof compileStyles>>
 	item?: Item
@@ -201,6 +204,7 @@ function project(
 			if (node.parent) attrs.panes = String(node.parent.id)
 		} else attrs[declared] = value
 	}
+	if (node.attrs.has("data-ts-group")) attrs.hoverGroup = "1"
 	if (sidebarGeometry(node.style?.classes ?? [], attrs, width, node.children.length)) geometry.add(node)
 	else geometry.delete(node)
 
@@ -657,6 +661,31 @@ export const runeHost = (
 			noted(node, name)
 		},
 		setProp(node, name, value) {
+			if (name === UI.STYLE_PROP) {
+				const next = isStyle(value) ? value : undefined
+				if (node.tsStyle !== next) {
+					node.tsStyle = next
+					dirty.add(node)
+				}
+				return
+			}
+			if (name === UI.THEME_PROP) {
+				const next = isTheme(value) ? value : undefined
+				if (node.tsTheme !== next) {
+					node.tsTheme = next
+					dirty.add(node)
+				}
+				return
+			}
+			if (name === UI.GROUP_PROP) {
+				const next = value === true ? "" : typeof value === "string" ? value : undefined
+				if (node.attrs.get("data-ts-group") !== next) {
+					if (next === undefined) node.attrs.delete("data-ts-group")
+					else node.attrs.set("data-ts-group", next)
+					dirty.add(node)
+				}
+				return
+			}
 			if (typeof value === "string" || typeof value === "number" || value === true)
 				node.attrs.set(name, String(value))
 			else node.attrs.delete(name)

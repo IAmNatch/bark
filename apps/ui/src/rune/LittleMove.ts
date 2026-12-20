@@ -10,7 +10,7 @@ import {
 	LITTLE_MOVE_MENU_LIST_MAX,
 	LITTLE_MOVE_MENU_ROW,
 } from "@bark/protocol"
-import { resolveRole } from "./BarkDesign.ts"
+import { panelStyles, resolveStyle } from "./BarkDesign.ts"
 import type { Node } from "./Host.ts"
 import { FIELD_INKS } from "./Popovers.ts"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
@@ -77,7 +77,7 @@ export function littleMoveStyle(
 		Object.assign(
 			a,
 			nativeStyle({ width, height, radius: 12, ring: "line" }, false),
-			resolveRole("menu.panel"),
+			resolveStyle(panelStyles.menuPanel),
 			{ panel: "1", gap: "0" },
 		)
 	}

@@ -1,9 +1,10 @@
 /**
  * Peek's card and a Little Arc's toolbar (`Peek.ts`, `LittleArc.ts`) as Rune draws them,
- * resolved declaratively from `BarkDesign.ts` (`surface: "peek"` and `surface: "littleArc"`).
+ * resolved declaratively from `BarkDesign.ts` (`barkThemes.peek` and `barkThemes.littleArc`).
  */
 import { type BrowserState, LITTLE_ARC_TOOLBAR_HEIGHT } from "@bark/protocol"
-import { resolveRole } from "./BarkDesign.ts"
+import type { Style } from "@mapletechlabs/tessera/style"
+import { barkThemes, peekStyles, resolveStyle } from "./BarkDesign.ts"
 import type { Node } from "./Host.ts"
 import { nativeStyle } from "./Styles.ts"
 import { numberRow } from "./Wire.ts"
@@ -16,25 +17,22 @@ const NARROW = 520
 /** `.little-arc::after`: the page's place under the toolbar, 8 in from the window's other sides. */
 const PAGE = { side: 8, radius: 8 }
 
-// Non-Tessera Little Arc class -> BarkDesign semantic role name.
-const LITTLE_ARC_ROLES = new Map<string, string>(
-	Object.entries({
-		"little-arc-toolbar": "littleArc.toolbar",
-		"little-arc-site": "littleArc.site",
-		"little-arc-page": "littleArc.page",
-		"little-arc-said": "littleArc.said",
-		"little-arc-title": "littleArc.title",
-		"little-arc-address": "littleArc.address",
-		"little-arc-open": "littleArc.open",
-		"little-arc-keys": "littleArc.keys",
-		"little-arc-toast": "littleArc.toast",
-	}),
-)
+// Non-Tessera Little Arc class -> Tessera v4 Style.
+const LITTLE_ARC_STYLES = new Map<string, Style>([
+	["little-arc-toolbar", peekStyles.littleArcToolbar],
+	["little-arc-site", peekStyles.littleArcSite],
+	["little-arc-page", peekStyles.littleArcPage],
+	["little-arc-said", peekStyles.littleArcSaid],
+	["little-arc-title", peekStyles.littleArcTitle],
+	["little-arc-address", peekStyles.littleArcAddress],
+	["little-arc-open", peekStyles.littleArcOpen],
+	["little-arc-keys", peekStyles.littleArcKeys],
+	["little-arc-toast", peekStyles.littleArcToast],
+])
 
 // Generic `Panels.ts` button attrs stripped for non-Tessera `.little-arc-open` button.
 const BUTTON = ["hover", "press", "padding-top", "padding-right", "padding-bottom", "padding-left"] as const
 
-const roleOf = (n: Node | undefined) => n?.attrs.get("data-ts-role")
 const tsOption = (n: Node | undefined, name: string) => n?.attrs.get(`data-${name}`)
 
 /** A part of Peek or of a Little Arc's toolbar. */
@@ -43,8 +41,8 @@ export function peekLittleStyle(n: Node, a: Attributes, { width: w }: Size, stat
 	const has = (name: string) => classes.includes(name)
 	const inside = (name: string) => Boolean(n.parent?.has(name))
 
-	// 1. Declarative Peek Dialog (`surface: "peek"` — ZERO `inPeekCard` walk, ZERO `delete a[...]`)
-	if (n.style?.surface === "peek") {
+	// 1. Declarative Peek Dialog (`barkThemes.peek`)
+	if (n.style?.themeName === "peek") {
 		if (has("peek-scrim")) {
 			Object.assign(a, {
 				absolute: "1",
@@ -65,17 +63,16 @@ export function peekLittleStyle(n: Node, a: Attributes, { width: w }: Size, stat
 			)
 			return
 		}
-		const role = roleOf(n)
-		if (role !== undefined) {
-			const loading = role === "peek.title" && tsOption(n, "tone") === "muted"
-			Object.assign(
-				a,
-				resolveRole(role, { surface: "peek", states: loading ? ["loading"] : undefined }),
-			)
+		if (n.tsStyle !== undefined) {
+			const s =
+				n.tsStyle === peekStyles.title()
+					? peekStyles.title({ loading: tsOption(n, "tone") === "muted" || undefined })
+					: n.tsStyle
+			Object.assign(a, resolveStyle(s, { theme: barkThemes.peek }))
 			return
 		}
 		if (has("peek-open")) {
-			Object.assign(a, resolveRole("peek.open", { surface: "peek" }))
+			Object.assign(a, resolveStyle(peekStyles.open, { theme: barkThemes.peek }))
 			return
 		}
 		if (has("icon") && inside("peek-open")) {
@@ -84,8 +81,8 @@ export function peekLittleStyle(n: Node, a: Attributes, { width: w }: Size, stat
 		return
 	}
 
-	// 2. Little Arc toolbar (`surface: "littleArc"` roles)
-	if (n.style?.surface !== undefined) return
+	// 2. Little Arc toolbar (`barkThemes.littleArc`)
+	if (n.style?.themeName !== undefined) return
 	if (has("little-arc")) {
 		const { side, radius } = PAGE
 		a.after = numberRow(
@@ -103,7 +100,7 @@ export function peekLittleStyle(n: Node, a: Attributes, { width: w }: Size, stat
 		a.color = "ink-muted"
 	}
 	if (has("toast-text") && inside("little-arc-toast")) a.shrink = "1"
-	const named = classes.filter((name) => LITTLE_ARC_ROLES.has(name))
+	const named = classes.filter((name) => LITTLE_ARC_STYLES.has(name))
 	if (!named.length) return
 	if (
 		(has("little-arc-keys") && w <= NARROW) ||
@@ -115,8 +112,8 @@ export function peekLittleStyle(n: Node, a: Attributes, { width: w }: Size, stat
 	}
 	if (n.tag === "button") for (const key of BUTTON) delete a[key]
 	for (const name of named) {
-		const roleName = LITTLE_ARC_ROLES.get(name)
-		if (roleName !== undefined) Object.assign(a, resolveRole(roleName, { surface: "littleArc" }))
+		const s = LITTLE_ARC_STYLES.get(name)
+		if (s !== undefined) Object.assign(a, resolveStyle(s, { theme: barkThemes.littleArc }))
 	}
 	if (has("little-arc-open") && w <= NARROW) a["padding-right"] = "10"
 }

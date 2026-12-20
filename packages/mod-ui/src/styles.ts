@@ -30,7 +30,7 @@ export const styles = `
 [data-ts=progress]:not([data-indeterminate]) [data-ts-part=fill] { transition: width var(--ts-duration-normal) var(--ts-ease-linear) }
 [data-ts=badge][data-truncate] { max-width: calc(var(--ts-space-16) * 2) }
 [data-ts=badge] > img { object-fit: contain }
-[data-ts=badge][data-size=large][data-style=outline] { box-shadow: none; border: 1px solid var(--ts-color-border) }
+[data-ts=badge][data-size=large][data-appearance=outline] { box-shadow: none; border: 1px solid var(--ts-color-border) }
 [data-ts=badge] [data-bars] { display: flex; align-items: flex-end; gap: 1.5px; width: var(--ts-space-3); height: var(--ts-space-3) }
 [data-bars] > span { width: 3px; border-radius: var(--ts-radius-xs); background: var(--ts-color-severity-off) }
 [data-bars] > :first-child { height: var(--ts-space-1) }

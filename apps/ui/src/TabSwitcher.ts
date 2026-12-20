@@ -13,6 +13,7 @@ import { HtmlSubscription } from "@effect/ui/html"
 import { UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
+import { barkThemes } from "./design/index.ts"
 import { finishExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -49,7 +50,7 @@ const Card = (h: H, tab: Tab, index: number, selected: boolean) => {
 	const title = titleOf(tab)
 	return h.item
 		.key(tab.id)
-		.style("switcher")
+		.appearance("switcher")
 		.current(selected)
 		.title(title)
 		.leading(h.extension(TabCardThumb, { title, favicon: tab.favicon, snapshot: tab.snapshot }))
@@ -109,9 +110,9 @@ export const TabSwitcher = TabSwitcherDef.make({
 		const open = hasOverlay(browser, "TabSwitcher")
 		return h.sheet
 			.annotate(UI.Presentation, "custom")
-			.styleSurface("switcher")
+			.theme(barkThemes.switcher)
 			.open(open)
-			.style("card")
+			.appearance("card")
 			.chrome("none")
 			.title("Recent Tabs")
 			.on("dismiss", () => TabSwitcherMessage.PressedOutside())

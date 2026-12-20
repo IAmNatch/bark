@@ -10,6 +10,7 @@ import { HtmlSubscription } from "@effect/ui/html"
 import { type IconName, type TabTint, UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Match, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
+import { barkThemes, settingsStyles } from "./design/index.ts"
 import { SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { closeOverlay, finishExit, PALETTE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
@@ -149,21 +150,21 @@ const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 	const profile = activeProfileOf(browser)
 	const sections = sectionsOf(browser)
 	return h.scroll
-		.styleRole("settings.nav")
+		.style(settingsStyles.nav)
 		.inset("none")
 		.children(
 			h.stack
-				.styleRole("settings.navHeader")
+				.style(settingsStyles.navHeader)
 				.axis("horizontal")
 				.align("center")
 				.children(
 					h.extension(BarkMark, { surface: "nav" }),
-					h.heading.styleRole("settings.navTitle").level("2").children("Settings"),
+					h.heading.style(settingsStyles.navTitle).level("2").children("Settings"),
 				),
 			h.tabBar
 				.annotate(UI.Presentation, "custom")
 				.annotate(TabLayout, "sidebar")
-				.style("page")
+				.appearance("page")
 				.tabs(
 					sections.map((each) => ({
 						id: each.section,
@@ -178,7 +179,7 @@ const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 				),
 			profile !== undefined &&
 				h.item
-					.style("account")
+					.appearance("account")
 					.title(profile.name)
 					.leading(h.extension(ProfileMarkExt, { icon: profile.icon, private: profile.private }))
 					.on("press", SettingsMessage.ClickedSection({ section: "Profiles" })),
@@ -273,7 +274,7 @@ export const SettingsNoDeps = SettingsDef.make({
 		const open = isOpen(model.browser)
 		return h.sheet
 			.annotate(UI.Presentation, "custom")
-			.styleSurface("settings")
+			.theme(barkThemes.settings)
 			.open(open)
 			.chrome("none")
 			.detent("large")
@@ -284,22 +285,22 @@ export const SettingsNoDeps = SettingsDef.make({
 			.children(
 				browser !== null &&
 					h.stack
-						.styleRole("settings.rootSplit")
+						.style(settingsStyles.rootSplit)
 						.axis("horizontal")
 						.children(
 							Nav(h, browser, model.section),
-							h.stack.styleRole("settings.panel").children(
+							h.stack.style(settingsStyles.panel).children(
 								h.stack
-									.styleRole("settings.panelHeader")
+									.style(settingsStyles.panelHeader)
 									.axis("horizontal")
 									.align("center")
 									.children(
 										h.heading
-											.styleRole("settings.panelTitle")
+											.style(settingsStyles.panelTitle)
 											.level("2")
 											.children(model.section),
 										h.button
-											.styleRole("settings.closeButton")
+											.style(settingsStyles.closeButton)
 											.iconOnly()
 											.circle()
 											.icon("close")

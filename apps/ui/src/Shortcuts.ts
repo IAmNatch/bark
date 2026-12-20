@@ -13,6 +13,7 @@ import { HtmlSubscription } from "@effect/ui/html"
 import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
+import { barkThemes } from "./design/index.ts"
 import { displayKeys, isMac } from "./keys.ts"
 import { SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -63,7 +64,7 @@ const Row = (h: H, row: ShortcutRow, mac: boolean) =>
 const Section = (h: H, section: ShortcutSection, mac: boolean) =>
 	h.section
 		.key(section.title)
-		.style("list")
+		.appearance("list")
 		.title(section.title)
 		.children(section.rows.map((row) => Row(h, row, mac)))
 
@@ -121,7 +122,7 @@ const ShortcutsNoDeps = ShortcutsDef.make({
 		const sections = browser === null ? [] : shortcutMatches(model.query.text, browser)
 		return h.sheet
 			.annotate(UI.Presentation, "custom")
-			.styleSurface("palette")
+			.theme(barkThemes.palette)
 			.open(open)
 			.chrome("none")
 			.placement("top")
@@ -133,7 +134,7 @@ const ShortcutsNoDeps = ShortcutsDef.make({
 				browser !== null && [
 					h.searchField
 						.ref(Query)
-						.style("bare")
+						.appearance("bare")
 						.label("Search shortcuts")
 						.placeholder("Search by name or keys, like “command e”…")
 						.value(model.query)

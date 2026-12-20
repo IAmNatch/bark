@@ -1,7 +1,7 @@
 // Build-time link step. Only the serialized measurements and tracks ship to the player.
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { box, full, link, spring, style, when, type Slot } from "@mapletechlabs/tessera/sheets"
+import { box, full, link, slotStyle as style, spring, when, type Slot } from "../src/rune/sheets/Slice.ts"
 import { easeOut as glide, navRow, raisedTile } from "../src/rune/sheets/Travel.ts"
 
 const output = process.argv[2]

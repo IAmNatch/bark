@@ -39,7 +39,13 @@ import type { Part as FootPart } from "./Foot.ts"
 import { always, cascade, type Part, rule, type Rule, selector } from "./rules.ts"
 import { numberRow } from "./Wire.ts"
 import { PART, STATES, statesOf } from "../part.ts"
-import { evaluateDerivedPalette, resolveRole } from "./BarkDesign.ts"
+import {
+	evaluateDerivedPalette,
+	barkThemeByName,
+	panelStyles,
+	resolveStyle as resolveTesseraStyle,
+} from "./BarkDesign.ts"
+import type { AnyTheme, Style as TesseraStyle } from "@mapletechlabs/tessera/style"
 
 type Insets = readonly [top: number, right: number, bottom: number, left: number]
 /**
@@ -364,6 +370,8 @@ export const nativeStyle = (style: ShellStyle, bar: boolean): Attributes => {
 interface Element {
 	readonly tag: string
 	readonly attrs: ReadonlyMap<string, string>
+	readonly tsStyle?: TesseraStyle
+	readonly tsTheme?: AnyTheme
 }
 interface Computed {
 	/** Only rules that read the scheme need a fresh style when it changes. */
@@ -381,8 +389,10 @@ interface Computed {
 	up?: Computed
 	/** The colours it is painted in when they are its own (`bark-tint`), or those of the part it is in. */
 	tint?: string
-	/** Active Tessera styling surface inherited in O(1) down the tree (`data-ts-surface`). */
-	surface?: string
+	/** Active Tessera scoped theme inherited in O(1) down the tree (`.theme(...)`). */
+	theme?: AnyTheme
+	/** Active Tessera scoped theme name inherited in O(1) down the tree. */
+	themeName?: string
 }
 // Resize patches only touch the width-dependent boxes. Descent through tab rows would make
 // every pointer move proportional to the number of open tabs.
@@ -541,8 +551,8 @@ interface StylePart extends Part, TabPart, FootPart {
 	readonly el: Element
 	/** Whether it is on the page's colour (the top bar, the start page), which has roles of its own. */
 	readonly bar: boolean
-	/** Active Tessera styling surface inherited down the tree, if any. */
-	readonly surface: string | undefined
+	/** Active Tessera scoped theme name inherited down the tree, if any. */
+	readonly themeName: string | undefined
 	readonly env: StyleEnvironment
 }
 const top = (part: StylePart) => part.env.top
@@ -738,7 +748,7 @@ const FINISHES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	// backdrop (`Host.ts`) with Arc's corners. Rune moves it while it slides (`floating` lines). It is over
 	// the page's card, and what it shows there (the start page, a waking tab's snapshot).
 	dress(".sidebar.floating", {
-		...resolveRole("sidebar.floating"),
+		...resolveTesseraStyle(panelStyles.sidebarFloating),
 		floating: String(FLOATING_MARGIN),
 		radius: String(FLOATING_RADIUS),
 		clip: "1",
@@ -778,7 +788,7 @@ const FINISHES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	dress(
 		"hr",
 		{ height: "1", fill: "ink-line", grow: "1" },
-		({ surface }) => surface === undefined || surface === "topBar",
+		({ themeName }) => themeName === undefined || themeName === "topBar",
 	),
 	dress(
 		"[disabled]",
@@ -789,7 +799,7 @@ const FINISHES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 			delete a.press
 			delete a.hoverColor
 		},
-		({ surface }) => surface === undefined || surface === "topBar",
+		({ themeName }) => themeName === undefined || themeName === "topBar",
 	),
 	everyDress(dressFoot),
 	everyDress(dressPage),
@@ -814,16 +824,17 @@ export const compileStyles = ({
 	return (el: Element, parent: Computed = root, isLight = light): Computed => {
 		const names = el.attrs.get("class") ?? ""
 		const tint = el.attrs.get("bark-tint") ?? parent.tint
-		const surface = el.attrs.get("data-ts-surface") ?? parent.surface
-		const role = el.attrs.get("data-ts-role") ?? ""
-		const key = `${el.tag}|${names}|${el.attrs.get(PART) ?? ""}|${el.attrs.get(STATES) ?? ""}|${el.attrs.has("disabled") ? "1" : ""}|${el.attrs.has("inert") ? "1" : ""}|${el.attrs.get("bark-style") ?? ""}|${el.attrs.get("data-color") ?? ""}|${tint ?? ""}|${surface ?? ""}|${role}`
+		const theme = el.tsTheme ?? barkThemeByName(el.attrs.get("data-ts-theme")) ?? parent.theme
+		const themeName = theme?.name ?? el.attrs.get("data-ts-theme") ?? parent.themeName
+		const styleHash = el.tsStyle?.hash ?? ""
+		const key = `${el.tag}|${names}|${el.attrs.get(PART) ?? ""}|${el.attrs.get(STATES) ?? ""}|${el.attrs.has("disabled") ? "1" : ""}|${el.attrs.has("inert") ? "1" : ""}|${el.attrs.get("bark-style") ?? ""}|${el.attrs.get("data-color") ?? ""}|${tint ?? ""}|${themeName ?? ""}|${styleHash}`
 		const siblings = cache.get(parent) ?? new Map<string, Computed>()
 		const existing = siblings.get(key)
 		if (existing && (existing.light === undefined || existing.light === isLight)) return existing
 		// A part's states are read as its classes are, by the shared rules (`.selected`, `button.primary`).
 		const classes = [...names.split(" "), ...statesOf(el.attrs)]
 		const has = (c: string) => classes.includes(c)
-		const bar = surface === "topBar" || has("top-bar") || has("empty-page") || parent.bar
+		const bar = themeName === "topBar" || has("top-bar") || has("empty-page") || parent.bar
 		let scheme: boolean | undefined
 		const part: StylePart = {
 			tag: el.tag,
@@ -848,7 +859,7 @@ export const compileStyles = ({
 			ink: bar ? "bar-" : "ink-",
 			el,
 			bar,
-			surface,
+			themeName,
 			env,
 		}
 		const made: Recipe = {}
@@ -870,7 +881,8 @@ export const compileStyles = ({
 			inherited,
 			up: parent,
 			tint,
-			surface,
+			theme,
+			themeName,
 		}
 		siblings.set(key, result)
 		cache.set(parent, siblings)

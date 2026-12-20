@@ -1,7 +1,7 @@
 /** Read the explicit Tessera host bindings used by both Settings and command surfaces. */
 import type { Node } from "./Host.ts"
 
-/** The control recipe on an outer node, for example `sheet`. */
+/** The control key on an outer node, for example `sheet`. */
 export const tag = (n: Node | undefined) => n?.attrs.get("data-ts")
 /** The part of a Tessera control `n` is (a field's `input`, a row's `title`). */
 export const part = (n: Node | undefined) => n?.attrs.get("data-ts-part")
@@ -13,7 +13,6 @@ export const partOf = (n: Node | undefined, name: string, owner: string, via?: s
 	return part(up) === via && tag(up?.parent) === owner
 }
 export const option = (n: Node | undefined, name: string) => n?.attrs.get(`data-${name}`)
-export const roleOf = (n: Node | undefined) => n?.attrs.get("data-ts-role")
 
 /** Walk only within a known component's part depth. */
 export function ownerOf(n: Node | undefined, target: string, depth: number) {

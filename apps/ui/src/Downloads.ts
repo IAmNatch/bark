@@ -25,6 +25,7 @@ import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
 import { Clock, Effect, Layer, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
+import { barkThemes, cardStyles } from "./design/index.ts"
 import { detailOf, kindOf } from "./download-text.ts"
 import { closeOverlay, DOWNLOADS_EXIT_MS, finishExit, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
@@ -130,7 +131,7 @@ const Peek = (h: H, browser: BrowserState, now: number) => {
 			? Empty(h)
 			: h.list.children(...shown.map((each) => DownloadItem(h, each, now, "row", browser.revealLabel))),
 		h.stack
-			.styleRole("dl.peekFooter")
+			.style(cardStyles.dlPeekFooter)
 			.axis("horizontal")
 			.align("center")
 			.children(
@@ -145,7 +146,7 @@ const Peek = (h: H, browser: BrowserState, now: number) => {
 
 const Big = (h: H, browser: BrowserState, now: number) => [
 	h.stack
-		.styleRole("dl.header")
+		.style(cardStyles.dlHeader)
 		.axis("horizontal")
 		.align("center")
 		.children(
@@ -266,7 +267,7 @@ const DownloadsNoDeps = DownloadsDef.make({
 		if (browser === null || open === null) return h.stack
 		const peek = !open.expanded
 		const base = h.popover
-			.styleSurface("downloads")
+			.theme(barkThemes.downloads)
 			.open(!leaving)
 			.trigger("hover")
 			.width(open.expanded ? "regular" : "auto")

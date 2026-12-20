@@ -20,6 +20,7 @@ import { HtmlSubscription } from "@effect/ui/html"
 import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera/ui"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
+import { barkThemes, paletteStyles } from "./design/index.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import {
@@ -371,7 +372,7 @@ export const BrowsingHistory = HistoryDef.make({
 			model.query.text !== "" || model.start.text !== "" || model.end.text !== "" || model.hidden
 		return h.sheet
 			.annotate(UI.Presentation, "custom")
-			.styleSurface("palette")
+			.theme(barkThemes.palette)
 			.open(open)
 			.chrome("none")
 			.placement("top")
@@ -383,7 +384,7 @@ export const BrowsingHistory = HistoryDef.make({
 				browser !== null && [
 					h.searchField
 						.ref(Query)
-						.style("bare")
+						.appearance("bare")
 						.label("Search history")
 						.placeholder("Search titles, sites and URLs…")
 						.value(model.query)
@@ -402,7 +403,7 @@ export const BrowsingHistory = HistoryDef.make({
 						.on("change", (edit) => BrowsingHistoryMessage.ChangedQuery(edit))
 						.on("key", ({ chord }) => BrowsingHistoryMessage.PressedKey({ chord })),
 					h.stack
-						.styleRole("palette.band")
+						.style(paletteStyles.band)
 						.axis("horizontal")
 						.align("center")
 						.children(
@@ -447,7 +448,7 @@ export const BrowsingHistory = HistoryDef.make({
 									)
 									.actions(
 										h.button
-											.styleRole("palette.bannerAction")
+											.style(paletteStyles.bannerAction)
 											.variant("secondary")
 											.label("Reload history")
 											.on("press", () => BrowsingHistoryMessage.ClickedRetry()),
@@ -468,7 +469,7 @@ export const BrowsingHistory = HistoryDef.make({
 											groupByDay(rows).map(({ date, items }) =>
 												h.section
 													.key(date)
-													.style("eyebrow")
+													.appearance("eyebrow")
 													.title(date)
 													.children(
 														items.map(({ row, index }) =>
@@ -478,11 +479,11 @@ export const BrowsingHistory = HistoryDef.make({
 											),
 										),
 					h.stack
-						.styleRole("palette.band")
+						.style(paletteStyles.band)
 						.axis("horizontal")
 						.align("center")
 						.children(
-							h.text.styleRole("palette.bandText").tone("muted").children(visitCount(page)),
+							h.text.style(paletteStyles.bandText).tone("muted").children(visitCount(page)),
 							h.button
 								.variant("secondary")
 								.disabled(offset === 0)

@@ -1,5 +1,5 @@
 /** Shared by static style fallbacks and the linked native player. */
-import { time } from "@mapletechlabs/tessera/sheets"
+import { time } from "./Slice.ts"
 
 export const easeOutCurve: [number, number, number, number] = [0.32, 0.72, 0, 1]
 export const easeOut = (ms: number) => time(ms, easeOutCurve)

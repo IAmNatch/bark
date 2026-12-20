@@ -13,11 +13,11 @@ import type { Node } from "./Host.ts"
 import { INHERITED, nativeStyle, type ShellStyle } from "./Styles.ts"
 import { always, cascade, type Part, rule, type Rule, where } from "./rules.ts"
 import { numberRow, type SurfaceControlAction } from "./Wire.ts"
-import { resolveForRune, resolveRole } from "./BarkDesign.ts"
+import { controlStyles, panelStyles, resolveStyle } from "./BarkDesign.ts"
 import { tesseraLayer, tesseraStyle, tesseraText } from "./TesseraStyles.ts"
 
-/** Declared Tessera panel surfaces: styled declaratively via `BarkDesign`, bypassing generic HTML `PARTS`. */
-const TESSERA_SURFACES: ReadonlySet<string> = new Set([
+/** Declared Tessera panel themes: styled declaratively via `BarkDesign`, bypassing generic HTML `PARTS`. */
+const TESSERA_THEMES: ReadonlySet<string> = new Set([
 	"palette",
 	"formSheet",
 	"settings",
@@ -138,14 +138,14 @@ function partStyle(n: Node, a: Attributes, size: Size, state: BrowserState | nul
 		a.hidden = "1"
 		return
 	}
-	const surface = n.style?.surface
-	if (surface !== undefined && TESSERA_SURFACES.has(surface)) {
+	const themeName = n.style?.themeName
+	if (themeName !== undefined && TESSERA_THEMES.has(themeName)) {
 		if (n.tag === "input" || n.tag === "textarea") {
 			a.type = n.attrs.get("type") ?? "text"
 			a.placeholder = n.attrs.get("placeholder") ?? ""
 		}
 		if (n.attrs.get("data-ts-part") === "backdrop" && n.parent?.attrs.get("data-ts") === "popover") {
-			Object.assign(a, resolveForRune({ target: "popover", part: "backdrop", surface }))
+			Object.assign(a, resolveStyle(controlStyles.popoverBackdrop, { theme: n.style?.theme }))
 			return
 		}
 		tesseraStyle(n, a, size, state)
@@ -258,7 +258,7 @@ const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 		const left = Math.max(8, Math.min(middle + 22 - NEW_MENU_WIDTH, w - NEW_MENU_WIDTH - 8))
 		const top = (anchor?.y ?? h) - 12 - height
 		style(a, { width: NEW_MENU_WIDTH, height, radius: 14, padding: 6, gap: 0, shadow: "new-menu" })
-		Object.assign(a, resolveRole("menu.darkPanel"), {
+		Object.assign(a, resolveStyle(panelStyles.menuDarkPanel), {
 			panel: "1",
 			color: NEW_MENU_TEXT,
 		})

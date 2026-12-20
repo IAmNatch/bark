@@ -22,6 +22,7 @@ import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { ThemeSwatch } from "../tessera/extensions.ts"
 import { shownTheme } from "../theme.ts"
 import { activeProfileOf, TsActionButton, TsGroup, TsPage, TsRow, TsSegmented, TsSwitch } from "./ts-parts.ts"
+import { settingsStyles } from "../design/index.ts"
 
 const AppearanceMessage = UiSchema.TaggedEnum({
 	ClickedAction: { id: ActionId },
@@ -52,7 +53,7 @@ const MODES: ReadonlyArray<{ readonly value: ThemeMode; readonly label: string; 
 const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 	const selected = theme.id === browser.themeId
 	return h.item
-		.hoverGroup()
+		.group()
 		.key(theme.id)
 		.title(theme.name)
 		.selected(selected)
@@ -60,7 +61,7 @@ const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 		.actions(
 			theme.origin !== "Preset" &&
 				h.button
-					.styleRole("settings.themeDelete")
+					.style(settingsStyles.themeDelete)
 					.variant("ghost")
 					.icon("close")
 					.iconOnly()
@@ -119,17 +120,17 @@ const AppIconGroup = (h: H, browser: BrowserState) => {
 	if (!supports(browser, "AppIcon")) return null
 	const chosen = browser.appIcon
 	return h.section
-		.style("sidebar")
+		.appearance("sidebar")
 		.title("App icon")
 		.children(
 			h.frame.surface("card").children(
 				h.stack
-					.styleRole("settings.cardRow")
+					.style(settingsStyles.cardRow())
 					.axis("horizontal")
 					.align("center")
 					.children(
 						h.image
-							.styleRole("settings.appIconHero")
+							.style(settingsStyles.appIconHero)
 							.key(chosen)
 							.src(appIconPicture(chosen, browser.appearance))
 							.width(64)
@@ -148,7 +149,7 @@ const AppIconGroup = (h: H, browser: BrowserState) => {
 							.on("press", () => AppearanceMessage.ClickedAppIcon({ icon: "Default" })),
 					),
 				h.choiceGroup
-					.style("cards")
+					.appearance("cards")
 					.label("App icon")
 					.labelHidden()
 					.options(
@@ -218,11 +219,11 @@ export const AppearanceSettings = AppearanceDef.make({
 			AppIconGroup(h, browser),
 			profile?.private === true
 				? h.text
-						.styleRole("settings.intro")
+						.style(settingsStyles.intro())
 						.tone("muted")
 						.children("Private browsing always uses its own dark theme.")
 				: h.section
-						.style("sidebar")
+						.appearance("sidebar")
 						.title(`Theme for ${profile?.name ?? "this profile"}`)
 						.children(
 							h.grid
@@ -231,7 +232,7 @@ export const AppearanceSettings = AppearanceDef.make({
 									pickableThemes(browser.themes).map((each) => ThemeCard(h, each, browser)),
 								),
 							h.stack
-								.styleRole("settings.groupFoot")
+								.style(settingsStyles.groupFoot())
 								.axis("horizontal")
 								.align("end")
 								.children(

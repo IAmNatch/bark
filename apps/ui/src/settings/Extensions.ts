@@ -32,6 +32,7 @@ import { firstGlyph } from "../tabs.ts"
 import { BarkTile, Glyph } from "../tessera/extensions.ts"
 import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
 import { activeProfileOf, TsPage, TsSegmented, TsSwitch } from "./ts-parts.ts"
+import { settingsStyles } from "../design/index.ts"
 
 /** Where the Chrome Web Store's extensions begin, which Settings opens in a new tab. */
 const WEB_STORE_URL = "https://chromewebstore.google.com/category/extensions"
@@ -222,7 +223,7 @@ const running = (extension: Extension) =>
 
 const ExtensionRow = (h: H, extension: Extension, removing: string | null) =>
 	h.stack
-		.styleRole("settings.cardRow")
+		.style(settingsStyles.cardRow())
 		.axis("horizontal")
 		.align("center")
 		.children(
@@ -293,7 +294,7 @@ const PopularCard = (h: H, browser: BrowserState, pick: (typeof POPULAR_EXTENSIO
 	const busy = ExtensionInstall.guards.Installing(browser.extensionInstall)
 	const installing = busy && browser.extensionInstall.id === pick.id
 	return h.frame
-		.styleRole("settings.popularCard")
+		.style(settingsStyles.popularCard)
 		.surface("card")
 		.children(
 			LetterTile(h, pick.name, pick.tint),
@@ -346,7 +347,7 @@ const ModEditor = (h: H, browser: BrowserState, model: ExtensionsModel, draft: s
 	const statusText = problem ?? (manifest ? modDetails(manifest) : "")
 	return h.frame.surface("card").children(
 		h.stack
-			.styleRole("settings.cardBody")
+			.style(settingsStyles.cardBody())
 			.density("regular")
 			.children(
 				h.text.strong().children("Manifest JSON"),
@@ -396,7 +397,7 @@ const surfaceNames = {
 const Mods = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 	const profile = browser.activeProfileId
 	return h.section
-		.style("sidebar")
+		.appearance("sidebar")
 		.title("Installed Bark mods")
 		.children(
 			browser.mods.length === 0
@@ -417,7 +418,7 @@ const Mods = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 							const removing = model.removing === `mod:${id}`
 							const listing = listingFor(id)
 							return h.stack
-								.styleRole("settings.cardRow")
+								.style(settingsStyles.cardRow())
 								.axis("horizontal")
 								.align("center")
 								.children(
@@ -559,7 +560,7 @@ const Mods = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 
 const ExtensionTabs = (h: H, browser: BrowserState, model: ExtensionsModel) =>
 	h.stack
-		.styleRole("settings.tabRow")
+		.style(settingsStyles.tabRow)
 		.axis("horizontal")
 		.wrap()
 		.align("center")
@@ -590,7 +591,7 @@ const Store = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 	const listings = searchStore(model.storeQuery)
 	return h.stack.children(
 		h.stack
-			.styleRole("settings.storeSearch")
+			.style(settingsStyles.storeSearch)
 			.axis("horizontal")
 			.align("center")
 			.children(
@@ -608,13 +609,13 @@ const Store = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 						.on("press", ExtensionsMessage.SearchedMods({ value: "" })),
 			),
 		h.stack
-			.styleRole("settings.sectionLine")
+			.style(settingsStyles.sectionLine)
 			.axis("horizontal")
 			.wrap()
 			.align("center")
 			.children(
 				h.heading
-					.styleRole("settings.sectionHeading")
+					.style(settingsStyles.sectionHeading)
 					.level("3")
 					.children(model.storeQuery.trim() ? "Search results" : "Made for Bark"),
 				h.text.children("No Chrome extensions required"),
@@ -625,7 +626,7 @@ const Store = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 					...listings.map(({ manifest, glyph, tint, summary }) => {
 						const added = browser.mods.some((mod) => mod.manifest.id === manifest.id)
 						return h.item
-							.hoverGroup()
+							.group()
 							.key(manifest.id)
 							.leadingSize("large")
 							.title(manifest.name)
@@ -659,12 +660,12 @@ const StoreDetail = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 			.on("press", ExtensionsMessage.ViewedListing({ id: null })),
 		h.frame.surface("card").children(
 			h.stack
-				.styleRole("settings.cardBody")
+				.style(settingsStyles.cardBody())
 				.density("relaxed")
 				.align("start")
 				.children(
 					h.stack
-						.styleRole("settings.detailHeader")
+						.style(settingsStyles.detailHeader)
 						.axis("horizontal")
 						.density("relaxed")
 						.align("center")
@@ -695,7 +696,7 @@ const StoreDetail = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 						h.stack.density("tight").children(
 							h.text.tone("muted").children("Apply to site"),
 							h.stack
-								.styleRole("settings.fieldBar")
+								.style(settingsStyles.fieldBar())
 								.axis("horizontal")
 								.align("center")
 								.children(
@@ -759,9 +760,9 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel): 
 				: "neutral"
 	return [
 		h.frame.surface("card").children(
-			h.stack.styleRole("settings.cardBody").children(
+			h.stack.style(settingsStyles.cardBody()).children(
 				h.stack
-					.styleRole("settings.detailHeader")
+					.style(settingsStyles.detailHeader)
 					.axis("horizontal")
 					.density("relaxed")
 					.align("center")
@@ -785,7 +786,7 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel): 
 							.on("press", ExtensionsMessage.ClickedWebStore()),
 					),
 				h.stack
-					.styleRole("settings.fieldBar")
+					.style(settingsStyles.fieldBar())
 					.axis("horizontal")
 					.align("center")
 					.children(
@@ -820,7 +821,7 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel): 
 		profile?.private !== true &&
 			!browser.mods.some((mod) => mod.manifest.provider) &&
 			h.stack
-				.styleRole("settings.companionBanner")
+				.style(settingsStyles.companionBanner)
 				.axis("horizontal")
 				.wrap()
 				.align("center")
@@ -841,7 +842,7 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel): 
 						),
 				),
 		h.section
-			.style("sidebar")
+			.appearance("sidebar")
 			.title(browser.extensions.length === 0 ? "Installed" : `Installed · ${browser.extensions.length}`)
 			.children(
 				browser.extensions.length === 0
@@ -867,7 +868,7 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel): 
 						),
 			),
 		h.section
-			.style("sidebar")
+			.appearance("sidebar")
 			.title("Popular")
 			.children(
 				h.grid
