@@ -1,6 +1,6 @@
 import { type SyncRequest, SyncStatus } from "@bark/protocol"
 import { Command, Component, UiSchema } from "@effect/ui"
-import { TextField, UI } from "@mapletechlabs/tessera"
+import { TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Effect, Match, Redacted, Schema } from "effect"
 import { ShellBridge } from "./ShellBridge.ts"
 

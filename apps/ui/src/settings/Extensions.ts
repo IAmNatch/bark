@@ -22,7 +22,7 @@ import {
 	supports,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { TextField, UI } from "@mapletechlabs/tessera"
+import { TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Match, Result, Schema } from "effect"
 import { listingFor, searchStore, storeManifest } from "../mods/store.ts"
 import { closeOverlay } from "../overlay-exit.ts"

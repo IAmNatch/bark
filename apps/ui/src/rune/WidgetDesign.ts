@@ -3,13 +3,13 @@
  * `hazelSystem` via `extendSystem(hazelSystem, ...)` so mod widgets resolve directly from Hazel's
  * compiled recipes in symbolic mode (zero hand-ported Tessera recipes in `Widgets.ts`).
  */
-import { hazelSystem } from "@mapletechlabs/tessera/hazel"
+import { hazelSystem } from "@mapletechlabs/tessera/ui/hazel"
 import {
 	alpha,
-	compileTheme,
-	linkSheets,
+	compileLinkedTheme,
 	extendSystem,
 	hostColor,
+	linkSheetsResult,
 	lit,
 	mixSrgb,
 	same,
@@ -17,6 +17,7 @@ import {
 	type ResolveQuery,
 	type State,
 } from "@mapletechlabs/tessera/style"
+import { Result } from "effect"
 import { derivedRunePalette, normalizeRuneColor, toBarkRuneAttrs } from "./BarkDesign.ts"
 
 const widgetTokens = (prefix: "ink" | "bar") => {
@@ -98,7 +99,9 @@ export const barkWidgetsSystem = extendSystem(hazelSystem, {
 })
 
 /** Compiled symbolic theme for mod widgets, reusing all Hazel recipes without hand-porting. */
-export const barkWidgetsTheme = compileTheme(linkSheets(barkWidgetsSystem), { colorMode: "symbolic" })
+export const barkWidgetsTheme = compileLinkedTheme(Result.getOrThrow(linkSheetsResult(barkWidgetsSystem)), {
+	colorMode: "symbolic",
+})
 
 const widgetAttributes = barkWidgetsTheme.bind((value) => toBarkRuneAttrs(value))
 
@@ -133,8 +136,10 @@ export const resolveWidgetStyle = (
 	return widgetAttributes(fullQuery)
 }
 
+export type WidgetColorToken = Parameters<typeof barkWidgetsTheme.resolveColor>[0]
+
 /** Resolves a named semantic colour token in Bark's `widget` / `widgetBar` surface to a Rune tint string. */
-export const resolveWidgetColor = (token: string, bar: boolean): string =>
+export const resolveWidgetColor = (token: WidgetColorToken, bar: boolean): string =>
 	normalizeRuneColor(
 		derivedRunePalette.intern(
 			barkWidgetsTheme.resolveColor(token, { surface: bar ? "widgetBar" : "widget" }),

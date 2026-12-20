@@ -1,7 +1,7 @@
 /** Settings ▸ Agents: whether agents may control Bark, who is connected, and the command line tool. */
 import { ActionId, BrowserState, ShellCommand } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"

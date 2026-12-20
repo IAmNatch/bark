@@ -1,5 +1,5 @@
 import { TestHost } from "@effect/ui/testing"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Effect } from "effect"
 import { expect, it } from "vitest"
 import { runPlay } from "../test-play.ts"

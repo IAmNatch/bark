@@ -18,7 +18,7 @@ import {
 	WindowButton,
 } from "@bark/protocol"
 import { Component, Renderer, UiSchema } from "@effect/ui"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { Dragged, DropSlot, DropTarget } from "../pinned.ts"
 

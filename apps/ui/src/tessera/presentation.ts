@@ -1,4 +1,4 @@
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 
 /**

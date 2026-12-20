@@ -40,7 +40,7 @@ import {
 	takesWords,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { TextField, UI } from "@mapletechlabs/tessera"
+import { TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Match, Schema } from "effect"
 import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"

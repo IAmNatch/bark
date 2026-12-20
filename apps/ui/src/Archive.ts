@@ -19,7 +19,7 @@ import {
 } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
+import { TesseraCommand, TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Clock, Effect, Layer, Schema, Stream } from "effect"
 import { ago } from "./download-text.ts"
 import { archiveMatches } from "./results.ts"

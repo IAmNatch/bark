@@ -6,7 +6,7 @@
  * tab into Split View, and a toast at the page's foot. Each draws itself only while it is the one that is open, so the page under them
  * shows through everywhere else.
  */
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { ArcImport } from "./ArcImport.ts"
 import { Archive } from "./Archive.ts"

@@ -2,7 +2,7 @@
  * Domain-typed Tessera extensions for Bark's page viewport (`app/Page.ts`) and mod surfaces
  * (`app/Mods.ts`, `app/Widget.ts`). Views pass pure domain data; all HTML/Rune hooks stay here.
  */
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { DECLARED, NativeClass, nativeAttributes } from "../native-contract.ts"
 import type { Drawn } from "./extensions.ts"

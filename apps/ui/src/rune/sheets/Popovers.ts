@@ -4,8 +4,8 @@ import { FIND_BAR_HEIGHT, FIND_BAR_WIDTH, b } from "./Tokens.ts"
 import { paletteTextField, paletteButton, baseFrame } from "./Controls.ts"
 
 export const popoverRoles = [
-	b.skin("site.actions", { gap: 8, zIndex: 1, host: { rune: { columns: "4", enter: "0" } } }),
-	b.skin(
+	b.role("site.actions", { gap: 8, zIndex: 1, host: { rune: { columns: "4", enter: "0" } } }),
+	b.role(
 		"site.action",
 		{
 			layout: "row",
@@ -23,7 +23,7 @@ export const popoverRoles = [
 			focusVisible: { focusRing: focusRing("focus", 2, 2) },
 		},
 	),
-	b.skin("site.scroll", {
+	b.role("site.scroll", {
 		marginX: -14,
 		paddingStart: 14,
 		paddingEnd: 14,
@@ -31,7 +31,7 @@ export const popoverRoles = [
 		overflow: "scrollY",
 		shrink: true,
 	}),
-	b.skin("site.heading", {
+	b.role("site.heading", {
 		fontSize: 15,
 		weight: "bold",
 		leading: 20,
@@ -39,7 +39,7 @@ export const popoverRoles = [
 		marginTop: 18,
 		marginBottom: 8,
 	}),
-	b.skin("site.extensions", { gap: 8, host: { rune: { columns: "4" } } }),
+	b.role("site.extensions", { gap: 8, host: { rune: { columns: "4" } } }),
 	b.defineRecipe({
 		role: "site.tile",
 		hoverGroup: true,
@@ -60,7 +60,7 @@ export const popoverRoles = [
 			},
 		},
 	}),
-	b.skin("site.pin", {
+	b.role("site.pin", {
 		layout: "row",
 		align: "center",
 		justify: "center",
@@ -86,7 +86,7 @@ export const popoverRoles = [
 		},
 		inert: ["disabled"],
 	}),
-	b.skin("site.rowIcon", {
+	b.role("site.rowIcon", {
 		layout: "row",
 		align: "center",
 		justify: "center",
@@ -95,10 +95,10 @@ export const popoverRoles = [
 		background: "well",
 		color: "muted",
 	}),
-	b.skin("site.rowText", { grow: true }),
-	b.skin("site.rowTitle", { fontSize: 15, weight: "header", leading: 19, tracking: -0.15 }),
-	b.skin("site.rowState", { fontSize: 13, weight: 450, leading: 17, color: "muted", numeric: true }),
-	b.skin("site.zoom", { layout: "row", align: "center", gap: 6 }),
+	b.role("site.rowText", { grow: true }),
+	b.role("site.rowTitle", { fontSize: 15, weight: "header", leading: 19, tracking: -0.15 }),
+	b.role("site.rowState", { fontSize: 13, weight: 450, leading: 17, color: "muted", numeric: true }),
+	b.role("site.zoom", { layout: "row", align: "center", gap: 6 }),
 	b.defineRecipe({
 		role: "site.round",
 		base: {
@@ -120,7 +120,7 @@ export const popoverRoles = [
 		},
 		inert: ["disabled"],
 	}),
-	b.skin("site.footer", {
+	b.role("site.footer", {
 		layout: "row",
 		align: "center",
 		justify: "between",
@@ -128,7 +128,7 @@ export const popoverRoles = [
 		ruleTop: "line",
 		host: { rune: { enter: "75" } },
 	}),
-	b.skin("site.secure", {
+	b.role("site.secure", {
 		layout: "row",
 		align: "center",
 		gap: 6,
@@ -141,8 +141,8 @@ export const popoverRoles = [
 		weight: "header",
 		tracking: -0.14,
 	}),
-	b.skin("boost.heading", { layout: "row", align: "center", justify: "between" }),
-	b.skin("boost.switch", {
+	b.role("boost.heading", { layout: "row", align: "center", justify: "between" }),
+	b.role("boost.switch", {
 		layout: "row",
 		align: "center",
 		width: 36,
@@ -150,11 +150,11 @@ export const popoverRoles = [
 		radius: px(11),
 		marginTop: 10,
 	}),
-	b.skin("boost.settings", { gap: 10, marginBottom: 6 }),
-	b.skin("boost.setting", { gap: 5 }),
-	b.skin("boost.settingLabel", { fontSize: 12, weight: "semibold", color: "muted" }),
-	b.skin("boost.chips", { layout: "row", align: "center", gap: 6 }),
-	b.skin(
+	b.role("boost.settings", { gap: 10, marginBottom: 6 }),
+	b.role("boost.setting", { gap: 5 }),
+	b.role("boost.settingLabel", { fontSize: 12, weight: "semibold", color: "muted" }),
+	b.role("boost.chips", { layout: "row", align: "center", gap: 6 }),
+	b.role(
 		"boost.chip",
 		{
 			layout: "row",
@@ -171,14 +171,14 @@ export const popoverRoles = [
 			focusVisible: { focusRing: focusRing("focus", 2, 2) },
 		},
 	),
-	b.skin("boost.font", { fontSize: 15, weight: "semibold" }),
-	b.skin("boost.rowButton", { layout: "row", align: "center", gap: 12, grow: true, height: "full" }),
-	b.skin("boost.code", { gap: 10 }),
-	b.skin("boost.codeHeader", { layout: "row", align: "center", gap: 10 }),
-	b.skin("boost.codeTitle", { fontSize: 15, weight: "bold", grow: true }),
-	b.skin("boost.codeLabel", { gap: 5, fontSize: 12, weight: "semibold", color: "muted" }),
-	b.skin("boost.codeNote", { fontSize: 12, weight: "strong", leading: 16, color: "muted" }),
-	b.skin("boost.codeButtons", { layout: "row", align: "center", justify: "between", gap: 8 }),
+	b.role("boost.font", { fontSize: 15, weight: "semibold" }),
+	b.role("boost.rowButton", { layout: "row", align: "center", gap: 12, grow: true, height: "full" }),
+	b.role("boost.code", { gap: 10 }),
+	b.role("boost.codeHeader", { layout: "row", align: "center", gap: 10 }),
+	b.role("boost.codeTitle", { fontSize: 15, weight: "bold", grow: true }),
+	b.role("boost.codeLabel", { gap: 5, fontSize: 12, weight: "semibold", color: "muted" }),
+	b.role("boost.codeNote", { fontSize: 12, weight: "strong", leading: 16, color: "muted" }),
+	b.role("boost.codeButtons", { layout: "row", align: "center", justify: "between", gap: 8 }),
 	b.defineRecipe({
 		role: "boost.textButton",
 		base: {
@@ -201,7 +201,7 @@ export const popoverRoles = [
 		},
 		inert: ["disabled"],
 	}),
-	b.skin(
+	b.role(
 		"boost.codeField",
 		{
 			height: 132,
@@ -240,9 +240,9 @@ export const popoverRoles = [
 		},
 		inert: ["disabled"],
 	}),
-	b.skin("barkMenu.check", { layout: "row", align: "center", justify: "center", width: 16 }),
-	b.skin("barkMenu.label", { grow: true }),
-	b.skin("barkMenu.header", {
+	b.role("barkMenu.check", { layout: "row", align: "center", justify: "center", width: 16 }),
+	b.role("barkMenu.label", { grow: true }),
+	b.role("barkMenu.header", {
 		height: 26,
 		paddingTop: 6,
 		paddingEnd: 8,
@@ -251,8 +251,8 @@ export const popoverRoles = [
 		weight: "semibold",
 		color: "muted",
 	}),
-	b.skin("barkMenu.rule", { height: 1, marginX: 8, marginY: 4, background: "rule" }),
-	b.skin("findBar.bar", {
+	b.role("barkMenu.rule", { height: 1, marginX: 8, marginY: 4, background: "rule" }),
+	b.role("findBar.bar", {
 		layout: "row",
 		align: "center",
 		gap: 2,
@@ -266,17 +266,17 @@ export const popoverRoles = [
 		pin: pinAnchor("topStart", { offsetX: 16, offsetY: 16 }),
 		host: { rune: { fillEnd: "sheet-end" } },
 	}),
-	b.skin("prompt.glyphs", { layout: "row", align: "center", gap: 6 }),
-	b.skin("prompt.fields", { layout: "column", gap: 8, marginTop: 14 }),
-	b.skin("prompt.text", {
+	b.role("prompt.glyphs", { layout: "row", align: "center", gap: 6 }),
+	b.role("prompt.fields", { layout: "column", gap: 8, marginTop: 14 }),
+	b.role("prompt.text", {
 		fontSize: 14,
 		leading: 20,
 		marginTop: 14,
 		host: { rune: { rich: true } },
 		overflowWrap: "anywhere",
 	}),
-	b.skin("prompt.frame", { fontSize: 12, leading: 16, color: "muted", marginTop: 14 }),
-	b.skin("prompt.buttons", { gap: 8, marginTop: 16 }),
+	b.role("prompt.frame", { fontSize: 12, leading: 16, color: "muted", marginTop: 14 }),
+	b.role("prompt.buttons", { gap: 8, marginTop: 16 }),
 ]
 
 /** Surface 7: Permission Prompt & Sign In (`PermissionPrompt.ts`, `SignIn.ts`). */

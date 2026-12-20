@@ -16,7 +16,7 @@ import {
 	shortcutPriorityLabel,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { TextField, UI } from "@mapletechlabs/tessera"
+import { TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { isMac, shortcutKeys } from "../keys.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"

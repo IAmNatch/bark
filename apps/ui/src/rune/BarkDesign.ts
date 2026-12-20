@@ -1,9 +1,8 @@
+import { createDerivedRunePalette, toRuneAttrs, type DerivedRunePalette } from "@mapletechlabs/tessera/rune"
 import {
-	compileTheme,
-	createDerivedRunePalette,
+	compileLinkedTheme,
+	linkSheetsResult,
 	parseColor,
-	toRuneAttrs,
-	type DerivedRunePalette,
 	type RecipeTarget,
 	type ResolvedInteractive,
 	type ResolvedShadowLayer,
@@ -11,8 +10,8 @@ import {
 	type Rgba,
 	type State,
 	type SymbolicColor,
-	linkSheets,
 } from "@mapletechlabs/tessera/style"
+import { Result } from "effect"
 import { b } from "./sheets/Tokens.ts"
 import {
 	paletteSheet,
@@ -158,8 +157,8 @@ export const barkSystem = b.defineSystem({
 })
 
 /** Compiled immutable symbolic theme snapshot for Bark's Rune renderer. */
-const sheets = linkSheets(barkSystem)
-export const barkTheme = compileTheme(sheets, { colorMode: "symbolic" })
+const sheets = Result.getOrThrow(linkSheetsResult(barkSystem))
+export const barkTheme = compileLinkedTheme(sheets, { colorMode: "symbolic" })
 
 /** Shared derived palette table for any complex/oklab symbolic colours interned across Bark + Widgets. */
 export const derivedRunePalette: DerivedRunePalette = createDerivedRunePalette()

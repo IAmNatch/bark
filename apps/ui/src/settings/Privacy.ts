@@ -14,7 +14,7 @@ import {
 	ShellCommand,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { bytes } from "../download-text.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"

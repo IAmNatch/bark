@@ -1,7 +1,7 @@
 import { Renderer } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { TestHost } from "@effect/ui/testing"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Context, Effect, Layer } from "effect"
 import { wrapHost } from "./host.ts"
 

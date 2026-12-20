@@ -7,7 +7,7 @@
 import { BrowserState, hasOverlay, SettingsSection, supports } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { type IconName, type TabTint, UI } from "@mapletechlabs/tessera"
+import { type IconName, type TabTint, Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Match, Schema, Stream } from "effect"
 import { SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"

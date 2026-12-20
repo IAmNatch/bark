@@ -1,5 +1,5 @@
 import type { BrowserState, ModView, ProfileId } from "@bark/protocol"
-import type { UI } from "@mapletechlabs/tessera"
+import type { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { ModCompactSlot, ModToolbarStrip } from "../tessera/chrome-page.ts"
 import { ModFrame as ModFrameExt } from "../tessera/extensions.ts"
 

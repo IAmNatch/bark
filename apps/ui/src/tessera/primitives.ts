@@ -6,7 +6,7 @@
  */
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
-import type { UI } from "@mapletechlabs/tessera"
+import type { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import * as Revisions from "@mapletechlabs/tessera/native/revisions"
 import { Schema } from "effect"
 import { NativeClass, nativeAttributes } from "../native-contract.ts"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { backdropOf, DEFAULT_THEME } from "@bark/protocol"
-import { createDerivedRunePalette } from "@mapletechlabs/tessera/style"
+import { createDerivedRunePalette } from "@mapletechlabs/tessera/rune"
 import {
 	barkSystem,
 	barkTheme,

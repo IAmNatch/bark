@@ -1,5 +1,5 @@
 /** The same exit budgets drive overlay retention and native playback. */
-import { presence, response, spring, time, type RestPose } from "@mapletechlabs/tessera/sheets"
+import { hostPresence, response, spring, time, type RestPose } from "@mapletechlabs/tessera/sheets"
 import { easeOut } from "./Travel.ts"
 import * as exit from "../../overlay-exit.ts"
 
@@ -31,10 +31,10 @@ function panel(
 	to: RestPose = hidden(),
 	anchor: Anchor = {},
 ) {
-	return { ...presence({ curve, pose: from }, { curve: leaves(budget), pose: to }), anchor }
+	return { ...hostPresence({ curve, pose: from }, { curve: leaves(budget), pose: to }), anchor }
 }
 function littleArc(curve: ReturnType<typeof spring>, from: RestPose, to: RestPose) {
-	return { ...presence({ curve, pose: from }, { curve: settles(140), pose: to }), anchor: {} as Anchor }
+	return { ...hostPresence({ curve, pose: from }, { curve: settles(140), pose: to }), anchor: {} as Anchor }
 }
 
 export const surfaces = {

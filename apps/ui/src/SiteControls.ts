@@ -41,7 +41,7 @@ import {
 } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Effect, Layer, Match, Schema, Stream } from "effect"
 import type { Glyph } from "./Icon.ts"
 import { CHECK_MS } from "./motion.ts"
