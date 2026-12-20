@@ -228,6 +228,10 @@ wrap_load_handler! {
                 let cached = cached_native_dark(state, &profile, &url);
                 state.pages.get_mut(&id).map(|page| {
                     page.commits += 1;
+                    #[cfg(target_os = "macos")]
+                    {
+                        page.icons = Default::default();
+                    }
                     page.url = url.clone();
                     page.navigating = None;
                     // A document at another address than the load that failed: that failure was of a
@@ -340,6 +344,7 @@ wrap_display_handler! {
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
             let Some(id) = shown_page(browser) else { return };
             let title = title.map(text).unwrap_or_default();
+            #[cfg(target_os = "macos")]
             let has_title = !title.is_empty();
             emit("Title", id, json!({ "title": title }));
             // `<title>` arrives as soon as `<head>` parses — often 0.5–2 s before `window.onload`
