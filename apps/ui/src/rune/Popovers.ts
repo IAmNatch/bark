@@ -116,16 +116,6 @@ const CLASS_ROLES = new Map<string, string>(
 	}),
 )
 
-const MAC_SITE_ROLES = new Map([
-	...CLASS_ROLES,
-	["site-action", "site.macAction"],
-	["site-heading", "site.macHeading"],
-	["site-row-icon", "site.macIcon"],
-	["site-row-title", "site.macTitle"],
-	["site-row-state", "site.macState"],
-	["site-secure", "site.macSecure"],
-])
-
 // Non-Tessera HTML controls inside SiteControls / BarkMenu arrive with `Panels.ts` generic button/field attrs.
 const CONTROLS = new Set(["button", "input", "textarea", "hr"])
 const BOX = [
@@ -147,13 +137,13 @@ const BOX = [
 	),
 ]
 
-// A glyph's side in each non-Tessera popover part that sets one; 16 elsewhere.
-const GLYPHS: readonly (readonly [part: string, side: string])[] = [
-	["site-action", "18"],
-	["site-row-icon", "18"],
-	["site-pin", "12"],
-	["bark-menu-check", "14"],
-	["bark-menu-row", "14"],
+// Map each icon container to its glyph role.
+const GLYPHS: readonly (readonly [part: string, role: string])[] = [
+	["site-action", "site.glyph"],
+	["site-row-icon", "site.glyph"],
+	["site-pin", "site.pinGlyph"],
+	["bark-menu-check", "menu.glyph"],
+	["bark-menu-row", "menu.glyph"],
 ]
 
 // The face a font chip shows its sample in (`.font-*`); a text takes its parent's.
@@ -367,16 +357,22 @@ export function popoverStyle(
 
 	// 3. Non-Tessera HTML popovers (SiteControls, Boost, BarkMenu) — backed by `BarkDesign` roles
 	if (activeSurface !== undefined) return
-	const states: ReadonlyArray<State> | undefined = disabled ? ["disabled"] : undefined
+	const states: State[] = disabled ? ["disabled"] : []
+	if (has("site-row-icon") || has("site-row-state")) {
+		const row = within(n, "site-row")
+		if (row?.has("blocked")) states.push("invalid")
+		else if (row?.has("on")) states.push("checked")
+	}
 	const mac = isMac(state)
-	const roles = mac ? MAC_SITE_ROLES : CLASS_ROLES
+	const section = parent?.has("site-settings") || parent?.parent?.has("site-settings")
+	const scope = !mac ? "popovers" : section ? "macSettings" : "macPopovers"
 	let mine = false
 	for (const name of classes) {
-		const roleName = roles.get(name)
+		const roleName = CLASS_ROLES.get(name)
 		if (roleName === undefined) continue
 		if (!mine && CONTROLS.has(n.tag)) for (const key of BOX) delete a[key]
 		mine = true
-		Object.assign(a, resolveRole(roleName, { surface: "popovers", states }))
+		Object.assign(a, resolveRole(roleName, { surface: scope, states }))
 	}
 	if (n.tag === "button" && !has("site-row") && inPopover(n) && a.focusRing === undefined)
 		a.focusRing = numberRow("focusRing", [2, 2], "focus")
@@ -387,7 +383,7 @@ export function popoverStyle(
 		// anchor and bring the panel up to a six-point gap beneath the button.
 		const rise = mac ? 3 : ARROW_HEIGHT
 		const box = hungBox(hang.x, hang.bottom, SITE_WIDTH, { width: w, height: h }, rise)
-		style({ ...surface, width: SITE_WIDTH, radius: 18, inset: [14, 14, 12, 14] })
+		style({ width: SITE_WIDTH, inset: [14, 14, 12, 14] })
 		Object.assign(a, {
 			absolute: "1",
 			left: String(box.left),
@@ -415,10 +411,6 @@ export function popoverStyle(
 			inert: "1",
 		})
 	}
-	if (mac && has("site-row") && parent?.has("site-settings"))
-		Object.assign(a, resolveRole("site.macSetting"))
-	if (mac && has("site-row-text") && parent?.parent?.has("site-settings"))
-		Object.assign(a, resolveRole("site.macSettingText"))
 	if (has("site-action")) {
 		const tip = n.attrs.get("data-tip")
 		if (tip !== undefined) a.title = tip
@@ -433,17 +425,6 @@ export function popoverStyle(
 	if (has("site-pin") && !has("pinned")) a.reveal = "0.5"
 	if (n.tag === "img" && parent?.has("site-tile")) style({ width: 20, height: 20 })
 	if (has("site-row") && n.tag === "button" && !disabled) a.hover = "tile"
-	if (has("site-row-icon") || has("site-row-state")) {
-		const line = within(n, "site-row")
-		const icon = has("site-row-icon")
-		if (line?.has("blocked")) {
-			a.color = "blocked"
-			if (icon && !mac) a.fill = "blocked@0.18"
-		} else if (icon && line?.has("on")) {
-			if (mac) a.color = "ink-accent"
-			else Object.assign(a, { fill: "on", color: "on-glyph" })
-		}
-	}
 	if (has("site-secure") && has("insecure")) Object.assign(a, { fill: "blocked@0.14", color: "blocked" })
 
 	if (has("boost-switch")) {
@@ -473,7 +454,6 @@ export function popoverStyle(
 	if (has("bark-menu")) {
 		const top = Number(n.attrs.get("data-top"))
 		style({
-			...surface,
 			width: MENU_WIDTH,
 			height: Number(n.attrs.get("data-height")),
 			padding: 5,
@@ -494,11 +474,8 @@ export function popoverStyle(
 
 	if (has("icon") && parent) {
 		if (parent.has("site-tile") && !parent.attrs.has("disabled")) a.hoverColor = "ink-text"
-		const side =
-			mac && (parent.has("site-action") || parent.has("site-row-icon"))
-				? "16"
-				: GLYPHS.find(([part]) => parent.has(part))?.[1]
-		if (side !== undefined) a.width = a.height = side
+		const glyph = GLYPHS.find(([part]) => parent.has(part))?.[1]
+		if (glyph) Object.assign(a, resolveRole(glyph, { surface: scope }))
 		if (parent.has("site-pin")) a.turn = "35"
 	}
 }

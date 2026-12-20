@@ -16,7 +16,6 @@ type Attrs = Record<string, string>
 
 /** Its own colours, the same in both schemes: light words on a dark card. */
 const INK = {
-	surface: "#1d1c1f",
 	text: "#f4f2f5",
 	muted: "#f4f2f58c",
 	rule: "#ffffff1a",
@@ -103,7 +102,7 @@ export function folderPreviewStyle(n: Node, a: Attrs, { height: h }: Size, state
 		const box = previewBox(overlay.anchor, state.sidebarWidth, rows, h)
 		Object.assign(
 			a,
-			resolveRole("menu.darkPanel"),
+			resolveRole("folder.preview"),
 			nativeStyle({ width: box.width, height: box.height, radius: 12, gap: 0 }, false),
 			{
 				absolute: "1",
@@ -111,7 +110,6 @@ export function folderPreviewStyle(n: Node, a: Attrs, { height: h }: Size, state
 				top: String(box.top),
 				panel: "1",
 				clip: "1",
-				fill: INK.surface,
 				ring: INK.ring,
 				ringWidth: "1",
 				shadow: "new-menu",

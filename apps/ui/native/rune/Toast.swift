@@ -260,7 +260,7 @@ final class ToastSurface: NSView {
     }
     ink = color("ink", "#2c1a11")
     let dark = cmd["dark"] as? Bool == true
-    pill.configure(glass: cmd["glass"] as? Bool == true, dark: dark)
+    pill.configure(glass: cmd["material"] as? String == "glass", dark: dark)
     let foot = color("bottom", "#fbeee3f7")
     CATransaction.begin()
     CATransaction.setDisableActions(true)

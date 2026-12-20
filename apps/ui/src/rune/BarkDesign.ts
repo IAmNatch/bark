@@ -1,9 +1,6 @@
 import {
 	compileTheme,
-	createDerivedRunePalette,
 	parseColor,
-	toRuneAttrs,
-	type DerivedRunePalette,
 	type RecipeTarget,
 	type ResolvedInteractive,
 	type ResolvedShadowLayer,
@@ -13,6 +10,8 @@ import {
 	type SymbolicColor,
 	linkSheets,
 } from "@mapletechlabs/tessera/style"
+import { bindRune, toRuneAttrs, type DerivedRunePalette } from "@mapletechlabs/tessera/rune"
+import { panelStyles } from "./sheets/Materials.ts"
 import { b } from "./sheets/Tokens.ts"
 import {
 	paletteSheet,
@@ -64,7 +63,13 @@ import {
 	barkWindowPreviewExt,
 } from "./sheets/Extensions.ts"
 import { settingsRoles, settingsSurface } from "./sheets/Settings.ts"
-import { popoverRoles, promptPopoverSurface, popoversSurface } from "./sheets/Popovers.ts"
+import {
+	popoverRoles,
+	promptPopoverSurface,
+	popoversSurface,
+	macPopoverSurface,
+	macSettingsSurface,
+} from "./sheets/Popovers.ts"
 import { cardRoles, profileEditorSurface, downloadsSurface, cardsSurface } from "./sheets/Cards.ts"
 import { peekLittleRoles, peekSurface, littleArcSurface } from "./sheets/Peek.ts"
 import { topBarSurface, formSheetSurface, switcherSurface, findBarSurface } from "./sheets/Chrome.ts"
@@ -140,6 +145,7 @@ export const barkSystem = b.defineSystem({
 		barkThemeSwatchExt,
 		barkWindowPreviewExt,
 		...settingsRoles,
+		...panelStyles,
 		...popoverRoles,
 		...cardRoles,
 		...peekLittleRoles,
@@ -156,6 +162,8 @@ export const barkSystem = b.defineSystem({
 		downloadsSurface,
 		peekSurface,
 		popoversSurface,
+		macPopoverSurface,
+		macSettingsSurface,
 		cardsSurface,
 		littleArcSurface,
 	],
@@ -165,8 +173,12 @@ export const barkSystem = b.defineSystem({
 const sheets = linkSheets(barkSystem)
 export const barkTheme = compileTheme(sheets, { colorMode: "symbolic" })
 
-/** Shared derived palette table for any complex/oklab symbolic colours interned across Bark + Widgets. */
-export const derivedRunePalette: DerivedRunePalette = createDerivedRunePalette()
+// Bark understands the material operation on every platform. The native host
+// picks its fallback at paint time, including on live accessibility changes.
+const capabilities = { glass: true }
+const rune = bindRune(barkTheme, undefined, capabilities)
+/** Shared derived palette table for complex symbolic colours across Bark and widgets. */
+export const derivedRunePalette = rune.palette
 
 /** Number of derived palette entries currently interned (checked by `Host.ts` to sync root palette). */
 export const derivedPaletteSize = () => derivedRunePalette.entries().length
@@ -223,7 +235,7 @@ export const toBarkRuneAttrs = (
 	resolved: ResolvedInteractive<SymbolicColor>,
 	derived: DerivedRunePalette = derivedRunePalette,
 ): Record<string, string> => {
-	const attrs = toRuneAttrs(resolved, derived)
+	const attrs = toRuneAttrs(resolved, derived, capabilities)
 	// Preserve dual-scheme inline shadows when light and dark layers differ
 	if (
 		resolved.rest.shadow !== undefined &&
@@ -290,8 +302,8 @@ export const resolveExtension = (
 	})
 
 // AppKit draws these two extensions above the page, outside the embedded Rune document.
-export const usesGlassCapsule = (extension: "bark.linkCapsule" | "bark.toastPill") =>
-	resolveExtension(extension).glass === "capsule"
+export const capsuleMaterial = (name: "bark.linkCapsule" | "bark.toastPill"): "glass" | undefined =>
+	rune.attributes({ target: { kind: "extension", name } }).material === "glass" ? "glass" : undefined
 
 /**
  * Evaluates every interned `ts-derived-*` colour against the current root palette table in one O(derived)

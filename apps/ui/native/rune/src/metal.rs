@@ -2,9 +2,7 @@
 //! rounded tube of metal that reflects a conic sweep of that colour turning once every six
 //! seconds. Its two glints bloom, spilling light past the band onto the tile and the sidebar.
 //! The band is an effect slot (`pseudo.rs`, the `metal` attribute) this compositor paints with
-//! its own shader. A second slot clears earlier paint under the floating sidebar and menu
-//! columns to reveal their glass backings. With neither slot on screen, Rune draws the
-//! entire frame with `Frame::draw_ui`.
+//! its own shader. Frames without rings or material layers use Rune's default drawing path.
 //!
 //! The sweep turns once in six seconds, 2° a frame at `PACE`, so the slot asks for frames at that
 //! pace (`turn`) rather than the display's: a 120 Hz window otherwise never rests while a
@@ -65,8 +63,6 @@ fn take_captures() -> Vec<(usize, CaptureCallback)> {
         .unwrap_or_default()
 }
 
-/// Destination-out inside a glass panel, before its controls.
-pub const GLASS: u32 = 0x676c_6173;
 /// The slot's `El::effect` mark.
 pub const RING: u32 = 0x6d65_7461;
 /// `animation: favorite-sheen 6s linear infinite`.
@@ -149,14 +145,6 @@ fn glint(t: f32) -> f32 {
     return exp(-a * a / 0.0018) + 0.55 * exp(-b * b / 0.0018);
 }
 
-@fragment fn glass(v: V) -> @location(0) vec4f {
-    let p = v.pos.xy + u.frame.xy;
-    let half = u.rect.zw * 0.5;
-    let d = sd_squircle(p - u.rect.xy - half, half, u.shape.x);
-    let coverage = clamp(0.5 - d, 0.0, 1.0) * clip_alpha(p, u.clip, u.fade);
-    return vec4f(0.0, 0.0, 0.0, coverage);
-}
-
 @fragment fn fs(v: V) -> @location(0) vec4f {
     let p = v.pos.xy + u.frame.xy;
     let half = u.rect.zw * 0.5;
@@ -223,10 +211,10 @@ fn glint(t: f32) -> f32 {
 struct Gpu {
     key: DeviceKey,
     layout: wgpu::BindGroupLayout,
-    pipelines: Vec<((wgpu::TextureFormat, u32), wgpu::RenderPipeline)>,
+    pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
     module: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
-    /// One `STRIDE` per effect a frame draws, and its binding.
+    /// One `STRIDE` per ring a frame draws, and its binding.
     buffer: Option<(u64, wgpu::Buffer, wgpu::BindGroup)>,
 }
 
@@ -264,16 +252,16 @@ impl Gpu {
         }
     }
 
-    /// Room for `slots` draws this frame.
-    fn reserve(&mut self, device: &wgpu::Device, slots: u64) {
+    /// Room for `rings` draws this frame.
+    fn reserve(&mut self, device: &wgpu::Device, rings: u64) {
         if self
             .buffer
             .as_ref()
-            .is_some_and(|(room, ..)| *room >= slots)
+            .is_some_and(|(room, ..)| *room >= rings)
         {
             return;
         }
-        let room = slots.next_power_of_two().max(4);
+        let room = rings.next_power_of_two().max(4);
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("metal ring"),
             size: room * STRIDE,
@@ -295,21 +283,10 @@ impl Gpu {
         self.buffer = Some((room, buffer, group));
     }
 
-    fn pipeline(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat, mark: u32) -> usize {
-        let key = (format, mark);
-        if let Some(at) = self.pipelines.iter().position(|(k, _)| *k == key) {
+    fn pipeline(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) -> usize {
+        if let Some(at) = self.pipelines.iter().position(|(f, _)| *f == format) {
             return at;
         }
-        let blend = if mark == GLASS {
-            let out = wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::Zero,
-                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                operation: wgpu::BlendOperation::Add,
-            };
-            wgpu::BlendState { color: out, alpha: out }
-        } else {
-            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
-        };
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("metal ring"),
             layout: Some(&self.pipeline_layout),
@@ -327,23 +304,23 @@ impl Gpu {
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &self.module,
-                entry_point: Some(if mark == GLASS { "glass" } else { "fs" }),
+                entry_point: Some("fs"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(blend),
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
             multiview_mask: None,
             cache: None,
         });
-        self.pipelines.push((key, pipeline));
+        self.pipelines.push((format, pipeline));
         self.pipelines.len() - 1
     }
 }
 
-/// The compositor that draws the effect slots, and whether the last frame had one.
+/// Rune frames need a custom pass only for rings or native material layers.
 #[derive(Default)]
 pub struct Metal {
     gpu: Option<Gpu>,
@@ -384,96 +361,117 @@ pub fn data(color: rune::Color, radius: f32, width: f32) -> [f32; 4] {
     [f32::from_bits(rgba), radius, width, 0.]
 }
 
-impl<S: 'static> Compositor<S> for Metal {
-    fn render(&mut self, f: &mut Frame<'_, S>) {
-        let slots =
+impl Compositor<crate::Tree> for Metal {
+    fn render(&mut self, f: &mut Frame<'_, crate::Tree>) {
+        let rings =
             f.rt.instances
                 .iter()
                 .filter(|i| i.params[1] == KIND_EFFECT)
                 .count() as u64;
-        self.drew = slots > 0;
+        let materials = f.rt.state.glass_enabled;
+        #[cfg(target_os = "macos")]
+        let materials = materials && !f.rt.state.glass.borrow().is_empty();
+        self.drew = rings > 0 || materials;
         let clear = f.rt.clear_color();
-        if slots == 0 {
+        if self.drew {
+            f.ui.set_fade_stops(f.rt.fade_stops());
+            f.ui.prepare(
+                f.device,
+                f.queue,
+                &mut f.rt.text.atlas,
+                &f.rt.instances,
+                f.size,
+            );
+        }
+        if !self.drew {
             f.draw_ui();
+        } else if rings == 0 {
+            #[cfg(target_os = "macos")]
+            crate::material::draw(f, clear, &mut |_, _| {});
         } else {
-            let (device, queue, size) = (f.device, f.queue, f.size);
+            let (device, queue) = (f.device, f.queue);
             let key = f.device_key();
             if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
                 self.gpu = Some(Gpu::new(device, key));
             }
             let Some(gpu) = self.gpu.as_mut() else { return };
-            gpu.reserve(device, slots);
+            gpu.reserve(device, rings);
             let phase = if f.rt.reduced_motion {
                 STILL
             } else {
                 (f.rt.t / TURN).rem_euclid(1.) as f32
             };
-            f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, size);
             let mut next = 0u64;
-            f.ui.draw_with(
-                f.encoder,
-                f.target,
-                clear,
-                &mut |pass, site: &EffectSite<'_>| {
-                    if !matches!(site.mark, RING | GLASS) || next >= slots {
-                        return;
-                    }
-                    let at = gpu.pipeline(device, site.format, site.mark);
-                    let Some((_, buffer, group)) = &gpu.buffer else {
-                        return;
-                    };
-                    let i = site.instance;
-                    let rgba = site.data[0].to_bits();
-                    let channel = |shift: u32| ((rgba >> shift) & 0xff) as f32 / 255.;
-                    let fade = i.fade.map(f32::from_bits);
-                    let words: [[f32; 4]; 7] = [
-                        i.rect,
-                        i.clip,
-                        fade,
-                        [
-                            site.origin[0],
-                            site.origin[1],
-                            site.size[0] as f32,
-                            site.size[1] as f32,
-                        ],
-                        [channel(24), channel(16), channel(8), channel(0)],
-                        [
-                            site.data[1] * site.scale,
-                            site.data[2] * site.scale,
-                            phase,
-                            if site.srgb_blend { 1. } else { 0. },
-                        ],
-                        [if site.mark == GLASS { 0. } else { BLOOM * site.scale }, 0., 0., 0.],
-                    ];
-                    let bytes: Vec<u8> = words
-                        .iter()
-                        .flatten()
-                        .flat_map(|v| v.to_le_bytes())
-                        .collect();
-                    let offset = next * STRIDE;
-                    next += 1;
-                    queue.write_buffer(buffer, offset, &bytes);
-                    pass.set_pipeline(&gpu.pipelines[at].1);
-                    // The offset is under the buffer's room, a multiple of 256: it fits in a u32.
-                    pass.set_bind_group(0, group, &[offset as u32]);
-                    pass.draw(0..4, 0..1);
-                },
-            );
+            let mut draw_ring = |pass: &mut wgpu::RenderPass<'_>, site: &EffectSite<'_>| {
+                if site.mark != RING || next >= rings {
+                    return;
+                }
+                let at = gpu.pipeline(device, site.format);
+                let Some((_, buffer, group)) = &gpu.buffer else {
+                    return;
+                };
+                let i = site.instance;
+                let rgba = site.data[0].to_bits();
+                let channel = |shift: u32| ((rgba >> shift) & 0xff) as f32 / 255.;
+                let fade = i.fade.map(f32::from_bits);
+                let words: [[f32; 4]; 7] = [
+                    i.rect,
+                    i.clip,
+                    fade,
+                    [
+                        site.origin[0],
+                        site.origin[1],
+                        site.size[0] as f32,
+                        site.size[1] as f32,
+                    ],
+                    [channel(24), channel(16), channel(8), channel(0)],
+                    [
+                        site.data[1] * site.scale,
+                        site.data[2] * site.scale,
+                        phase,
+                        if site.srgb_blend { 1. } else { 0. },
+                    ],
+                    [BLOOM * site.scale, 0., 0., 0.],
+                ];
+                let bytes: Vec<u8> = words
+                    .iter()
+                    .flatten()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect();
+                let offset = next * STRIDE;
+                next += 1;
+                queue.write_buffer(buffer, offset, &bytes);
+                pass.set_pipeline(&gpu.pipelines[at].1);
+                // The offset is under the buffer's room, a multiple of 256: it fits in a u32.
+                pass.set_bind_group(0, group, &[offset as u32]);
+                pass.draw(0..4, 0..1);
+            };
+            if materials {
+                #[cfg(target_os = "macos")]
+                crate::material::draw(f, clear, &mut draw_ring);
+            } else {
+                f.ui.draw_with(f.encoder, f.target, clear, &mut draw_ring);
+            }
         }
         #[cfg(target_os = "macos")]
         if self.captures {
             let waiters = take_captures();
             if !waiters.is_empty() {
-                let captured = self.capture_frame(f, slots, clear);
+                let captured = self.capture_frame(f, rings, clear);
                 let bgra = matches!(
                     f.format,
                     wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
                 );
                 for (ctx, done) in waiters {
                     match &captured {
-                        Some((pixels, w, h)) => {
-                            done(ctx as *mut c_void, pixels.as_ptr(), pixels.len(), *w, *h, bgra)
-                        }
+                        Some((pixels, w, h)) => done(
+                            ctx as *mut c_void,
+                            pixels.as_ptr(),
+                            pixels.len(),
+                            *w,
+                            *h,
+                            bgra,
+                        ),
                         None => done(ctx as *mut c_void, std::ptr::null(), 0, 0, 0, bgra),
                     }
                 }
@@ -493,7 +491,7 @@ impl Metal {
     fn capture_frame<S: 'static>(
         &mut self,
         f: &Frame<'_, S>,
-        slots: u64,
+        rings: u64,
         clear: [f32; 4],
     ) -> Option<(Vec<u8>, u32, u32)> {
         let (w, h) = f.size;
@@ -520,7 +518,7 @@ impl Metal {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("handoff capture"),
             });
-        if slots == 0 {
+        if rings == 0 {
             f.ui.draw(&mut encoder, &view, clear);
         } else if let Some(gpu) = self.gpu.as_mut() {
             let mut next = 0u64;
@@ -529,10 +527,10 @@ impl Metal {
                 &view,
                 clear,
                 &mut |pass, site: &EffectSite<'_>| {
-                    if !matches!(site.mark, RING | GLASS) || next >= slots {
+                    if site.mark != RING || next >= rings {
                         return;
                     }
-                    let at = gpu.pipeline(f.device, site.format, site.mark);
+                    let at = gpu.pipeline(f.device, site.format);
                     let Some((_, _, group)) = &gpu.buffer else {
                         return;
                     };
@@ -615,7 +613,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ring_and_glass_shader_is_valid_wgsl() {
+    fn the_ring_shader_is_valid_wgsl() {
         let source = format!("{}\n{}", super::CLIP_WGSL, super::SHADER);
         let module = wgpu::naga::front::wgsl::parse_str(&source).expect("the ring's WGSL parses");
         wgpu::naga::valid::Validator::new(
@@ -632,7 +630,10 @@ mod tests {
         for _ in 0..8 {
             rt.frame(1. / 120.);
         }
-        assert!(!rt.frame(1. / 120.), "the ring keeps no display link running");
+        assert!(
+            !rt.frame(1. / 120.),
+            "the ring keeps no display link running"
+        );
         let wake = rt.wake_deadline().expect("the ring's next frame") - rt.clock;
         assert!(
             wake > 1. / 60. && wake <= 1. / super::PACE as f64 + 1e-6,

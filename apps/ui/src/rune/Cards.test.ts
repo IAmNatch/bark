@@ -167,7 +167,7 @@ it("lays the downloads peek out as rows and grows it into tiles that fade in", a
 		const card = peek.named("dl-card")[0]
 		// As wide as the sidebar less 8 a side, 46 over the window's foot, and it glides to a new size.
 		expect(card?.attrs).toMatchObject({
-			glass: "panel",
+			material: "glass",
 			left: "8",
 			width: "244",
 			radius: "16",
@@ -247,7 +247,7 @@ it("marks the chosen profile icon and gives the name field the web's focus ring"
 		await waitFor(() => expect(doc.find("icon-picker")).toBeDefined())
 		const { named, inside } = projected(patches)
 		const picker = named("icon-picker")[0]!
-		expect(picker.attrs).toMatchObject({ glass: "panel", left: "60", width: "268", radius: "16" })
+		expect(picker.attrs).toMatchObject({ material: "glass", left: "60", width: "268", radius: "16" })
 		// `.icon-choice.chosen`: an accent wash inside a 1.5 ring of the focus colour.
 		const grids = inside(picker).filter((node) => node?.attrs.part === "ts-grid")
 		const choices = grids.flatMap((grid) => inside(grid).map((item) => inside(item)[0]!))

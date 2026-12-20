@@ -28,26 +28,22 @@ thread_local! {
 pub(crate) struct Glass {
     pub id: crate::Id,
     pub dark: bool,
-    // A capsule follows the shorter side of the current frame.
-    pub radius: Option<f32>,
+    pub radius: f32,
 }
 
 impl Glass {
-    fn pose(self, rt: &rune::Runtime<Tree>) -> Option<([f32; 4], f32, f32)> {
+    pub(crate) fn pose(self, rt: &rune::Runtime<Tree>) -> Option<([f32; 4], f32, f32)> {
         if !rt.state.glass_enabled {
             return None;
         }
         // Docking can reuse the floating sidebar's node and key.
         let key = match rt.state.nodes.get(&self.id) {
-            Some(item) if !item.attrs.contains_key("glass") => return None,
+            Some(item) if !item.native_material() => return None,
             Some(item) => item.key.as_str(),
             None => &self.id.to_string(),
         };
         let (rect, alpha) = rt.presented(key)?;
-        let radius = match self.radius {
-            Some(points) => points * rt.presented_pose(key)?.scale(),
-            None => rect[2].min(rect[3]) * 0.5,
-        };
+        let radius = (self.radius * rt.presented_pose(key)?.scale()).min(rect[2].min(rect[3]) * 0.5);
         Some((rect, radius, alpha.clamp(0., 1.)))
     }
 }
@@ -746,7 +742,7 @@ mod tests {
             Env::new(false, 2.),
         );
         let menu = |id, left| json!({"id":id, "tag":"div", "attrs":{
-            "class":"bark-menu", "panel":"1", "glass":"panel", "width":"248",
+            "class":"bark-menu", "panel":"1", "material":"glass","materialVariant":"regular","materialFallback":"#ffeecc", "width":"248",
             "height":"80", "absolute":"1", "left":left, "top":"20", "radius":"12"
         }, "children":[]});
         let patch = |nested| {
@@ -765,7 +761,7 @@ mod tests {
         let panels = rt.state.glass.borrow().clone();
         assert_eq!(panels.len(), 2);
         assert!(panels.iter().all(|p| p.pose(&rt).is_some()));
-        assert_eq!(rt.instances.iter().filter(|i| i.params[1] == rune::render::KIND_EFFECT).count(), 2);
+        assert!(!rt.instances.iter().any(|i| i.params[1] == rune::render::KIND_EFFECT));
         rt.update(|tree, _| tree.receive(patch(false)));
         for _ in 0..100 {
             rt.frame(1. / 120.);
@@ -790,19 +786,19 @@ mod tests {
                 Env::new(false, 2.),
             );
             let patch = |open: bool| {
-                let mut attrs = json!({"width":"240","height":"44","radius":"14","fill":"#ffeecc",
-                    "class":kind,"glass":"panel","absolute":"1","left":"24","top":"16"});
+                let mut attrs = json!({"width":"240","height":"44","radius":"14",
+                    "class":kind,"material":"glass","materialVariant":"regular","materialFallback":"#ffeeccf7","absolute":"1","left":"24","top":"16"});
                 if kind == "find-bar" {
-                    attrs["glass"] = json!("capsule");
+                    attrs["radius"] = json!("9999");
                 } else if kind == "new-menu" {
-                    attrs["glass"] = json!("darkPanel");
+                    attrs["appearance"] = json!("dark");
                     attrs["panel"] = json!("1");
                     attrs["arrow"] = json!("200 37");
                 } else if sidebar {
                     if open {
                         attrs["floating"] = json!("5");
                     } else {
-                        attrs.as_object_mut().unwrap().remove("glass");
+                        attrs.as_object_mut().unwrap().remove("material");
                     }
                 } else if kind == "palette" {
                     attrs["surfaceMotion"] = json!("palette");
@@ -811,7 +807,7 @@ mod tests {
                     attrs["panel"] = json!("1");
                     attrs["pivot"] = json!("0.85 0");
                     attrs["rise"] = json!("14");
-                    attrs["fillEnd"] = json!("#ddccaa");
+                    attrs["fillEnd"] = json!("#ddccaaf7");
                 }
                 let mut put = vec![json!({"id":0,"tag":"root","attrs":{},"children":[1]})];
                 if open || sidebar {
@@ -842,7 +838,6 @@ mod tests {
             }
             assert_eq!(rt.state.glass.borrow()[0].dark, kind == "new-menu");
             if sidebar {
-                assert!(rt.instances.iter().any(|i| i.params[1] == rune::render::KIND_EFFECT));
                 rt.update(|tree, tx| {
                     tx.instant();
                     tree.floating_left = Some(-100.);
@@ -865,8 +860,7 @@ mod tests {
             });
             rt.frame(1. / 120.);
             assert!(glass.pose(&rt).is_some());
-            // Effect slots use opaque marker data. Only the cutout may remain.
-            assert!(rt.instances.iter().all(|i| i.params[1] == rune::render::KIND_EFFECT || i.fill[3] == 0.), "{kind}");
+            assert!(rt.instances.iter().all(|i| i.fill[3] == 0.), "{kind}");
             rt.update(|tree, _| tree.receive(patch(false)));
             rt.frame(1. / 120.);
             if !sidebar {

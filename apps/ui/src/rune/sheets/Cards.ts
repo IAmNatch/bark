@@ -13,13 +13,13 @@ import {
 } from "./Controls.ts"
 
 export const cardRoles = [
-	b.skin("te.pad", {
+	b.role("te.pad", {
 		height: 278,
 		radius: "lg",
 		overflow: "clip",
 		ring: ring(themed(lit("#00000014"), lit("#ffffff0f")), 0.5),
 	}),
-	b.skin("te.modes", {
+	b.role("te.modes", {
 		layout: "row",
 		align: "center",
 		gap: 6,
@@ -40,7 +40,7 @@ export const cardRoles = [
 			states: { selected: { root: { background: "card-lit", color: "fg" } } },
 		},
 	}),
-	b.skin("te.padButtons", {
+	b.role("te.padButtons", {
 		layout: "row",
 		align: "center",
 		gap: 10,
@@ -65,7 +65,7 @@ export const cardRoles = [
 		},
 		inert: ["disabled"],
 	}),
-	b.skin("te.row", { layout: "row", align: "center", gap: 2, paddingTop: 12, paddingBottom: 6 }),
+	b.role("te.row", { layout: "row", align: "center", gap: 2, paddingTop: 12, paddingBottom: 6 }),
 	b.defineRecipe({
 		role: "te.page",
 		hoverGroup: true,
@@ -83,7 +83,7 @@ export const cardRoles = [
 		},
 		inert: ["disabled"],
 	}),
-	b.skin("te.themes", {
+	b.role("te.themes", {
 		layout: "row",
 		align: "center",
 		justify: "center",
@@ -92,12 +92,12 @@ export const cardRoles = [
 		grow: true,
 	}),
 	b.defineRecipe({ role: "te.theme", hoverGroup: true, base: { root: { size: 24 } } }),
-	b.skin(
+	b.role(
 		"te.swatch",
 		{ layout: "row", align: "center", justify: "center", size: 24, radius: px(12) },
 		{ hover: { scale: 1.12 } },
 	),
-	b.skin(
+	b.role(
 		"te.themeDelete",
 		{
 			layout: "row",
@@ -113,7 +113,7 @@ export const cardRoles = [
 		},
 		{ groupHover: { opacity: 1 } },
 	),
-	b.skin("te.dials", {
+	b.role("te.dials", {
 		layout: "row",
 		align: "center",
 		gap: 14,
@@ -122,9 +122,9 @@ export const cardRoles = [
 		paddingBottom: 8,
 		paddingStart: 12,
 	}),
-	b.skin("te.wave", { grow: true, height: 52 }),
-	b.skin("te.dial", { size: 60, radius: px(30) }),
-	b.skin("dl.list", { grow: true, padding: 8, overflow: "clip", gap: 0 }),
+	b.role("te.wave", { grow: true, height: 52 }),
+	b.role("te.dial", { size: 60, radius: px(30) }),
+	b.role("dl.list", { grow: true, padding: 8, overflow: "clip", gap: 0 }),
 	b.defineRecipe({
 		role: "dl.row",
 		hoverGroup: true,
@@ -162,7 +162,7 @@ export const cardRoles = [
 			},
 		},
 	}),
-	b.skin("dl.thumb", {
+	b.role("dl.thumb", {
 		size: 40,
 		radius: px(7),
 		background: "bg",
@@ -171,7 +171,7 @@ export const cardRoles = [
 			shadowLayer(0, 1, 3, lit("#00000024")),
 		],
 	}),
-	b.skin("dl.kind", {
+	b.role("dl.kind", {
 		layout: "row",
 		align: "center",
 		justify: "center",
@@ -183,12 +183,12 @@ export const cardRoles = [
 		width: "full",
 		height: "full",
 	}),
-	b.skin("dl.ring", { color: "accent", pointerEvents: "none" }),
-	b.skin("dl.text", { grow: true, shrink: true, gap: 1 }),
-	b.skin("dl.name", { fontSize: 13.5, weight: 620, tracking: -0.0675 }),
-	b.skin("dl.detail", { fontSize: 12, weight: "strong", color: "muted", numeric: true }),
-	b.skin("dl.bar", { height: 3, radius: px(2), marginTop: 4, background: "accent-wash" }),
-	b.skin(
+	b.role("dl.ring", { color: "accent", pointerEvents: "none" }),
+	b.role("dl.text", { grow: true, shrink: true, gap: 1 }),
+	b.role("dl.name", { fontSize: 13.5, weight: 620, tracking: -0.0675 }),
+	b.role("dl.detail", { fontSize: 12, weight: "strong", color: "muted", numeric: true }),
+	b.role("dl.bar", { height: 3, radius: px(2), marginTop: 4, background: "accent-wash" }),
+	b.role(
 		"dl.round",
 		{
 			layout: "row",
@@ -200,7 +200,7 @@ export const cardRoles = [
 		},
 		{ hover: { backgroundOverlay: "fg-7" } },
 	),
-	b.skin("dl.peekFooter", {
+	b.role("dl.peekFooter", {
 		layout: "row",
 		align: "center",
 		justify: "center",
@@ -225,7 +225,7 @@ export const cardRoles = [
 			states: { hover: { root: { backgroundOverlay: "fg-7" } } },
 		},
 	}),
-	b.skin("dl.empty", {
+	b.role("dl.empty", {
 		grow: true,
 		align: "center",
 		justify: "center",
@@ -234,7 +234,7 @@ export const cardRoles = [
 		fontSize: 12.5,
 		color: "muted",
 	}),
-	b.skin("dl.header", {
+	b.role("dl.header", {
 		layout: "row",
 		align: "center",
 		gap: 8,
@@ -243,7 +243,7 @@ export const cardRoles = [
 		paddingBottom: 8,
 		paddingStart: 18,
 	}),
-	b.skin("dl.count", {
+	b.role("dl.count", {
 		paddingX: 7,
 		paddingY: 1,
 		radius: px(10),
@@ -253,7 +253,7 @@ export const cardRoles = [
 		numeric: true,
 		background: "fg-7",
 	}),
-	b.skin(
+	b.role(
 		"dl.folder",
 		{
 			layout: "row",

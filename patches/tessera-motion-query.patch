@@ -1,0 +1,7 @@
+diff --git a/src/style/link.ts b/src/style/link.ts
+index 63193ca1b1fc25fd405f3ed3fa479230908bb0d1..ac195e07195f54aaf4fc7a59870e83c342d77283 100644
+--- a/src/style/link.ts
++++ b/src/style/link.ts
+@@ -197 +197 @@
+-			{ surface, part, backdrop = false, options = {}, sizeClass = "regular" } = {},
++			{ surface, part, backdrop = false, options = {}, sizeClass = "regular" }: MotionQuery = {},

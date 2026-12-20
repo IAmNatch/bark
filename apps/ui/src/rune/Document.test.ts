@@ -517,7 +517,7 @@ it("hands a panel recipe's colour and font down to nested labels, as CSS inherit
 		const label = (item: Patch["put"][number] | undefined) =>
 			item?.children.map((id) => items.get(id)).find((child) => child?.tag === "text")
 		expect(named("ts-sheet-panel")?.attrs).toMatchObject({
-			fill: "ink-palette",
+			materialFallback: "ink-palette",
 			shadow: "palette",
 			panel: "1",
 		})

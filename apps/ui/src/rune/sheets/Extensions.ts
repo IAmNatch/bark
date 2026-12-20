@@ -4,12 +4,12 @@ import { b } from "./Tokens.ts"
 // AppKit renders the labels inside each glass capsule.
 export const barkLinkCapsuleExt = b.defineRecipe({
 	extension: "bark.linkCapsule",
-	base: { root: { host: { rune: { glass: "capsule" } } } },
+	base: { root: { material: "floating", radius: "full" } },
 })
 
 export const barkToastPillExt = b.defineRecipe({
 	extension: "bark.toastPill",
-	base: { root: { host: { rune: { glass: "capsule" } } } },
+	base: { root: { material: "floating", radius: "full" } },
 })
 
 export const barkMarkExt = b.defineRecipe({

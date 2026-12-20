@@ -260,7 +260,6 @@ const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 		style(a, { width: NEW_MENU_WIDTH, height, radius: 14, padding: 6, gap: 0, shadow: "new-menu" })
 		Object.assign(a, resolveRole("menu.darkPanel"), {
 			panel: "1",
-			fill: "new-menu",
 			color: NEW_MENU_TEXT,
 		})
 		at(a, left, top)

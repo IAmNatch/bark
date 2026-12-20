@@ -134,7 +134,7 @@ export const resolveWidgetStyle = (
 }
 
 /** Resolves a named semantic colour token in Bark's `widget` / `widgetBar` surface to a Rune tint string. */
-export const resolveWidgetColor = (token: string, bar: boolean): string =>
+export const resolveWidgetColor = (token: keyof ReturnType<typeof widgetTokens>, bar: boolean): string =>
 	normalizeRuneColor(
 		derivedRunePalette.intern(
 			barkWidgetsTheme.resolveColor(token, { surface: bar ? "widgetBar" : "widget" }),

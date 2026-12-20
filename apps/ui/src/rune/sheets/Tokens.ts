@@ -21,8 +21,7 @@ export interface BarkHost extends HostDeclarations {
 		readonly windowDrag?: "drag" | "none" | null
 		readonly drag?: "drag" | "none" | null
 		readonly vibrancy?: string | null
-		/** AppKit owns the material, including its edge and shadow. */
-		readonly glass?: "panel" | "darkPanel" | "capsule" | null
+		readonly appearance?: "dark" | null
 		readonly grain?: number | null
 		readonly grainTile?: number | null
 		readonly shadowScheme?: string | null
@@ -118,6 +117,7 @@ export const barkTokens = defineTokens({
 		"bar-pressed": { fallback: themed(lit("#00000024"), lit("#ffffff24")), cssVar: "--bar-pressed" },
 		"bar-line": { fallback: themed(lit("#0000001f"), lit("#ffffff1f")), cssVar: "--bar-line" },
 		// Shell & Site Popover channels
+		"new-menu": { fallback: same(lit("#1d1c1f")) },
 		scrim: { fallback: themed(lit("#00000033"), lit("#00000080")), cssVar: "--palette-dim" },
 		sheet: { fallback: themed(lit("#ffffff"), lit("#262626")), cssVar: "--site-surface-start" },
 		"sheet-end": { fallback: themed(lit("#f7f7f7"), lit("#1f1f1f")), cssVar: "--site-surface-end" },
@@ -164,6 +164,7 @@ export const barkTokens = defineTokens({
 		on: same(hostColor("on")),
 		"on-glyph": same(hostColor("on-glyph")),
 		blocked: same(hostColor("blocked")),
+		"blocked-wash": same(alpha(ref("blocked"), 0.18)),
 		rule: same(hostColor("rule")),
 		focus: same(hostColor("focus")),
 		surface: same(hostColor("surface")),
@@ -199,6 +200,12 @@ export const barkTokens = defineTokens({
 		"error-ring": same(ref("palette.errorRed")),
 		white: same(ref("palette.white")),
 		black: same(ref("palette.black")),
+	},
+	material: {
+		floating: { kind: "glass", variant: "regular", fallback: "sheet" },
+		elevated: { kind: "glass", variant: "regular", fallback: "bg" },
+		menu: { kind: "glass", variant: "regular", fallback: hostColor("new-menu") },
+		preview: { kind: "glass", variant: "regular", fallback: lit("#1d1c1f") },
 	},
 	font: {
 		sans: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',

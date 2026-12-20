@@ -287,7 +287,7 @@ export const paletteItem = b.defineRecipe({
 	},
 })
 
-export const paletteBandRole = b.skin("palette.band", {
+export const paletteBandRole = b.role("palette.band", {
 	layout: "row",
 	align: "center",
 	gap: 10,
@@ -299,7 +299,7 @@ export const paletteBandRole = b.skin("palette.band", {
 	ruleTop: "line",
 })
 
-export const paletteHeaderRole = b.skin("palette.header", {
+export const paletteHeaderRole = b.role("palette.header", {
 	layout: "row",
 	align: "center",
 	gap: 6,
@@ -310,9 +310,9 @@ export const paletteHeaderRole = b.skin("palette.header", {
 	ruleBottom: "line",
 })
 
-export const paletteBandTextRole = b.skin("palette.bandText", { grow: true, shrink: true })
+export const paletteBandTextRole = b.role("palette.bandText", { grow: true, shrink: true })
 
-export const paletteBannerActionRole = b.skin(
+export const paletteBannerActionRole = b.role(
 	"palette.bannerAction",
 	{
 		layout: "row",
@@ -329,21 +329,21 @@ export const paletteBannerActionRole = b.skin(
 	{ hover: { backgroundOverlay: "fg-5" }, focusVisible: { focusRing: focusRing("muted", 2, 2) } },
 )
 
-export const formHeaderRole = b.skin("formSheet.header", {
+export const formHeaderRole = b.role("formSheet.header", {
 	layout: "row",
 	align: "center",
 	justify: "between",
 	gap: 12,
 })
 
-export const formFooterRole = b.skin("formSheet.footer", {
+export const formFooterRole = b.role("formSheet.footer", {
 	layout: "row",
 	align: "center",
 	gap: 8,
 	paddingTop: 2,
 })
 
-export const formStatusRole = b.skin("formSheet.status", {
+export const formStatusRole = b.role("formSheet.status", {
 	grow: true,
 	shrink: true,
 	fontSize: 11.5,

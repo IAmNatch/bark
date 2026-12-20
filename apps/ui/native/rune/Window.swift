@@ -212,6 +212,26 @@ public typealias RuneCapture =
 
 private let sidebarGlass = PanelGlass()
 
+private func panelGlass(_ id: Int32) -> PanelGlass? {
+  id == 0 ? sidebarGlass : surfaces[Int(id)]?.glass
+}
+
+@_cdecl("bark_underlay")
+public func acquireUnderlay(
+  _ id: Int32, _ key: UInt64, _ device: UnsafeRawPointer, _ width: UInt32, _ height: UInt32, _ srgb: Bool
+) -> UnsafeMutableRawPointer? {
+  let size = CGSize(width: CGFloat(width), height: CGFloat(height))
+  guard let gpu = Unmanaged<AnyObject>.fromOpaque(device).takeUnretainedValue() as? MTLDevice,
+    let texture = panelGlass(id)?.acquire(key: key, device: gpu, size: size, srgb: srgb)
+  else { return nil }
+  return Unmanaged.passRetained(texture as AnyObject).toOpaque()
+}
+
+@_cdecl("bark_underlay_encoded")
+public func underlayEncoded(_ id: Int32, _ buffer: UnsafeRawPointer) {
+  panelGlass(id)?.encoded = Unmanaged<AnyObject>.fromOpaque(buffer).takeUnretainedValue() as? MTLCommandBuffer
+}
+
 // Rune reports its presented rect in points, including the scale and offset during a transition.
 @_cdecl("bark_glass")
 public func presentGlass(

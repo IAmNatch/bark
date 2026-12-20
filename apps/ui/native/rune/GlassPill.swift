@@ -79,7 +79,41 @@ final class PanelGlass {
       && !workspace.accessibilityDisplayShouldIncreaseContrast
   }
 
+  // Most panels have nothing behind them in Rune. Only allocate a second
+  // drawable when this panel covers earlier paint in the same document.
+  private final class Underlay: NSView {
+    let metal = CAMetalLayer()
+    var next: CAMetalDrawable?
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func isAccessibilityElement() -> Bool { false }
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      autoresizingMask = [.width, .height]
+      metal.isOpaque = false
+      metal.presentsWithTransaction = true
+      layer = metal
+      wantsLayer = true
+    }
+    required init?(coder: NSCoder) { nil }
+  }
+
+  private var underlays: [UInt64: Underlay] = [:]
+  var encoded: MTLCommandBuffer?
   private var views: [UInt64: NSView] = [:]
+
+  func acquire(key: UInt64, device: MTLDevice, size: CGSize, srgb: Bool) -> MTLTexture? {
+    let view = underlays[key] ?? Underlay(frame: .zero)
+    let layer = view.metal
+    if layer.device !== device { layer.device = device }
+    let format: MTLPixelFormat = srgb ? .bgra8Unorm_srgb : .bgra8Unorm
+    if layer.pixelFormat != format { layer.pixelFormat = format }
+    if layer.drawableSize != size { layer.drawableSize = size }
+    view.next = layer.nextDrawable()
+    guard let texture = view.next?.texture else { return nil }
+    underlays[key] = view
+    return texture
+  }
   var visible: Bool { !views.isEmpty }
 
   func show(
@@ -87,6 +121,7 @@ final class PanelGlass {
   ) {
     guard #available(macOS 26.0, *) else { return }
     guard !frame.isEmpty else {
+      underlays.removeValue(forKey: key)?.removeFromSuperview()
       views.removeValue(forKey: key)?.removeFromSuperview()
       return
     }
@@ -103,6 +138,21 @@ final class PanelGlass {
       // Between the window's vibrancy (-1) and winit's Metal layer (0).
       if shell { glass.layer?.zPosition = -0.5 }
       views[key] = glass
+    }
+    if let view = underlays[key], let drawable = view.next {
+      if view.superview == nil {
+        view.frame = parent.bounds
+        parent.addSubview(view, positioned: .below, relativeTo: glass)
+        if shell { view.layer?.zPosition = -0.75 }
+      }
+      // Rune has submitted both passes. As with the main drawable, wait only
+      // for scheduling, then include this presentation in the same transaction.
+      encoded?.waitUntilScheduled()
+      encoded = nil
+      drawable.present()
+      view.next = nil
+    } else {
+      underlays.removeValue(forKey: key)?.removeFromSuperview()
     }
     if glass.frame != box { glass.frame = box }
     if glass.cornerRadius != radius { glass.cornerRadius = radius }

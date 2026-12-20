@@ -76,10 +76,7 @@ export function littleMoveStyle(
 		// The view is the card: the shell fits it to the menu's rows.
 		Object.assign(
 			a,
-			nativeStyle(
-				{ width, height, background: "sheet", radius: 12, ring: "line", shadow: "site" },
-				false,
-			),
+			nativeStyle({ width, height, radius: 12, ring: "line" }, false),
 			resolveRole("menu.panel"),
 			{ panel: "1", gap: "0" },
 		)

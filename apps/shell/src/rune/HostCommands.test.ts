@@ -1,4 +1,4 @@
-import { usesGlassCapsule } from "@bark/ui/rune/BarkDesign"
+import { capsuleMaterial } from "@bark/ui/rune/BarkDesign"
 import { execFileSync } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -48,10 +48,10 @@ it("carries Tessera’s glass capsules to AppKit and leaves dismissal commands p
 	const toast = { op: "toast", id: 1, overlay: 2 } as const
 	const preview = { op: "linkPreview", id: 1 } as const
 	for (const command of [
-		{ ...toast, glass: usesGlassCapsule("bark.toastPill") },
-		{ ...preview, glass: usesGlassCapsule("bark.linkCapsule") },
+		{ ...toast, material: capsuleMaterial("bark.toastPill") },
+		{ ...preview, material: capsuleMaterial("bark.linkCapsule") },
 	]) {
-		expect(JSON.parse(encodeHostCommand(command)!)).toMatchObject({ glass: true })
+		expect(JSON.parse(encodeHostCommand(command)!)).toMatchObject({ material: "glass" })
 	}
 	expect(JSON.parse(encodeHostCommand(toast)!)).toEqual(toast)
 	expect(JSON.parse(encodeHostCommand(preview)!)).toEqual(preview)

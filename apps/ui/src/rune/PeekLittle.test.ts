@@ -148,7 +148,7 @@ it("draws a Little Arc's Open in menu as Arc's card: 46 tall rows with a 26 tile
 		await waitFor(() => expect(doc.find("little-move-row")).toBeDefined())
 		const drawn = (name: string) => projected(patches).get(doc.find(name)!)!.attrs
 		expect(drawn("little-move")).toMatchObject({
-			glass: "panel",
+			material: "glass",
 			width: String(LITTLE_MOVE_MENU_WIDTH),
 			radius: "12",
 		})

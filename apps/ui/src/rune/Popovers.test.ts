@@ -66,13 +66,14 @@ it("lets the site controls be as tall as their sections, scrolling them in a sho
 			top: "84",
 			width: "304",
 			maxHeight: "804",
-			glass: "panel",
-			fill: "sheet",
+			material: "glass",
+			materialToken: "floating",
+			materialFallback: "sheet",
 			fillEnd: "sheet-end",
 			shadow: "site",
 		})
 		const glass = [...items.values()].filter(
-			({ attrs }) => attrs.hidden === undefined && attrs.glass !== undefined,
+			({ attrs }) => attrs.hidden === undefined && attrs.material !== undefined,
 		)
 		expect(glass.map((item) => item.id)).toEqual([doc.find("site-popover")])
 		expect(items.get(doc.find("site-scroll")!)!.attrs).toMatchObject({ scroll: "1", shrink: "1" })
@@ -178,7 +179,7 @@ it("draws a prompt with no arrow when its address is in the hidden sidebar", asy
 		const arrow = doc.find("site-arrow")!
 		expect(projected(patches).get(arrow)!.attrs.hidden).toBeUndefined()
 		expect(attrs("prompt-popover").width).toBe("320")
-		expect(attrs("prompt-popover")).not.toHaveProperty("glass")
+		expect(attrs("prompt-popover")).not.toHaveProperty("material")
 		// The paragraphs keep the browser's margins: each block 14 under the last, the answers 16.
 		const items = [...projected(patches).values()]
 		const texts = items.filter((item) => item.attrs.part === "ts-text")
@@ -216,7 +217,7 @@ it("scrolls a long menu to the row the arrow keys reach", async () => {
 		await waitFor(() => expect(doc.find("Page 59")).toBeDefined())
 		const menu = projected(patches).get(doc.find("bark-menu")!)!.attrs
 		// Taller than the window, it is cut 8 short of the foot and scrolls.
-		expect(menu).toMatchObject({ glass: "panel", top: "8", maxHeight: "884", scroll: "1" })
+		expect(menu).toMatchObject({ material: "glass", top: "8", maxHeight: "884", scroll: "1" })
 		doc.input({ id: 0, kind: "keydown", value: "ArrowUp" })
 		await waitFor(() =>
 			expect(controls.map((line) => JSON.parse(line))).toContainEqual(
@@ -242,8 +243,10 @@ it("sets the find bar 16 into its fitted view, with a field as tall as the bar",
 			top: "16",
 			width: "340",
 			height: "44",
-			glass: "capsule",
-			fill: "sheet",
+			material: "glass",
+			radius: "9999",
+			materialToken: "floating",
+			materialFallback: "sheet",
 			shadow: "bar",
 		})
 		const field = [...items.values()].find(

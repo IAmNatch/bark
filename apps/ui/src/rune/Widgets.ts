@@ -158,7 +158,7 @@ function tessera(tag: string, a: Readonly<Attrs>, bar: boolean, inRow: boolean):
 	const on = (name: string) => a[name] === "true"
 	const kids: Kid[] = []
 	const activeFlags = (...names: ReadonlyArray<string>) => names.filter((name) => on(name))
-	const ink = (token: string) => resolveWidgetColor(token, bar)
+	const ink = (token: Parameters<typeof resolveWidgetColor>[0]) => resolveWidgetColor(token, bar)
 
 	// Drawn only from the regular size class, which no widget frame reaches.
 	if (on("regularOnly")) return { tag: "div", attrs: { hidden: "1" }, kids, wraps: true }

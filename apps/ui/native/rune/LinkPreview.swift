@@ -49,7 +49,7 @@ final class LinkPreviewSurface: NSView {
       return (text, key == "emphasis")
     }
     shade = Self.color(fill)
-    bubble.configure(glass: cmd["glass"] as? Bool == true, dark: cmd["dark"] as? Bool == true)
+    bubble.configure(glass: cmd["material"] as? String == "glass", dark: cmd["dark"] as? Bool == true)
     page = NSRect(x: x, y: y, width: width, height: height)
     isHidden = parts.isEmpty
     paint()

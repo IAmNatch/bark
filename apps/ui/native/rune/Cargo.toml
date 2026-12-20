@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 # Settings uses the native player. Keep its dependency independent of the offscreen tools.
-tessera-slice = { git = "https://github.com/MapleTechLabs/tessera", rev = "3c20717821c1bcec2d3808a815bc7ff1b1c22afd", optional = true }
+tessera-slice = { git = "https://github.com/MapleTechLabs/tessera", rev = "e63e301db852e9bf235a8add46bed8ddc7bf04b6", optional = true }
 base64 = "0.22"
 rune = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e", default-features = false, features = [
 	"accessibility",
@@ -38,6 +38,8 @@ bark-chromium = { path = "../../../shell/native/chromium", optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 # The adapter Rune gives its own window, for the surfaces Rune gives none (`src/reader.rs`).
 accesskit_macos = "0.27.2"
+objc2 = "0.6.5"
+objc2-metal = { version = "0.3.2", default-features = false, features = ["MTLTexture"] }
 
 [features]
 # Chromium pages are Bark's default. `--no-default-features` builds WebKit alone.

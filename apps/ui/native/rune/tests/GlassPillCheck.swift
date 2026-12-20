@@ -56,6 +56,16 @@ struct GlassPillCheck {
     show(NSRect(x: 320, y: 120, width: 248, height: 128), 1, key: 2)
     precondition(host.subviews.count == 3 && host.subviews[1] is NSGlassEffectView)
     precondition(host.subviews.first === glass && host.subviews.last === canvas)
+    if let device = MTLCreateSystemDefaultDevice() {
+      let texture = panel.acquire(key: 2, device: device, size: host.bounds.size, srgb: false)
+      precondition(texture?.width == 800 && texture?.height == 600 && texture?.pixelFormat == .bgra8Unorm)
+      show(NSRect(x: 320, y: 120, width: 248, height: 128), 0.4, key: 2)
+      precondition(host.subviews.count == 4 && host.subviews.first === glass && host.subviews.last === canvas)
+      let underlay = host.subviews[1]
+      precondition(underlay.layer is CAMetalLayer && underlay.hitTest(.zero) == nil)
+      precondition(host.subviews[2] is NSGlassEffectView && host.subviews[2].alphaValue == 0.4)
+      precondition(underlay.alphaValue == 1 && glass.alphaValue == 1)
+    }
     show(.zero, 0, key: 2)
     precondition(panel.visible && host.subviews == [glass, canvas])
     show(.zero, 0)

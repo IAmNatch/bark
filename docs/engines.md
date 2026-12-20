@@ -274,10 +274,13 @@ through, announce their text to assistive technology and respect Reduce Motion.
 On macOS 26 and later, toasts, the zoom readout and [link previews](../apps/ui/native/rune/LinkPreview.swift)
 share a [Liquid Glass pill](../apps/ui/native/rune/GlassPill.swift). The
 [Tessera extension recipes](../apps/ui/src/rune/sheets/Extensions.ts) and
-[popover recipes](../apps/ui/src/rune/sheets/Popovers.ts) select a panel or capsule with
-`host.rune.glass`. AppKit draws the material, edge and shadow. Rune leaves the background clear
-and reports the drawn bounds and opacity each frame so the glass moves with the controls.
-The command palette retains its outside-click target without darkening the glass. The Find bar
+[panel styles](../apps/ui/src/rune/sheets/Materials.ts) select semantic materials.
+Tessera's Rune binding sends the variant and themed fallback alongside the shape.
+[The compositor](../apps/ui/native/rune/src/material.rs) places earlier content, such as the
+palette scrim or a parent menu, on a Metal layer behind the native material. It splits the
+drawing order at whole layer boundaries so opacity and clipping stay with each group.
+Rune supplies the presented bounds, radius and opacity through the end of the exit animation.
+AppKit draws the material, edge and shadow. The Find bar
 follows the capsule shape. Site Controls opens just below its button, with a trailing column for
 permission states. The floating sidebar shows the window backdrop because Bark cuts the page away
 under it. The address field keeps its themed background in both sidebar layouts. Downloads, the

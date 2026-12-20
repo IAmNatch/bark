@@ -527,6 +527,8 @@ dependencies = [
  "bark-desktop",
  "base64 0.22.1",
  "image",
+ "objc2 0.6.5",
+ "objc2-metal 0.3.2",
  "raw-window-handle",
  "rune",
  "rune-kit",
@@ -3857,7 +3859,7 @@ dependencies = [
 [[package]]
 name = "tessera-slice"
 version = "0.1.0"
-source = "git+https://github.com/MapleTechLabs/tessera?rev=3c20717821c1bcec2d3808a815bc7ff1b1c22afd#3c20717821c1bcec2d3808a815bc7ff1b1c22afd"
+source = "git+https://github.com/MapleTechLabs/tessera?rev=e63e301db852e9bf235a8add46bed8ddc7bf04b6#e63e301db852e9bf235a8add46bed8ddc7bf04b6"
 dependencies = [
  "serde",
  "serde_json",

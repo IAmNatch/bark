@@ -14,6 +14,8 @@ mod images;
 mod input;
 mod intro;
 mod layout;
+#[cfg(target_os = "macos")]
+mod material;
 mod metal;
 mod motion;
 mod paint;
