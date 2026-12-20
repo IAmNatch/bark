@@ -4,7 +4,7 @@
  * transparent view while `BrowserState.overlay` is `Palette` (`apps/shell/src/browser.ts`), so all it
  * draws is a dim backdrop and the panel. Whatever it sends the shell closes it.
  *
- * It is a Tessera screen (`UI.core`): a top-placed sheet with no chrome holding a bare search field over a
+ * It is a Tessera screen (`barkScreen`): a top-placed sheet with no chrome holding a bare search field over a
  * listbox of sections, which Bark draws natively (`tessera/`) and any other Tessera host can draw too. The
  * browser's own pieces, a glyph, a favicon and a mod's frame, are extensions (`tessera/extensions.ts`).
  * The field takes the keys that move the row and pick it; the pointer moves the same row.
@@ -40,8 +40,9 @@ import {
 } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { Legacy as UI, TesseraCommand, TextField } from "@mapletechlabs/tessera/ui"
+import { UI, TesseraCommand, TextField } from "@mapletechlabs/tessera/ui"
 import { Clock, Effect, Layer, Match, Result, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import type { Glyph as GlyphName } from "./Icon.ts"
 import { isMac, shortcutText } from "./keys.ts"
 import { selectionStep } from "./palette-keys.ts"
@@ -127,7 +128,7 @@ const PaletteModel = Schema.Struct({
 })
 type PaletteModel = typeof PaletteModel.Type
 
-const PaletteDef = UI.core({ name: "Palette", model: PaletteModel, message: PaletteMessage })
+const PaletteDef = barkScreen({ name: "Palette", model: PaletteModel, message: PaletteMessage })
 
 type H = Component.Helper<typeof PaletteDef>
 

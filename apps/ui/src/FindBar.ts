@@ -14,8 +14,9 @@
 import { BrowserState, hasOverlay, type Overlay, ShellCommand } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { TesseraCommand, TextField } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { findCount } from "./find-text.ts"
 import { closeOverlay, FIND_EXIT_MS, finishExit, silent, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
@@ -41,7 +42,7 @@ const FindBarModel = Schema.Struct({
 })
 type FindBarModel = typeof FindBarModel.Type
 
-const FindBarDef = UI.core({ name: "FindBar", model: FindBarModel, message: FindBarMessage })
+const FindBarDef = barkScreen({ name: "FindBar", model: FindBarModel, message: FindBarMessage })
 
 const FindField = Renderer.ref("FindBar.query")
 

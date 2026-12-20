@@ -3,15 +3,16 @@
  * (`shortcut-list.ts`) with the user's keys, and a field to search them by name or by their keys spelled out
  * ("command e" finds ⌘E). Escape, ⌘/ again or a press outside closes it. Settings ▸ Shortcuts changes them.
  *
- * It is a Tessera screen (`UI.core`), drawn in the overlay's view while `BrowserState.overlay` is `Shortcuts`:
+ * It is a Tessera screen (`barkScreen`), drawn in the overlay's view while `BrowserState.overlay` is `Shortcuts`:
  * a sheet like the command palette's, its search field over sections of shortcut rows. It fades away as the
  * palette does.
  */
 import { BrowserState, hasOverlay } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { displayKeys, isMac } from "./keys.ts"
 import { SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -42,7 +43,7 @@ const ShortcutsModel = Schema.Struct({
 })
 type ShortcutsModel = typeof ShortcutsModel.Type
 
-const ShortcutsDef = UI.core({ name: "Shortcuts", model: ShortcutsModel, message: ShortcutsMessage })
+const ShortcutsDef = barkScreen({ name: "Shortcuts", model: ShortcutsModel, message: ShortcutsMessage })
 
 type H = Component.Helper<typeof ShortcutsDef>
 

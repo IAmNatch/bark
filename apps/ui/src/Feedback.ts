@@ -5,7 +5,7 @@
  * Bark runs on, each ticked until the user unticks it; an idea is a title and what it would let you do.
  * What is typed for one kind stays when switching to the other and back.
  *
- * It is a Tessera screen (`UI.core`), drawn in the overlay's view while `BrowserState.overlay` is `Feedback`:
+ * It is a Tessera screen (`barkScreen`), drawn in the overlay's view while `BrowserState.overlay` is `Feedback`:
  * a narrow top-placed sheet holding the kind picker, controlled title and details fields, attachment
  * checkboxes and the send footer. It fades away as the palette does. While it sends it keeps its fields and
  * says so; a send that did not go leaves everything as it was, to try again. ⌘↩ sends, Escape or a press
@@ -21,8 +21,9 @@ import {
 } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Match, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { isMac } from "./keys.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -61,7 +62,7 @@ const FeedbackModel = Schema.Struct({
 })
 type FeedbackModel = typeof FeedbackModel.Type
 
-const FeedbackDef = UI.core({ name: "Feedback", model: FeedbackModel, message: FeedbackMessage })
+const FeedbackDef = barkScreen({ name: "Feedback", model: FeedbackModel, message: FeedbackMessage })
 
 const TitleInput = Renderer.ref("Feedback.title")
 

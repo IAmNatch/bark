@@ -10,8 +10,9 @@
 import { BrowserState, hasOverlay, ShellCommand, type Tab, type TabId } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { finishExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -29,7 +30,7 @@ const TabSwitcherMessage = UiSchema.TaggedEnum({
 const TabSwitcherModel = Schema.Struct({ browser: Schema.NullOr(BrowserState) })
 type TabSwitcherModel = typeof TabSwitcherModel.Type
 
-const TabSwitcherDef = UI.core({
+const TabSwitcherDef = barkScreen({
 	name: "TabSwitcher",
 	model: TabSwitcherModel,
 	message: TabSwitcherMessage,

@@ -1,9 +1,9 @@
 /**
  * Tessera extensions for Bark's overlay menus, split drop target, Little Arc window and move menu.
- * Each extension keeps its native Rune classes and ARIA semantics while its owning screen is `UI.core`.
+ * Each extension keeps its native Rune classes and ARIA semantics while its owning screen is `barkScreen`.
  */
 import type { View } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { NativeClass, nativeAttributes } from "../native-contract.ts"

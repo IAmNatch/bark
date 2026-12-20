@@ -15,7 +15,6 @@
 import { BrowserState, hasOverlay, type MenuEntry, type OpenMenu, ShellCommand } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Match, Schema, Stream } from "effect"
 import {
 	columnHeight,
@@ -30,6 +29,7 @@ import {
 	pressKey,
 	typeAhead,
 } from "./menu-nav.ts"
+import { barkScreen } from "./tessera/screen.ts"
 import { finishExit, MENU_EXIT_MS, waitForExit, WaitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -60,7 +60,7 @@ const MenuModel = Schema.Struct({
 })
 type MenuModel = typeof MenuModel.Type
 
-const MenuDef = UI.core({ name: "Menu", model: MenuModel, message: MenuMessage })
+const MenuDef = barkScreen({ name: "Menu", model: MenuModel, message: MenuMessage })
 
 const menuOf = (browser: BrowserState | null): OpenMenu | null => browser?.menu ?? null
 

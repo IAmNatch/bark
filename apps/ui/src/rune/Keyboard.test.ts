@@ -29,6 +29,13 @@ it("shows the tab switcher's recent tabs while ⌃ is held and goes to the card 
 			memory.emit({ _tag: "ControlReleased", id: win.id })
 			yield* waitForPatch(() => expect(browser.activeTabId()).toBe(ids[1]))
 			yield* waitForPatch(() => expect(browser.state().overlay).toBeNull())
+			yield* waitForPatch(() =>
+				expect(
+					[...overlay.nodes.values()].some(
+						(n) => n.attrs.role === "option" && n.attrs.label === "linear.app",
+					),
+				).toBe(false),
+			)
 			capture("tab-switcher-done")
 		}),
 	))

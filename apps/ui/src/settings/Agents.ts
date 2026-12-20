@@ -1,8 +1,8 @@
 /** Settings ▸ Agents: whether agents may control Bark, who is connected, and the command line tool. */
 import { ActionId, BrowserState, ShellCommand } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
+import { barkScreen } from "../tessera/screen.ts"
 import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { TsActionButton, TsGroup, TsPage, TsRow, TsSwitch } from "./ts-parts.ts"
@@ -22,7 +22,7 @@ const clientsText = (clients: number) =>
 			? "1 agent is connected."
 			: `${clients} agents are connected.`
 
-export const AgentsSettings = UI.core({
+export const AgentsSettings = barkScreen({
 	name: "AgentsSettings",
 	props: BrowserState,
 	model: Schema.Struct({}),

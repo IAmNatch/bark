@@ -12,8 +12,9 @@
 import { BrowserState, hasOverlay, Peek as PeekPage, ShellCommand } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { closeOverlay, finishExit, PEEK_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -36,7 +37,7 @@ const PeekModel = Schema.Struct({
 	leaving: Schema.NullOr(PeekPage),
 })
 
-const PeekDef = UI.core({ name: "Peek", model: PeekModel, message: PeekMessage })
+const PeekDef = barkScreen({ name: "Peek", model: PeekModel, message: PeekMessage })
 
 type H = Component.Helper<typeof PeekDef>
 

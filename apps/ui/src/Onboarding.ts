@@ -17,6 +17,7 @@
  * Return is the step's main button wherever the keyboard is, as it is in the sheet. A step leaves before
  * the next one shows, and when the last one has, this tells the intro, which opens the window.
  */
+import { barkScreen } from "./tessera/screen.ts"
 import { isMac } from "./keys.ts"
 import {
 	type ArcItem,
@@ -31,7 +32,6 @@ import {
 } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Effect, Layer, Match, Schema, Stream } from "effect"
 import {
 	doneTitleOf,
@@ -132,7 +132,7 @@ const OnboardingModel = Schema.Struct({
 })
 type OnboardingModel = typeof OnboardingModel.Type
 
-const OnboardingDef = UI.core({
+const OnboardingDef = barkScreen({
 	name: "Onboarding",
 	model: OnboardingModel,
 	message: OnboardingMessage,

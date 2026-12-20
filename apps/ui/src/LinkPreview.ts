@@ -9,8 +9,8 @@
  */
 import { BrowserState, linkPreviewFill, linkPreviewWords } from "@bark/protocol"
 import { Subscription, UiSchema } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { LinkCapsule } from "./tessera/extensions.ts"
 import { blendedColors, shownTheme } from "./theme.ts"
@@ -19,7 +19,7 @@ const LinkPreviewMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
 })
 
-const LinkPreviewDef = UI.core({
+const LinkPreviewDef = barkScreen({
 	name: "LinkPreview",
 	model: Schema.Struct({ browser: Schema.NullOr(BrowserState) }),
 	message: LinkPreviewMessage,

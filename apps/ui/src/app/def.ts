@@ -2,6 +2,7 @@
  * The browser UI's root component as its parts see it (`App.ts`): its messages, its Model, its definition
  * and the `h` its views take, and the elements its Commands find by ref.
  */
+import { barkScreen } from "../tessera/screen.ts"
 import { SidebarResize } from "../sidebar-resize.ts"
 import {
 	AppMenu,
@@ -18,7 +19,6 @@ import {
 	WindowButton,
 } from "@bark/protocol"
 import { Component, Renderer, UiSchema } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { Dragged, DropSlot, DropTarget } from "../pinned.ts"
 
@@ -271,7 +271,7 @@ export const AppModel = Schema.Struct({
 
 export type AppModel = typeof AppModel.Type
 
-export const AppDef = UI.core({ name: "App", model: AppModel, message: AppMessage })
+export const AppDef = barkScreen({ name: "App", model: AppModel, message: AppMessage })
 
 export type H = Component.Helper<typeof AppDef>
 

@@ -1,9 +1,9 @@
 /**
  * Tessera extensions for Bark's Theme Editor (`ThemeEditor.ts`) and Site Controls (`SiteControls.ts`).
  * Each extension renders its native Rune surface (`te-*`, `site-*`, `boost-*`) with full ARIA and
- * pointer/input semantics while its screen is `UI.core`.
+ * pointer/input semantics while its screen is `barkScreen`.
  */
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { NativeClass } from "../native-contract.ts"

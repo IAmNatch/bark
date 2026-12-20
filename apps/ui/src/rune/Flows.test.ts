@@ -64,6 +64,9 @@ it("switches presets, edits a custom theme and restores its colors after switchi
 			yield* control("Edit Theme: " + custom.name)
 			const dark = yield* control("Dark")
 			expect(overlay.nodes.get(dark)?.attrs.class?.split(" ")).toContain("selected")
+			yield* waitForPatch(() =>
+				expect([...shell.nodes.values()].some((n) => n.attrs.scheme === "dark")).toBe(true),
+			)
 			capture("custom-theme")
 			yield* click("Delete " + custom.name)
 			yield* waitForPatch(() => expect(browser.state().themeId).toBe(DEFAULT_THEME_ID))
@@ -211,7 +214,7 @@ it("turns off darkening sites in Dark appearance from Settings, and on again", (
 
 it("counts what a Chromium page blocked in Site Controls, pauses blocking there, and shows it in Privacy", () =>
 	runeFlow(
-		({ browser, chromium, action, click, control, overlay, capture }) =>
+		({ browser, chromium, action, click, control, overlay, shell, capture }) =>
 			Effect.gen(function* () {
 				const id = browser.openTab("https://news.example/story", true, "Today")
 				yield* waitForPatch(() =>
@@ -227,6 +230,11 @@ it("counts what a Chromium page blocked in Site Controls, pauses blocking there,
 						expect([...overlay.nodes.values()].map((node) => node.text)).toContain(text),
 					)
 				yield* shows("3 blocked")
+				yield* waitForPatch(() =>
+					expect(
+						[...shell.nodes.values()].find((n) => n.attrs.label === "Site Controls")?.attrs.aria,
+					).toContain("expanded"),
+				)
 				capture("site-blocking-counted")
 				yield* click("Block trackers on this site")
 				yield* shows("Paused on this site")

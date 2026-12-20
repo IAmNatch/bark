@@ -10,8 +10,8 @@ import {
 	UpdateStatus,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
+import { barkScreen } from "../tessera/screen.ts"
 import { isMac, shortcutText } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { BarkMark } from "../tessera/extensions.ts"
@@ -35,7 +35,7 @@ export const updateText = (update: UpdateState): string =>
 		Failed: ({ message }) => message,
 	})
 
-export const AboutSettings = UI.core({
+export const AboutSettings = barkScreen({
 	name: "AboutSettings",
 	props: BrowserState,
 	model: Schema.Struct({}),

@@ -7,8 +7,9 @@
 import { BrowserState, hasOverlay, SettingsSection, supports } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { type IconName, type TabTint, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { type IconName, type TabTint, UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Match, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { closeOverlay, finishExit, PALETTE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
@@ -81,7 +82,7 @@ const SettingsModel = Schema.Struct({
 })
 type SettingsModel = typeof SettingsModel.Type
 
-const SettingsDef = UI.core({ name: "Settings", model: SettingsModel, message: SettingsMessage })
+const SettingsDef = barkScreen({ name: "Settings", model: SettingsModel, message: SettingsMessage })
 
 type H = Component.Helper<typeof SettingsDef>
 

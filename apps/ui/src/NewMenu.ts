@@ -20,8 +20,8 @@ import {
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import type { Glyph } from "./Icon.ts"
 import { isMac, shortcutKeys } from "./keys.ts"
 import { closeOverlay, finishExit, NEW_MENU_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
@@ -68,7 +68,7 @@ const NewMenuModel = Schema.Struct({
 })
 type NewMenuModel = typeof NewMenuModel.Type
 
-const NewMenuDef = UI.core({ name: "NewMenu", model: NewMenuModel, message: NewMenuMessage })
+const NewMenuDef = barkScreen({ name: "NewMenu", model: NewMenuModel, message: NewMenuMessage })
 
 /** The plus the menu stands over, while it is open, which is all that says it is. */
 const anchorOf = (browser: BrowserState | null): Rect | null =>

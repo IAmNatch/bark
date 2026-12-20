@@ -6,8 +6,8 @@
  * tab into Split View, and a toast at the page's foot. Each draws itself only while it is the one that is open, so the page under them
  * shows through everywhere else.
  */
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { ArcImport } from "./ArcImport.ts"
 import { Archive } from "./Archive.ts"
 import { BrowsingHistory } from "./BrowsingHistory.ts"
@@ -34,7 +34,7 @@ import { ThemeEditor } from "./ThemeEditor.ts"
 import { LinkPreview } from "./LinkPreview.ts"
 import { Toast } from "./Toast.ts"
 
-export const Overlay = UI.core({
+export const Overlay = barkScreen({
 	name: "Overlay",
 	props: Schema.Struct({ nativeToasts: Schema.optional(Schema.Boolean) }),
 	model: Schema.Struct({}),

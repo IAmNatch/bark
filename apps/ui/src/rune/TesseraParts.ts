@@ -1,11 +1,11 @@
 /** Read the explicit Tessera host bindings used by both Settings and command surfaces. */
 import type { Node } from "./Host.ts"
 
-/** The Tessera tag `n` is (`ts:sheet` is `sheet`), if it is the outer node of one. */
+/** The control recipe on an outer node, for example `sheet`. */
 export const tag = (n: Node | undefined) => n?.attrs.get("data-ts")
-/** The part of a Tessera tag `n` is (a field's `input`, a row's `title`). */
+/** The part of a Tessera control `n` is (a field's `input`, a row's `title`). */
 export const part = (n: Node | undefined) => n?.attrs.get("data-ts-part")
-/** Whether `n` is a part of a Tessera tag `owner` (or of a part of it, `via`). */
+/** Whether `n` is a part of a Tessera control `owner` (or of a part of it, `via`). */
 export const partOf = (n: Node | undefined, name: string, owner: string, via?: string) => {
 	if (!n || part(n) !== name) return false
 	const up = n.parent
