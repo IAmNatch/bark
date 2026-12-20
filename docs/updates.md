@@ -19,6 +19,9 @@ release that keeps it tells a Bark that was already installed it was updated.
 went: checking, downloading, up to date (with the version running), or what went wrong. A quiet check that
 fails says nothing and tries again later.
 
+**Settings → About → Bark online** opens the [website](https://barkbrowser.com) or
+[GitHub repository](https://github.com/Makisuo/bark) in a Little Arc, even after the update card is gone.
+
 ## Beta updates
 
 **Settings → About → Beta updates** lets you try new features early. Beta versions can be less reliable.

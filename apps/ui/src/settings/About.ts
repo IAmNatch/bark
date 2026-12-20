@@ -20,6 +20,7 @@ import { settingsStyles } from "../design/index.ts"
 
 const AboutMessage = UiSchema.TaggedEnum({
 	ClickedAction: { id: ActionId },
+	ClickedLink: { site: Schema.Literals(["Website", "GitHub"]) },
 	ClickedBetaUpdates: { enabled: Schema.Boolean },
 })
 
@@ -46,6 +47,17 @@ export const AboutSettings = barkScreen({
 		init: () => ({}),
 		update: {
 			ClickedAction: ($, { id }) => $.run(runAction(id)),
+			ClickedLink: ($, { site }) =>
+				$.run(
+					send(
+						ShellCommand.cases.OpenLittleArc.make({
+							input:
+								site === "Website"
+									? "https://barkbrowser.com"
+									: "https://github.com/Makisuo/bark",
+						}),
+					),
+				),
 			ClickedBetaUpdates: ($, { enabled }) =>
 				$.run(send(ShellCommand.cases.SetBetaUpdates.make({ enabled }))),
 		},
@@ -103,6 +115,19 @@ export const AboutSettings = barkScreen({
 						),
 					]),
 				TsGroup(h, "Help", [
+					TsRow(
+						h,
+						"Bark online",
+						"Visit barkbrowser.com or browse the source code.",
+						h.button
+							.variant("secondary")
+							.label("Website")
+							.on("press", AboutMessage.ClickedLink({ site: "Website" })),
+						h.button
+							.variant("secondary")
+							.label("GitHub")
+							.on("press", AboutMessage.ClickedLink({ site: "GitHub" })),
+					),
 					TsRow(
 						h,
 						"Keyboard shortcuts",

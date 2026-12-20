@@ -9,6 +9,20 @@ import { testBrowser } from "./test-shell.ts"
 
 const button = (name: string) => HtmlLocator.role("button", { name })
 
+it("opens the Bark website and GitHub repository from About", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state({ ...testBrowser, overlay: { _tag: "Settings", section: "About" } })
+			yield* play.click(button("Website"))
+			yield* play.click(button("GitHub"))
+			expect(shell.sent).toEqual([
+				{ _tag: "OpenLittleArc", input: "https://barkbrowser.com" },
+				{ _tag: "OpenLittleArc", input: "https://github.com/Makisuo/bark" },
+			])
+		}),
+	))
+
 it("opts into and out of beta updates from About", () =>
 	run(
 		Effect.gen(function* () {
