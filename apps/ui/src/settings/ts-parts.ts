@@ -15,6 +15,7 @@ import { type IconName, UI } from "@mapletechlabs/tessera/ui"
 import { shortcutText } from "../keys.ts"
 import type { BarkControl } from "../tessera/screen.ts"
 import { capsOf } from "../tessera/parts.ts"
+import { barkThemes, settingsStyles } from "../design/index.ts"
 
 export type SettingsH<M> = View.WithTags<M, unknown, UI.Subset<BarkControl>>
 
@@ -23,7 +24,7 @@ export const activeProfileOf = (browser: BrowserState): Profile | undefined =>
 
 /** The scrolling column a Settings page's groups sit in. */
 export const TsPage = <M>(h: SettingsH<M>) =>
-	h.scroll.styleSurface("settings").styleRole("settings.page").inset("page")
+	h.scroll.theme(barkThemes.settings).style(settingsStyles.page).inset("page")
 
 /** A titled (or untitled) Settings section with its bordered card of rows. */
 export const TsGroup = <M, R = never>(
@@ -32,7 +33,7 @@ export const TsGroup = <M, R = never>(
 	rows: ReadonlyArray<UI.NoTextInput<M, R>>,
 ) =>
 	h.section
-		.style("sidebar")
+		.appearance("sidebar")
 		.title(title ?? undefined)
 		.children(h.frame.surface("card").children(...rows))
 
@@ -44,7 +45,7 @@ export const TsRow = <M, R = never>(
 	...controls: ReadonlyArray<UI.NoTextInput<M, R>>
 ) =>
 	h.property
-		.style("justified")
+		.appearance("justified")
 		.label(label)
 		.description(detail ?? undefined)
 		.children(...controls)
@@ -59,7 +60,7 @@ export const TsSwitch = <M>(
 ) =>
 	h.toggle
 		.annotate(UI.Presentation, "adaptive")
-		.style("switch")
+		.appearance("switch")
 		.label(label)
 		.checked(on)
 		.disabled(disabled)
@@ -74,7 +75,7 @@ export const TsSegmented = <M, A extends string>(
 	message: (value: A) => M,
 ) =>
 	h.choiceGroup
-		.style("segmented")
+		.appearance("segmented")
 		.label(label)
 		.labelHidden()
 		.options(choices)

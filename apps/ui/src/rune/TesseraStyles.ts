@@ -1,14 +1,14 @@
 /**
- * The Tessera tags' looks on Rune, resolved declaratively from `BarkDesign.ts` by active Tessera
- * surface (`palette`, `formSheet`, `settings`), primitive (`data-ts`), part (`data-ts-part`),
- * semantic role (`data-ts-role`), and state (`data-*`).
+ * The Tessera controls' looks on Rune, resolved declaratively from `BarkDesign.ts` via
+ * scoped `.theme(...)` (`palette`, `formSheet`, `settings`), co-located `.style(...)`,
+ * primitive (`data-ts`), part (`data-ts-part`), and state (`data-*`).
  */
 import type { BrowserState } from "@bark/protocol"
-import type { State } from "@mapletechlabs/tessera/style"
-import { resolveForRune, resolveRole } from "./BarkDesign.ts"
+import type { AnyTheme, PrimitiveStateKey } from "@mapletechlabs/tessera/style"
+import { controlStyles, formSheetStyles, paletteStyles, panelStyles, resolveStyle } from "./BarkDesign.ts"
 import type { Node } from "./Host.ts"
-import { tag, part, partOf, option, ownerOf, roleOf } from "./TesseraParts.ts"
-import { panelFrame, rowTitleWidth } from "./sheets/Palette.ts"
+import { tag, part, partOf, option, ownerOf } from "./TesseraParts.ts"
+import { panelFrame, rowTitleWidth } from "../design/Palette.ts"
 import { tesseraSettingsStyle, tesseraSettingsText } from "./TesseraSettings.ts"
 
 type Attributes = Record<string, string>
@@ -48,61 +48,59 @@ export function tesseraStates(n: Node) {
 export function tesseraLayer(n: Node, a: Attributes) {
 	if (tag(n) !== "sheet") return false
 	if (!n.in("open")) a.hidden = "1"
-	if (n.in("leaving") && option(n, "style") !== "card") a.pictureExit = "1"
+	if (n.in("leaving") && option(n, "appearance") !== "card") a.pictureExit = "1"
 	return true
 }
 
 /** A text node's own needs: the completion keeps every space, each one typed holding its place. */
 export function tesseraText(n: Node, a: Attributes) {
-	const surface = n.style?.surface
-	if (surface === "settings") {
+	const themeName = n.style?.themeName
+	if (themeName === "settings") {
 		tesseraSettingsText(n, a)
 		return
 	}
-	if (surface !== "palette" && surface !== "formSheet") return
+	if (themeName !== "palette" && themeName !== "formSheet") return
 	const up = part(n.parent)
 	if (up === "typed" || up === "rest") a.pre = "1"
 	// What an empty list or callout alert banner says wraps, centred.
 	if (
 		up === "description" &&
 		(tag(n.parent?.parent) === "emptyState" ||
-			(tag(n.parent?.parent) === "banner" && option(n.parent?.parent, "style") !== "bar"))
+			(tag(n.parent?.parent) === "banner" && option(n.parent?.parent, "appearance") !== "bar"))
 	)
 		a.wrap = a.centerText = "1"
 	// An unpicked choice's words brighten under the pointer.
 	if (up === "choice" && option(n.parent, "selected") === undefined) a.hoverColor = "ink-text"
 }
 
-/** The looks of the Tessera tags on `palette`, `formSheet`, and `settings` surfaces. */
+/** The looks of the Tessera controls under `palette`, `formSheet`, and `settings` themes. */
 export function tesseraStyle(n: Node, a: Attributes, size: Size, state: BrowserState | null = null) {
-	const surface = n.style?.surface
-	if (surface === "settings") {
+	const theme = n.style?.theme
+	const themeName = n.style?.themeName
+	if (themeName === "settings") {
 		tesseraSettingsStyle(n, a, size, state)
 		return
 	}
-	if (surface !== "palette" && surface !== "formSheet") return
+	if (themeName !== "palette" && themeName !== "formSheet") return
 
+	const form = themeName === "formSheet"
 	const { width: w, height: h } = size
 	const t = tag(n)
-	const role = roleOf(n)
 
-	// Sheet backdrop & panel (dynamic viewport placement over declarative card recipe).
+	// Sheet backdrop & panel (dynamic viewport placement over declarative style).
 	if (partOf(n, "backdrop", "sheet")) {
-		Object.assign(
-			a,
-			resolveForRune({ target: "sheet", part: "backdrop", surface, role: roleOf(n.parent) }),
-		)
+		Object.assign(a, resolveStyle(paletteStyles.sheetBackdrop, { theme }))
 		return
 	}
 	if (partOf(n, "panel", "sheet")) {
-		panel(n, a, w, h, surface)
+		panel(n, a, w, h, form, theme)
 		return
 	}
 
-	// Semantic roles stamped on containers / actions (`palette.band`, `palette.header`, `palette.bannerAction`,
-	// `formSheet.header`, `formSheet.footer`, `formSheet.status`).
-	if (role !== undefined && t !== "text") {
-		Object.assign(a, resolveRole(role, { surface }))
+	// Explicit Tessera `.style(...)` attached directly on containers / actions (`paletteStyles.band`,
+	// `paletteStyles.header`, `paletteStyles.bannerAction`, `paletteStyles.formHeader`, etc.).
+	if (n.tsStyle !== undefined && t !== "text" && t !== "sheet") {
+		Object.assign(a, resolveStyle(n.tsStyle, { theme }))
 		return
 	}
 
@@ -117,58 +115,47 @@ export function tesseraStyle(n: Node, a: Attributes, size: Size, state: BrowserS
 			option(n.parent, "ts-slot") === "leading" &&
 			tag(n.parent?.parent) === "searchField")
 	) {
-		searchFieldPart(n, a, surface)
+		searchFieldPart(n, a, theme)
 		return
 	}
 
 	// List & scroll anchor.
 	if (t === "list") {
-		Object.assign(a, resolveForRune({ target: "list", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.list, { theme }))
 		// Its first child is where `scrollTo({ to: "start" })` goes: with no row after it, it is not drawn.
 		if (n.children.length <= 1) a.hidden = "1"
 		return
 	}
 	if (partOf(n, "start", "list")) {
-		Object.assign(a, resolveForRune({ target: "list", part: "start", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.listStart, { theme }))
 		return
 	}
 
 	// Section & headings.
 	if (t === "section") {
-		const style = option(n, "style") ?? "default"
+		const styleName = option(n, "appearance") ?? "default"
 		const subsequent =
-			style === "list" && n.parent?.children.find((child) => tag(child) === "section") !== n
+			styleName === "list" && n.parent?.children.find((child) => tag(child) === "section") !== n
 		Object.assign(
 			a,
-			resolveForRune({
-				target: "section",
-				surface,
-				options: { style },
-				flags: subsequent ? ["subsequent"] : undefined,
-			}),
+			resolveStyle(paletteStyles.section({ subsequent: subsequent || undefined }), { theme }),
 		)
 		return
 	}
 	if (partOf(n, "title", "section")) {
-		Object.assign(
-			a,
-			resolveForRune({
-				target: "section",
-				part: "title",
-				surface,
-				options: { style: option(n.parent, "style") ?? "default" },
-			}),
-		)
+		const raw = option(n.parent, "appearance")
+		const styleName = raw === "eyebrow" || raw === "list" ? raw : "default"
+		Object.assign(a, resolveStyle(paletteStyles.sectionTitle({ style: styleName }), { theme }))
 		return
 	}
 	if (partOf(n, "content", "section")) {
-		Object.assign(a, resolveForRune({ target: "section", part: "content", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.sectionContent, { theme }))
 		return
 	}
 
 	// List item & its row parts (control, title, detail, trailing, actions, shortcut, kbd, glyphs).
 	if (t === "item") {
-		Object.assign(a, resolveForRune({ target: "item", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.item, { theme }))
 		return
 	}
 	if (
@@ -177,7 +164,7 @@ export function tesseraStyle(n: Node, a: Attributes, size: Size, state: BrowserS
 		part(n.parent?.parent) === "control" ||
 		(n.has("icon") && tag(n.parent) === "button" && option(n.parent?.parent, "ts-slot") === "actions")
 	) {
-		rowPart(n, a, w, surface)
+		rowPart(n, a, w, theme)
 		return
 	}
 
@@ -188,52 +175,47 @@ export function tesseraStyle(n: Node, a: Attributes, size: Size, state: BrowserS
 		part(n.parent) === "choices" ||
 		part(n.parent) === "choice"
 	) {
-		choicePart(n, a, surface)
+		choicePart(n, a, theme)
 		return
 	}
 
-	// TextField & TextArea (History band fields vs Feedback form fields via `surface`).
+	// TextField & TextArea (History band fields vs Feedback form fields via `formSheet` theme).
 	if (t === "textField") {
-		Object.assign(a, resolveForRune({ target: "textField", surface }))
+		Object.assign(a, resolveStyle(form ? formSheetStyles.textField : controlStyles.textField, { theme }))
 		return
 	}
 	if (partOf(n, "label", "textField")) {
-		Object.assign(a, resolveForRune({ target: "textField", part: "label", surface }))
+		Object.assign(
+			a,
+			resolveStyle(form ? formSheetStyles.textFieldLabel : controlStyles.textFieldLabel, { theme }),
+		)
 		return
 	}
 	if (partOf(n, "input", "textField")) {
-		const states: State[] = []
-		if (option(n.parent, "error") !== undefined) states.push("invalid")
-		if (option(n.parent, "readOnly") !== undefined || option(n.parent, "disabled") !== undefined)
-			states.push("disabled")
-		Object.assign(
-			a,
-			resolveForRune({
-				target: "textField",
-				part: "input",
-				surface,
-				states: states.length ? states : undefined,
-			}),
-		)
+		const disabled =
+			option(n.parent, "readOnly") !== undefined || option(n.parent, "disabled") !== undefined
+		const invalid = option(n.parent, "error") !== undefined
+		const s = form
+			? formSheetStyles.textFieldInput
+			: controlStyles.textFieldInput({ invalid: invalid || undefined })
+		Object.assign(a, resolveStyle(s, { theme, states: disabled ? ["disabled"] : undefined }))
 		if (option(n.parent, "autofocus") !== undefined) a.autofocus = "1"
 		return
 	}
 	if (t === "textArea") {
-		Object.assign(a, resolveForRune({ target: "textArea", surface }))
+		Object.assign(a, resolveStyle(controlStyles.textArea, { theme }))
 		return
 	}
 	if (partOf(n, "label", "textArea")) {
-		Object.assign(a, resolveForRune({ target: "textArea", part: "label", surface }))
+		Object.assign(a, resolveStyle(controlStyles.textAreaLabel, { theme }))
 		return
 	}
 	if (partOf(n, "input", "textArea")) {
 		const disabled = option(n.parent, "disabled") !== undefined
 		Object.assign(
 			a,
-			resolveForRune({
-				target: "textArea",
-				part: "input",
-				surface,
+			resolveStyle(controlStyles.textAreaInput, {
+				theme,
 				states: disabled ? ["disabled"] : undefined,
 			}),
 		)
@@ -247,74 +229,84 @@ export function tesseraStyle(n: Node, a: Attributes, size: Size, state: BrowserS
 		part(n.parent) === "box" ||
 		part(n.parent) === "label"
 	) {
-		togglePart(n, a, surface)
+		togglePart(n, a, theme)
 		return
 	}
 
 	// Buttons (band buttons, form buttons, close circle button, icon-only).
 	if (t === "button") {
-		const flags: string[] = []
-		if (option(n, "iconOnly") !== undefined) flags.push("iconOnly")
-		if (option(n, "circle") !== undefined) flags.push("circle")
-		const states: State[] = []
+		const states: PrimitiveStateKey[] = []
 		if (option(n, "selected") !== undefined) states.push("selected")
 		if (option(n, "disabled") !== undefined || n.attrs.has("disabled")) states.push("disabled")
-		const variant = option(n, "variant")
-		Object.assign(
-			a,
-			resolveForRune({
-				target: "button",
-				surface,
-				options: variant !== undefined ? { variant } : undefined,
-				flags: flags.length ? flags : undefined,
-				states: states.length ? states : undefined,
-			}),
-		)
+		if (form) {
+			const raw = option(n, "variant")
+			const variant = raw === "quiet" || raw === "secondary" ? raw : "primary"
+			Object.assign(
+				a,
+				resolveStyle(formSheetStyles.button({ variant }), {
+					theme,
+					states: states.length ? states : undefined,
+				}),
+			)
+		} else {
+			const iconOnly = option(n, "iconOnly") !== undefined
+			const circle = option(n, "circle") !== undefined
+			Object.assign(
+				a,
+				resolveStyle(
+					controlStyles.button({
+						iconOnly: iconOnly || undefined,
+						circle: circle || undefined,
+					}),
+					{ theme, states: states.length ? states : undefined },
+				),
+			)
+		}
 		return
 	}
 	if (n.has("icon") && tag(n.parent) === "button" && option(n.parent, "circle") !== undefined) {
-		Object.assign(a, resolveForRune({ target: "button", part: "icon", surface, flags: ["circle"] }))
+		Object.assign(a, resolveStyle(controlStyles.buttonIcon({ circle: true }), { theme }))
 		return
 	}
 
 	// Banner & EmptyState.
 	if (t === "banner") {
-		const style = option(n, "style") === "bar" ? "bar" : "callout"
+		const styleName = option(n, "appearance") === "bar" ? "bar" : "callout"
 		const tone = option(n, "tone") === "danger" ? "danger" : "neutral"
-		Object.assign(a, resolveForRune({ target: "banner", surface, options: { style, tone } }))
+		Object.assign(a, resolveStyle(controlStyles.banner({ style: styleName, tone }), { theme }))
 		return
 	}
 	if (t === "emptyState") {
-		Object.assign(a, resolveForRune({ target: "emptyState", surface }))
+		Object.assign(a, resolveStyle(controlStyles.emptyState, { theme }))
 		return
 	}
 
 	// Scroll, Stack, Heading, Text, Spacer.
 	if (t === "scroll") {
-		Object.assign(a, resolveForRune({ target: "scroll", surface }))
+		Object.assign(a, resolveStyle(controlStyles.scroll, { theme }))
 		return
 	}
 	if (t === "stack") {
-		const options: Record<string, string> = {}
-		options.axis = option(n, "axis") === "horizontal" ? "horizontal" : "vertical"
-		const align = option(n, "align")
-		const density = option(n, "density")
-		if (align !== undefined) options.align = align
-		if (density !== undefined) options.density = density
-		Object.assign(a, resolveForRune({ target: "stack", surface, options }))
+		const axis = option(n, "axis") === "horizontal" ? "horizontal" : "vertical"
+		const rawAlign = option(n, "align")
+		const align =
+			rawAlign === "center" || rawAlign === "start" || rawAlign === "end" ? rawAlign : "stretch"
+		const rawDensity = option(n, "density")
+		const density = rawDensity === "tight" || rawDensity === "relaxed" ? rawDensity : "regular"
+		Object.assign(a, resolveStyle(controlStyles.stack({ axis, align, density }), { theme }))
 		return
 	}
 	if (t === "heading") {
-		Object.assign(a, resolveForRune({ target: "heading", surface }))
+		Object.assign(a, resolveStyle(form ? formSheetStyles.heading : controlStyles.heading, { theme }))
 		return
 	}
 	if (t === "text") {
-		assignText(n, a, surface)
-		if (role !== undefined) Object.assign(a, resolveRole(role, { surface }))
+		assignText(n, a, theme)
+		if (n.tsStyle !== undefined) Object.assign(a, resolveStyle(n.tsStyle, { theme }))
 		return
 	}
 	if (t === "spacer") {
-		Object.assign(a, resolveForRune({ target: "spacer", surface }))
+		Object.assign(a, resolveStyle(controlStyles.spacer, { theme }))
 	}
 }
 
@@ -322,9 +314,12 @@ export function tesseraStyle(n: Node, a: Attributes, size: Size, state: BrowserS
  * The palette's box, 18% of the window down and as tall as what it lists, up to its detent;
  * a narrow form sheet (Feedback), 520 wide with inner padding; or a mod's command sheet, 600 wide.
  */
-function panel(n: Node, a: Attributes, w: number, h: number, surface: string) {
-	Object.assign(a, resolveForRune({ target: "sheet", part: "panel", surface, role: roleOf(n.parent) }))
-	const form = surface === "formSheet"
+function panel(n: Node, a: Attributes, w: number, h: number, form: boolean, theme: AnyTheme | undefined) {
+	const command = n.parent?.tsStyle === panelStyles.paletteCommandPanel
+	Object.assign(
+		a,
+		resolveStyle(command ? panelStyles.paletteCommandPanel : paletteStyles.sheetPanel, { theme }),
+	)
 	const frame = panelFrame(w, h, form, option(n.parent, "detent"), option(n, "command-height"))
 	a.absolute = "1"
 	a.width = String(frame.width)
@@ -343,34 +338,28 @@ function panel(n: Node, a: Attributes, w: number, h: number, surface: string) {
 }
 
 /** The search field's glyph, token pill, input, completion overlay, and leading/trailing slots. */
-function searchFieldPart(n: Node, a: Attributes, surface: string) {
+function searchFieldPart(n: Node, a: Attributes, theme: AnyTheme | undefined) {
 	if (tag(n) === "searchField") {
-		Object.assign(
-			a,
-			resolveForRune({
-				target: "searchField",
-				surface,
-				options: { style: option(n, "style") ?? "default" },
-			}),
-		)
+		const styleName = option(n, "appearance") === "bare" ? "bare" : "default"
+		Object.assign(a, resolveStyle(paletteStyles.searchField({ style: styleName }), { theme }))
 		return
 	}
 	if (partOf(n, "icon", "searchField")) {
-		Object.assign(a, resolveForRune({ target: "searchField", part: "icon", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.searchIcon, { theme }))
 		return
 	}
 	if (partOf(n, "token", "searchField")) {
-		Object.assign(a, resolveForRune({ target: "searchField", part: "token", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.searchToken, { theme }))
 		const custom = n.attrs.get("data-color")
 		if (custom !== undefined) a.fill = custom
 		return
 	}
 	if (option(n, "ts-slot") === "trailing" && tag(n.parent) === "searchField") {
-		Object.assign(a, resolveForRune({ target: "searchField", part: "trailing", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.searchTrailing, { theme }))
 		return
 	}
 	if (option(n, "ts-slot") === "leading" && tag(n.parent) === "searchField") {
-		Object.assign(a, resolveForRune({ target: "searchField", part: "leading", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.searchLeading, { theme }))
 		return
 	}
 	if (
@@ -378,15 +367,15 @@ function searchFieldPart(n: Node, a: Attributes, surface: string) {
 		option(n.parent, "ts-slot") === "leading" &&
 		tag(n.parent?.parent) === "searchField"
 	) {
-		Object.assign(a, resolveForRune({ target: "searchField", part: "leadingIcon", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.searchLeadingIcon, { theme }))
 		return
 	}
 	if (partOf(n, "box", "searchField")) {
-		Object.assign(a, resolveForRune({ target: "searchField", part: "box", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.searchBox, { theme }))
 		return
 	}
 	if (partOf(n, "input", "searchField", "box")) {
-		Object.assign(a, resolveForRune({ target: "searchField", part: "input", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.searchInput, { theme }))
 		const completion = n.attrs.get("data-completion")
 		if (completion) a.completion = completion
 		const keys = n.attrs.get("data-keys")?.split(" ") ?? []
@@ -396,64 +385,69 @@ function searchFieldPart(n: Node, a: Attributes, surface: string) {
 		return
 	}
 	if (partOf(n, "completion", "searchField", "box")) {
-		Object.assign(a, resolveForRune({ target: "searchField", part: "completion", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.searchCompletion, { theme }))
 		return
 	}
 	if (part(n) === "typed") {
-		Object.assign(a, resolveForRune({ target: "searchField", part: "typed", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.searchTyped, { theme }))
 		return
 	}
 	if (part(n) === "rest") {
-		Object.assign(a, resolveForRune({ target: "searchField", part: "rest", surface }))
+		Object.assign(a, resolveStyle(paletteStyles.searchRest, { theme }))
 	}
 }
 
 /** A segmented choice: its choices in a track, the picked one a card, the rest brightening on hover. */
-function choicePart(n: Node, a: Attributes, surface: string) {
+function choicePart(n: Node, a: Attributes, theme: AnyTheme | undefined) {
 	if (tag(n) === "choiceGroup") {
-		Object.assign(a, resolveForRune({ target: "choiceGroup", surface }))
+		Object.assign(a, resolveStyle(controlStyles.choiceGroup, { theme }))
 		return
 	}
-	if (partOf(n, "choices", "choiceGroup") && option(n.parent, "style") === "segmented") {
-		Object.assign(a, resolveForRune({ target: "choiceGroup", part: "choices", surface }))
+	if (partOf(n, "choices", "choiceGroup") && option(n.parent, "appearance") === "segmented") {
+		Object.assign(a, resolveStyle(controlStyles.choiceGroupChoices, { theme }))
 		return
 	}
 	if (part(n) === "choice" && part(n.parent) === "choices") {
 		const selected = option(n, "selected") !== undefined
 		Object.assign(
 			a,
-			resolveForRune({
-				target: "choiceGroup",
-				part: "choice",
-				surface,
+			resolveStyle(controlStyles.choiceGroupChoice, {
+				theme,
 				states: selected ? ["selected"] : undefined,
 			}),
 		)
 		return
 	}
 	if (part(n) === "icon" && part(n.parent) === "choice") {
-		Object.assign(a, resolveForRune({ target: "choiceGroup", part: "icon", surface }))
+		Object.assign(a, resolveStyle(controlStyles.choiceGroupIcon, { theme }))
 	}
 }
 
 /** A switch or checkbox toggle and its parts. */
-function togglePart(n: Node, a: Attributes, surface: string) {
+function togglePart(n: Node, a: Attributes, theme: AnyTheme | undefined) {
 	const owner = ownerOf(n, "toggle", 2)
-	const style = option(owner, "style") === "checkbox" ? "checkbox" : "switch"
-	const states: ReadonlyArray<State> | undefined =
-		option(owner, "checked") !== undefined ? ["checked"] : undefined
+	const styleName = option(owner, "appearance") === "checkbox" ? "checkbox" : "switch"
+	const checked = option(owner, "checked") !== undefined
 	if (tag(n) === "toggle") {
-		Object.assign(a, resolveForRune({ target: "toggle", surface, options: { style }, states }))
+		Object.assign(
+			a,
+			resolveStyle(controlStyles.toggle({ style: styleName, checked: checked || undefined }), {
+				theme,
+			}),
+		)
 		return
 	}
 	const p = part(n)
-	if (p === "box" || p === "check" || p === "label" || p === "description" || p === "knob") {
-		Object.assign(a, resolveForRune({ target: "toggle", part: p, surface, options: { style }, states }))
-	}
+	if (p === "box")
+		Object.assign(a, resolveStyle(controlStyles.toggleBox({ checked: checked || undefined }), { theme }))
+	else if (p === "check") Object.assign(a, resolveStyle(controlStyles.toggleCheck, { theme }))
+	else if (p === "label") Object.assign(a, resolveStyle(controlStyles.toggleLabel, { theme }))
+	else if (p === "description") Object.assign(a, resolveStyle(controlStyles.toggleDescription, { theme }))
+	else if (p === "knob") Object.assign(a, resolveStyle(controlStyles.toggleKnob, { theme }))
 }
 
 /** A row and what is in it: the keyboard's row lit, its glyphs, title, detail, trailing words and key caps. */
-function rowPart(n: Node, a: Attributes, w: number, surface: string) {
+function rowPart(n: Node, a: Attributes, w: number, theme: AnyTheme | undefined) {
 	const control = partOf(n, "control", "item")
 		? n
 		: part(n.parent) === "control"
@@ -464,55 +458,68 @@ function rowPart(n: Node, a: Attributes, w: number, surface: string) {
 					? n.parent?.parent?.parent
 					: undefined
 	const kind = control?.attrs.get("role") === "option" ? "option" : "list"
-	const lit = option(control?.parent, "current") !== undefined
-	const states: ReadonlyArray<State> | undefined = lit ? ["current"] : undefined
+	const current = option(control?.parent, "current") !== undefined
 
 	const slot = rowSlot(n, control)
 	if (slot) {
-		Object.assign(a, resolveForRune({ target: "item", part: slot, surface, options: { kind }, states }))
+		const styleMap = {
+			control: paletteStyles.itemControl({ kind, current: current || undefined }),
+			title: paletteStyles.itemTitle,
+			detail: paletteStyles.itemDetail,
+			trailing: paletteStyles.itemTrailing({ current: current || undefined }),
+			actions: paletteStyles.itemActions,
+			shortcut: paletteStyles.itemShortcut,
+			kbd: paletteStyles.itemKbd({ current: current || undefined }),
+			glyph: paletteStyles.itemGlyph({ current: current || undefined }),
+			favicon: paletteStyles.itemFavicon,
+			rowAction: paletteStyles.itemRowAction({ current: current || undefined }),
+			rowActionIcon: paletteStyles.itemRowActionIcon,
+		} as const
+		Object.assign(a, resolveStyle(styleMap[slot], { theme }))
 		if (slot === "title") a.maxWidth = String(rowTitleWidth(w))
 		return
 	}
 	if (tag(n) === "text") {
-		assignText(n, a, surface)
+		assignText(n, a, theme)
 		const tone = option(n, "tone")
 		// The lit row's hint is lit too, over the muted tone it was given.
-		if (lit && option(n.parent, "ts-slot") === "trailing" && tone === "muted") a.color = "ink-text"
+		if (current && option(n.parent, "ts-slot") === "trailing" && tone === "muted") a.color = "ink-text"
 	}
 }
 
 function rowSlot(n: Node, control: Node | undefined) {
-	if (n === control) return "control"
+	if (n === control) return "control" as const
 	const p = part(n)
 	if (p === "title" || p === "detail") return p
 	const slot = option(n, "ts-slot")
 	if (slot === "trailing" || slot === "actions") return slot
-	if (tag(n) === "button" && option(n.parent, "ts-slot") === "actions") return "rowAction"
+	if (tag(n) === "button" && option(n.parent, "ts-slot") === "actions") return "rowAction" as const
 	if (n.has("icon") && tag(n.parent) === "button" && option(n.parent?.parent, "ts-slot") === "actions")
-		return "rowActionIcon"
-	if (p === "shortcut") return "shortcut"
-	if (n.tag === "kbd" && part(n.parent) === "shortcut") return "kbd"
-	if (n.has("icon")) return "glyph"
-	if (p === "favicon" || n.has("favicon")) return "favicon"
+		return "rowActionIcon" as const
+	if (p === "shortcut") return "shortcut" as const
+	if (n.tag === "kbd" && part(n.parent) === "shortcut") return "kbd" as const
+	if (n.has("icon")) return "glyph" as const
+	if (p === "favicon" || n.has("favicon")) return "favicon" as const
 	return undefined
 }
 
-function assignText(n: Node, a: Attributes, surface: string) {
-	const options: Record<string, string> = {}
-	const tone = option(n, "tone")
-	const textRole = option(n, "role")
-	if (tone !== undefined) options.tone = tone
-	if (textRole !== undefined) options.role = textRole
-	const flags: string[] = []
-	if (option(n, "strong") !== undefined) flags.push("strong")
-	if (option(n, "truncate") !== undefined) flags.push("truncate")
+function assignText(n: Node, a: Attributes, theme: AnyTheme | undefined) {
+	const rawTone = option(n, "tone")
+	const tone = rawTone === "muted" || rawTone === "danger" ? rawTone : "default"
+	const rawRole = option(n, "role")
+	const textRole = rawRole === "caption" || rawRole === "kbd" ? rawRole : "body"
+	const strong = option(n, "strong") !== undefined
+	const truncate = option(n, "truncate") !== undefined
 	Object.assign(
 		a,
-		resolveForRune({
-			target: "text",
-			surface,
-			options,
-			flags: flags.length ? flags : undefined,
-		}),
+		resolveStyle(
+			controlStyles.text({
+				tone,
+				role: textRole,
+				strong: strong || undefined,
+				truncate: truncate || undefined,
+			}),
+			{ theme },
+		),
 	)
 }

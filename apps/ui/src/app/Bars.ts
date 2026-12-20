@@ -28,6 +28,7 @@ import {
 	WindowCaptionGroup,
 } from "../tessera/chrome-bars.ts"
 import { addressPath } from "../top-bar.ts"
+import { barkThemes } from "../design/index.ts"
 import {
 	AllMenusButton,
 	appMenuButton,
@@ -73,7 +74,7 @@ export const UnifiedBar = (h: H, model: AppModel) => {
 	const controlling = hasOverlay(browser, "SiteControls")
 	return h
 		.extension(UnifiedChromeBar, {})
-		.styleSurface("topBar")
+		.theme(barkThemes.topBar)
 		.key("unified-bar")
 		.children(
 			h
@@ -119,7 +120,7 @@ export const TopBar = (h: H, model: AppModel) => {
 	const tab = activeTab(browser)
 	return h
 		.extension(TopChromeBar, {})
-		.styleSurface("topBar")
+		.theme(barkThemes.topBar)
 		.key("top-bar")
 		.children(
 			browser?.windowButtons === "Windows" && !browser.sidebarVisible && CaptionButtons(h),

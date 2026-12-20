@@ -24,6 +24,7 @@ import { HtmlSubscription } from "@effect/ui/html"
 import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Match, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
+import { barkThemes, paletteStyles } from "./design/index.ts"
 import { isMac } from "./keys.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -210,7 +211,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 		const mac = isMac(browser)
 		return h.sheet
 			.annotate(UI.Presentation, "custom")
-			.styleSurface("formSheet")
+			.theme(barkThemes.formSheet)
 			.open(open)
 			.chrome("none")
 			.placement("top")
@@ -220,14 +221,14 @@ const FeedbackNoDeps = FeedbackDef.make({
 			.children(
 				browser !== null && [
 					h.stack
-						.styleRole("formSheet.header")
+						.style(paletteStyles.formHeader)
 						.axis("horizontal")
 						.align("center")
 						.children(
 							h.heading.level("2").children("Send Feedback"),
 							h.spacer,
 							h.choiceGroup
-								.style("segmented")
+								.appearance("segmented")
 								.label("Kind of feedback")
 								.labelHidden()
 								.disabled(sending)
@@ -259,7 +260,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 							tab !== undefined &&
 								h.toggle
 									.annotate(UI.Presentation, "custom")
-									.style("checkbox")
+									.appearance("checkbox")
 									.checked(model.screenshot)
 									.label("Attach a screenshot of ")
 									.description(tab.title === "" ? "this tab" : tab.title)
@@ -268,7 +269,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 									),
 							h.toggle
 								.annotate(UI.Presentation, "custom")
-								.style("checkbox")
+								.appearance("checkbox")
 								.checked(model.diagnostics)
 								.label(diagnosticsLine(browser))
 								.on("change", ({ checked }) =>
@@ -276,17 +277,17 @@ const FeedbackNoDeps = FeedbackDef.make({
 								),
 						),
 					h.stack
-						.styleRole("formSheet.footer")
+						.style(paletteStyles.formFooter)
 						.axis("horizontal")
 						.align("center")
 						.children(
 							failed
 								? h.banner
-										.style("bar")
+										.appearance("bar")
 										.tone("danger")
 										.description("Couldn’t send. Check your connection and try again.")
 								: h.text
-										.styleRole("formSheet.status")
+										.style(paletteStyles.formStatus)
 										.tone("muted")
 										.children(
 											sending

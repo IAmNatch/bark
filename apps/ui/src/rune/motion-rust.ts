@@ -14,7 +14,7 @@ import {
 	type Beat,
 } from "./sheets/Motion.ts"
 import { easeOutCurve } from "./sheets/Travel.ts"
-import type { RestPose } from "@mapletechlabs/tessera/sheets"
+import type { RestPose } from "./sheets/Slice.ts"
 
 const name = (key: string) => key.replaceAll(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()
 const num = (n: number) => {

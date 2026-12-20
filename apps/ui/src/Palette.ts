@@ -43,6 +43,7 @@ import { HtmlSubscription } from "@effect/ui/html"
 import { UI, TesseraCommand, TextField } from "@mapletechlabs/tessera/ui"
 import { Clock, Effect, Layer, Match, Result, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
+import { barkThemes, paletteStyles, panelStyles } from "./design/index.ts"
 import type { Glyph as GlyphName } from "./Icon.ts"
 import { isMac, shortcutText } from "./keys.ts"
 import { selectionStep } from "./palette-keys.ts"
@@ -771,7 +772,7 @@ const ResultsView = (h: H, model: PaletteModel, browser: BrowserState) => {
 		.children(
 			sectionsOf(model).map((section) =>
 				h.section
-					.style("eyebrow")
+					.appearance("eyebrow")
 					.title(section.title)
 					.children(
 						section.items.map((item) =>
@@ -790,7 +791,7 @@ const NewTabViews = (h: H, browser: BrowserState) => {
 		return [
 			h.section
 				.key(mod.manifest.id)
-				.style("eyebrow")
+				.appearance("eyebrow")
 				.title(mod.manifest.name)
 				.children(
 					h
@@ -843,7 +844,7 @@ const CommandView = (h: H, browser: BrowserState, route: { id: string; command: 
 		height: frame && entry ? entry.height : 0,
 		children: [
 			h.stack
-				.styleRole("palette.header")
+				.style(paletteStyles.header)
 				.axis("horizontal")
 				.align("center")
 				.children(
@@ -896,7 +897,7 @@ const FieldView = (h: H, model: PaletteModel, browser: BrowserState, completion:
 	return (
 		h.searchField
 			.ref(Query)
-			.style("bare")
+			.appearance("bare")
 			.label("Search or enter URL")
 			// A scope searches only what it names; the Private profile says so where its pages open.
 			.placeholder(
@@ -1068,8 +1069,8 @@ export const PaletteNoDeps = PaletteDef.make({
 		const command = browser !== null && route ? CommandView(h, browser, route, open) : undefined
 		const sheet = h.sheet.annotate(UI.Presentation, "custom")
 		return (command ? sheet.annotate(CommandHeight, command.height) : sheet)
-			.styleSurface("palette")
-			.styleRole("palette.command")
+			.theme(barkThemes.palette)
+			.style(panelStyles.paletteCommandPanel)
 			.open(open)
 			.chrome("none")
 			.placement("top")

@@ -15,6 +15,7 @@ import { HtmlSubscription } from "@effect/ui/html"
 import { TesseraCommand, TextField } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
+import { barkThemes, popoverStyles } from "./design/index.ts"
 import { finishExit, silent, SITE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -63,14 +64,15 @@ const reply = (model: SignInModel, signIn: boolean) => {
 const Card = (h: H, request: SignInPrompt, model: SignInModel) =>
 	h.stack.children(
 		h.text
-			.styleRole("prompt.text")
+			.style(popoverStyles.promptText)
 			.children(
 				request.proxy ? "The proxy " : "",
 				h.text.strong().children(request.host),
 				" asks you to sign in",
 			),
-		request.realm !== "" && h.text.styleRole("prompt.frame").tone("muted").children(`“${request.realm}”`),
-		h.stack.styleRole("prompt.fields").children(
+		request.realm !== "" &&
+			h.text.style(popoverStyles.promptFrame).tone("muted").children(`“${request.realm}”`),
+		h.stack.style(popoverStyles.promptFields).children(
 			h.textField
 				.ref(UsernameField)
 				.label("Username")
@@ -87,7 +89,7 @@ const Card = (h: H, request: SignInPrompt, model: SignInModel) =>
 				.on("submit", () => SignInMessage.PressedEnter()),
 		),
 		h.grid
-			.styleRole("prompt.buttons")
+			.style(popoverStyles.promptButtons)
 			.children(
 				h.button.variant("secondary").label("Cancel").on("press", SignInMessage.ClickedCancel()),
 				h.button.variant("primary").label("Sign In").on("press", SignInMessage.ClickedSignIn()),
@@ -172,7 +174,7 @@ const SignInNoDeps = SignInDef.make({
 		const request = signInOf(browser)
 		if (browser === null || request === null) return h.stack
 		return h.popover
-			.styleSurface("promptPopover")
+			.theme(barkThemes.promptPopover)
 			.open(open)
 			.width("regular")
 			.title("Sign In")

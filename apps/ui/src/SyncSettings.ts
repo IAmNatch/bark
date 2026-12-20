@@ -160,24 +160,24 @@ export const SyncSettings = barkScreen({
 							button("Join existing sync", Message.Begin({ mode: "Join" })),
 						]
 			return h.section
-				.style("sidebar")
+				.appearance("sidebar")
 				.title("Encrypted folder sync")
 				.children(
 					h.frame.surface("card").children(
 						h.property
-							.style("column")
+							.appearance("column")
 							.label(status)
 							.description(detail)
 							.children(
 								problem !== null &&
 									problem !== "" &&
-									h.banner.style("bar").tone("danger").description(problem),
+									h.banner.appearance("bar").tone("danger").description(problem),
 							),
 						!busy &&
 							mode &&
 							!connected &&
 							h.property
-								.style("column")
+								.appearance("column")
 								.description(instructions)
 								.children(
 									field(false),
@@ -186,7 +186,7 @@ export const SyncSettings = barkScreen({
 										confirmValue !== "" &&
 										h.text.tone("danger").children("Passphrases don’t match."),
 								),
-						h.property.style("justified").children(...controls),
+						h.property.appearance("justified").children(...controls),
 					),
 				)
 		},

@@ -23,6 +23,7 @@ import { isMac, shortcutKeys } from "../keys.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
 import { shortcutMatches } from "../shortcut-list.ts"
 import { TsGroup, TsPage, TsRow } from "./ts-parts.ts"
+import { settingsStyles } from "../design/index.ts"
 
 const ShortcutsMessage = UiSchema.TaggedEnum({
 	PressedShortcutSearch: {},
@@ -126,7 +127,7 @@ export const ShortcutsSettings = ShortcutsDef.make({
 			Object.keys(browser.keyBindings.keys).length + Object.keys(browser.keyBindings.priorities).length
 		return TsPage(h).children(
 			h.text
-				.styleRole("settings.intro")
+				.style(settingsStyles.intro())
 				.tone("muted")
 				.children(
 					"Click a shortcut to change its keys. While a website has the keyboard, Prefer Websites lets it use the keys first, and Use Both gives them to Bark when pressed twice.",

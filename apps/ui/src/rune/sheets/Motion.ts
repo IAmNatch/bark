@@ -1,5 +1,5 @@
 /** The same exit budgets drive overlay retention and native playback. */
-import { hostPresence, response, spring, time, type RestPose } from "@mapletechlabs/tessera/sheets"
+import { hostPresence, response, spring, time, type RestPose } from "./Slice.ts"
 import { easeOut } from "./Travel.ts"
 import * as exit from "../../overlay-exit.ts"
 

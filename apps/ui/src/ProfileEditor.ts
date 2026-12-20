@@ -23,6 +23,7 @@ import { HtmlSubscription } from "@effect/ui/html"
 import { TesseraCommand, TextField } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
+import { barkThemes } from "./design/index.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import {
@@ -84,7 +85,7 @@ const sameIcon = (a: ProfileIcon, b: ProfileIcon) =>
 
 const Choice = (h: H, profile: Profile, icon: ProfileIcon, label: string) =>
 	h.item
-		.hoverGroup()
+		.group()
 		.title(label)
 		.selected(sameIcon(profile.icon, icon))
 		.leading(h.extension(ProfileMarkExt, { icon, private: false }))
@@ -192,7 +193,7 @@ const EditorNoDeps = EditorDef.make({
 		const shown = openFor(open ? model.browser : model.leaving)
 		if (shown === null) return h.stack
 		return h.popover
-			.styleSurface("profileEditor")
+			.theme(barkThemes.profileEditor)
 			.open(open)
 			.compactSheet()
 			.title(`Edit ${shown.profile.name}`)

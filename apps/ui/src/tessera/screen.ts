@@ -43,13 +43,7 @@ const glyph = (value: unknown, name = "icon") =>
 const line = (tag: Tag, name: string, value: unknown) =>
 	part(tag, { "data-ts-part": name, ...(!words(value) && { hidden: "" }) }, run(value))
 
-const universal = new Set([
-	UI.KEY_PROP,
-	UI.ROLE_PROP,
-	UI.SURFACE_PROP,
-	UI.HOVER_GROUP_PROP,
-	UI.ANNOTATIONS_PROP,
-])
+const universal = new Set([UI.KEY_PROP, UI.STYLE_PROP, UI.THEME_PROP, UI.GROUP_PROP, UI.ANNOTATIONS_PROP])
 // Effect UI matches siblings by tag and key. Distinct extensions now share ts:ext, so an
 // unkeyed field replacing another kind of field must get a fresh native editor.
 function identify(child: View.Node<unknown, unknown>, index: number): View.Node<unknown, unknown> {
@@ -187,7 +181,7 @@ function render(key: Spec.TagKey, source: Element): Element {
 			return root("button", children, "icon", "shortcut", "label", "detail")
 		}
 		case "toggle": {
-			const check = p.style === "checkbox"
+			const check = p.appearance === "checkbox"
 			attrs.type = "button"
 			attrs.role = check ? "checkbox" : "switch"
 			attrs["aria-checked"] = String(!!p.checked)

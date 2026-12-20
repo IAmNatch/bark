@@ -20,6 +20,7 @@ import { bytes } from "../download-text.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
 import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
 import { activeProfileOf, TsGroup, TsPage, TsRow, TsSegmented, TsSwitch } from "./ts-parts.ts"
+import { settingsStyles } from "../design/index.ts"
 
 /** What of browsing a switch in Settings ▸ Privacy forgets. */
 const ClearKind = Schema.Literals(["history", "cookies", "cache", "downloads"])
@@ -127,7 +128,7 @@ const BrowsingDataGroup = (h: H, browser: BrowserState, model: PrivacyModel) => 
 	const foot =
 		model.clearStep === "Confirming"
 			? h.stack
-					.styleRole("settings.groupFoot")
+					.style(settingsStyles.groupFoot())
 					.axis("horizontal")
 					.align("center")
 					.children(
@@ -147,7 +148,7 @@ const BrowsingDataGroup = (h: H, browser: BrowserState, model: PrivacyModel) => 
 							),
 					)
 			: h.stack
-					.styleRole("settings.groupFoot")
+					.style(settingsStyles.groupFoot())
 					.axis("horizontal")
 					.align("center")
 					.children(
@@ -160,11 +161,11 @@ const BrowsingDataGroup = (h: H, browser: BrowserState, model: PrivacyModel) => 
 							.on("press", PrivacyMessage.ClickedClear()),
 					)
 	return h.section
-		.style("sidebar")
+		.appearance("sidebar")
 		.title("Clear browsing data")
 		.children(
 			h.text
-				.styleRole("settings.intro")
+				.style(settingsStyles.intro())
 				.tone("muted")
 				.children(`Only data in ${profile?.name ?? "this profile"} will be cleared.`),
 			h.frame.surface("card").children(

@@ -4,6 +4,7 @@
  */
 import { Renderer, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
+import { isTheme } from "@mapletechlabs/tessera/style"
 import { UI } from "@mapletechlabs/tessera/ui"
 import { Effect, Result } from "effect"
 import { create, type Kit, type Primitive } from "./primitives.ts"
@@ -134,19 +135,24 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 			const primitive = created.get(node)
 			if (primitive === undefined) return inner.setProp(node, name, value)
 			changed = true
-			// Universal Tessera wire props: row key, styling surface, semantic role, and hover group.
+			// Universal Tessera wire props: row key, style, theme scope, and hover group.
 			if (name === UI.ANNOTATIONS_PROP) {
 				Result.getOrThrow(UI.resolvePresentationResult("ts:" + primitive.key, value, false))
 				primitive.annotations?.(value)
 			} else if (name === UI.KEY_PROP) {
 				primitive.rowKey = typeof value === "string" ? value : undefined
 				inner.setAttr(node, "data-ts-key", primitive.rowKey)
-			} else if (name === UI.SURFACE_PROP) {
-				inner.setAttr(node, "data-ts-surface", typeof value === "string" ? value : undefined)
-			} else if (name === UI.ROLE_PROP) {
-				inner.setAttr(node, "data-ts-role", typeof value === "string" ? value : undefined)
-			} else if (name === UI.HOVER_GROUP_PROP) {
-				inner.setAttr(node, "data-ts-hover-group", value === true ? "" : undefined)
+			} else if (name === UI.STYLE_PROP) {
+				inner.setProp(node, UI.STYLE_PROP, value)
+			} else if (name === UI.THEME_PROP) {
+				inner.setProp(node, UI.THEME_PROP, value)
+				inner.setAttr(node, "data-ts-theme", isTheme(value) ? value.name : undefined)
+			} else if (name === UI.GROUP_PROP) {
+				inner.setAttr(
+					node,
+					"data-ts-group",
+					value === true ? "" : typeof value === "string" ? value : undefined,
+				)
 			} else primitive.set(name, value)
 		},
 		insertBefore: (parent, node, ref) => {

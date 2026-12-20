@@ -6,6 +6,7 @@ import { barkScreen } from "../tessera/screen.ts"
 import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { TsActionButton, TsGroup, TsPage, TsRow, TsSwitch } from "./ts-parts.ts"
+import { settingsStyles } from "../design/index.ts"
 
 const AgentsMessage = UiSchema.TaggedEnum({
 	ClickedAction: { id: ActionId },
@@ -39,7 +40,7 @@ export const AgentsSettings = barkScreen({
 			const { agent } = browser
 			return TsPage(h).children(
 				h.text
-					.styleRole("settings.intro")
+					.style(settingsStyles.intro())
 					.tone("muted")
 					.children(
 						"Agents can control Bark through the local command line or MCP server. The sidebar marks tabs an agent is using.",

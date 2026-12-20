@@ -17,6 +17,7 @@ import { HtmlSubscription } from "@effect/ui/html"
 import { TesseraCommand, TextField } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
+import { barkThemes } from "./design/index.ts"
 import { findCount } from "./find-text.ts"
 import { closeOverlay, FIND_EXIT_MS, finishExit, silent, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
@@ -135,14 +136,14 @@ const FindBarNoDeps = FindBarDef.make({
 			found.uncounted === true,
 		)
 		return h.popover
-			.styleSurface("findBar")
+			.theme(barkThemes.findBar)
 			.open(open)
 			.width("auto")
 			.title("Find in Page")
 			.children(
 				h.searchField
 					.ref(FindField)
-					.style("bare")
+					.appearance("bare")
 					.label("Find in page")
 					.placeholder("Find in Page")
 					.keys(["Enter", "shift+Enter"])

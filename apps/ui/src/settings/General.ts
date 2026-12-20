@@ -56,6 +56,7 @@ import {
 	TsShortcut,
 	TsSwitch,
 } from "./ts-parts.ts"
+import { settingsStyles } from "../design/index.ts"
 
 const GeneralMessage = UiSchema.TaggedEnum({
 	Signaled: { signal: SheetSignal },
@@ -177,11 +178,11 @@ const SearchRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Chi
 		),
 		chosen === "Custom" &&
 			h.stack
-				.styleRole("settings.cardSubSection")
+				.style(settingsStyles.cardSubSection())
 				.density("tight")
 				.children(
 					h.stack
-						.styleRole("settings.fieldBar")
+						.style(settingsStyles.fieldBar())
 						.axis("horizontal")
 						.align("center")
 						.children(
@@ -297,7 +298,7 @@ const LinkRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Child
 		),
 		...routes.map(routeRow),
 		h.stack
-			.styleRole("settings.cardSubSection")
+			.style(settingsStyles.cardSubSection())
 			.density("tight")
 			.children(
 				TsSegmented(
@@ -311,7 +312,7 @@ const LinkRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Child
 					(match) => GeneralMessage.ClickedRouteMatch({ match }),
 				),
 				h.stack
-					.styleRole("settings.fieldBar")
+					.style(settingsStyles.fieldBar())
 					.axis("horizontal")
 					.align("center")
 					.children(
@@ -381,11 +382,11 @@ const KeywordRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Ch
 			),
 		),
 		h.stack
-			.styleRole("settings.cardSubSection")
+			.style(settingsStyles.cardSubSection())
 			.density("tight")
 			.children(
 				h.stack
-					.styleRole("settings.fieldBar")
+					.style(settingsStyles.fieldBar())
 					.axis("horizontal")
 					.align("center")
 					.children(
@@ -542,8 +543,8 @@ const General = (h: H, browser: BrowserState, model: GeneralModel): Array<Child>
 					Match.exhaustive,
 				),
 				h.choiceGroup
-					.styleRole("settings.windowPreviewGroup")
-					.style("cards")
+					.style(settingsStyles.windowPreviewGroup)
+					.appearance("cards")
 					.label("Address bar")
 					.labelHidden()
 					.options(places.map(({ value, label }) => ({ value, label, image: `layout:${value}` })))
