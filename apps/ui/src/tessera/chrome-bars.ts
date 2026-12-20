@@ -4,7 +4,7 @@
  * Views pass pure domain state; all HTML/Rune hooks stay inside this renderer module.
  */
 import { AppMenu, WindowButton } from "@bark/protocol"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { NativeClass } from "../native-contract.ts"

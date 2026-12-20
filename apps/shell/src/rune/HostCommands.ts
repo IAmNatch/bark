@@ -7,6 +7,7 @@ import { Exit, Schema } from "effect"
 import { ChromeCommand } from "../engine/portable/transport.ts"
 
 const id = Schema.Int
+const material = Schema.optional(Schema.Literal("glass"))
 
 export const HostCommand = Schema.Union([
 	Schema.Struct({
@@ -23,6 +24,8 @@ export const HostCommand = Schema.Union([
 	Schema.Struct({ op: Schema.Literal("dockIcon"), id: Schema.Literal(0), value: Schema.String }),
 	Schema.Struct({
 		op: Schema.Literal("linkPreview"),
+		material,
+		dark: Schema.optional(Schema.Boolean),
 		id,
 		lead: Schema.optional(Schema.String),
 		emphasis: Schema.optional(Schema.String),
@@ -35,6 +38,7 @@ export const HostCommand = Schema.Union([
 	}),
 	Schema.Struct({
 		op: Schema.Literal("toast"),
+		material,
 		id,
 		overlay: Schema.Int,
 		interrupt: Schema.optional(Schema.Boolean),

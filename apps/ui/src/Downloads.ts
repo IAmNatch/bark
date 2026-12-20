@@ -23,8 +23,8 @@ import {
 } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Clock, Effect, Layer, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { detailOf, kindOf } from "./download-text.ts"
 import { closeOverlay, DOWNLOADS_EXIT_MS, finishExit, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
@@ -67,7 +67,7 @@ const DownloadsModel = Schema.Struct({
 	now: Schema.Finite,
 })
 
-const DownloadsDef = UI.core({ name: "Downloads", model: DownloadsModel, message: DownloadsMessage })
+const DownloadsDef = barkScreen({ name: "Downloads", model: DownloadsModel, message: DownloadsMessage })
 
 type H = Component.Helper<typeof DownloadsDef>
 

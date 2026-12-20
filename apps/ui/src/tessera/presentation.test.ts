@@ -1,19 +1,74 @@
+import { View } from "@effect/ui"
 import { TestHost } from "@effect/ui/testing"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { UI } from "@mapletechlabs/tessera/ui"
 import { Effect } from "effect"
 import { expect, it } from "vitest"
 import { runPlay } from "../test-play.ts"
+import { bark } from "./screen.ts"
 import { TabLayout } from "./presentation.ts"
+
+const h = bark.vocabulary.tags as Pick<UI.TesseraTags<never>, UI.CoreKey>
+const build = (key: UI.CoreKey) => View.build(h[key], [])
+
+it("lowers the fluent controls before they enter the renderer", () => {
+	for (const [key, tag] of [
+		["button", "ts:pressable"],
+		["toggle", "ts:pressable"],
+		["section", "ts:box"],
+		["heading", "ts:text"],
+		["image", "ts:image"],
+	] as const) {
+		const node = build(key)
+		expect(node.tag).toBe(tag)
+		expect(node.attrs["data-ts"]).toBe(key)
+	}
+	expect(build("section").children).toMatchObject([
+		{ tag: "ts:text", attrs: { "data-ts-part": "title" } },
+		{ tag: "ts:box", attrs: { "data-ts-part": "content" } },
+	])
+	expect(build("sheet")).toMatchObject({ tag: "ts:ext", props: { ext: "bark.sheet" } })
+})
+
+it("keeps a field across edits and replaces its editor when the field kind changes", () => {
+	const identity = (child: UI.NoTextInput<never>) => {
+		const first = View.build(h.stack.children(child), []).children[0]
+		if (first?._tag !== "Element") throw new Error("Missing field")
+		return first.elementKey
+	}
+	expect(identity(h.textField.label("Name"))).toBe(identity(h.textField.label("New name")))
+	expect(identity(h.textField)).not.toBe(identity(h.searchField))
+	expect(identity(h.textArea.key("notes"))).toBe("notes")
+})
+
+it("retains style hooks, row identity and shortcut labels on primitive buttons", () => {
+	const button = View.build(h.button.key("open").styleRole("menu.action").label("Open").shortcut("⌘O"), [])
+	expect(button).toMatchObject({
+		tag: "ts:pressable",
+		elementKey: "open",
+		props: { key: "open", styleRole: "menu.action" },
+		attrs: { "aria-label": "Open", title: "Open" },
+		children: [
+			{
+				attrs: { "data-ts-part": "shortcut" },
+				children: [
+					{ props: { as: "kbd" }, children: [{ text: "⌘" }] },
+					{ props: { as: "kbd" }, children: [{ text: "O" }] },
+				],
+			},
+		],
+	})
+})
 
 it("rejects required system controls on mount and update, and keeps optional hints off HTML", () =>
 	runPlay(
 		Effect.gen(function* () {
 			const { host } = yield* TestHost.TestHost
+			const toggle = build("toggle")
 			const required = { [UI.Presentation.key]: "system" }
-			expect(() => host.createElement("ts:toggle", { annotations: required })).toThrow(
-				/System presentation unavailable for ts:toggle/,
+			expect(() => host.createElement(toggle.tag, { ...toggle.props, annotations: required })).toThrow(
+				/System presentation unavailable for ts:pressable/,
 			)
-			const node = host.createElement("ts:toggle", {})
+			const node = host.createElement(toggle.tag, toggle.props)
 			host.setProp(node, UI.ANNOTATIONS_PROP, {
 				[UI.Presentation.key]: "adaptive",
 				"apple.symbol": "bell",
@@ -22,7 +77,7 @@ it("rejects required system controls on mount and update, and keeps optional hin
 			expect(node.attrs).not.toHaveProperty("data-annotations")
 			expect(node.props).not.toHaveProperty("annotations")
 			expect(() => host.setProp(node, UI.ANNOTATIONS_PROP, required)).toThrow(
-				/System presentation unavailable for ts:toggle/,
+				/System presentation unavailable for ts:pressable/,
 			)
 		}),
 	))
@@ -31,20 +86,46 @@ it("uses the current tab layout independently of tint and restores a strip after
 	runPlay(
 		Effect.gen(function* () {
 			const { host } = yield* TestHost.TestHost
-			const node = host.createElement("ts:tabBar", {})
+			const tabBarView = build("tabBar")
+			const node = host.createElement(tabBarView.tag, tabBarView.props)
 			if (node._tag !== "Element") throw new Error("Missing tab bar")
 			const indicator = () =>
 				node.children.find(
 					(part) => part._tag === "Element" && part.attrs["data-ts-part"] === "indicator",
 				)
-			host.setProp(node, "tabs", [{ id: "a", label: "General", tint: "gray" }])
+			host.setProp(node, "args", { tabs: [{ id: "a", label: "General", tint: "gray" }] })
 			expect(indicator()).toBeUndefined()
-			host.setProp(node, "tabs", [{ id: "a", label: "General" }])
+			host.setProp(node, "args", { tabs: [{ id: "a", label: "General" }] })
 			host.setProp(node, UI.ANNOTATIONS_PROP, { [TabLayout.key]: "sidebar" })
 			expect(node.attrs["aria-orientation"]).toBe("vertical")
 			expect(indicator()).toBeDefined()
 			host.setProp(node, UI.ANNOTATIONS_PROP, undefined)
 			expect(node.attrs["aria-orientation"]).toBeUndefined()
 			expect(indicator()).toBeUndefined()
+		}),
+	))
+
+it("distinguishes a requested scroll from verified row placement", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { host } = yield* TestHost.TestHost
+			const commands = yield* UI.Host
+			const listView = build("list")
+			const list = host.createElement(listView.tag, listView.props)
+			const itemView = build("item")
+			const row = host.createElement(itemView.tag, itemView.props)
+			host.setProp(row, UI.KEY_PROP, "match")
+			host.insertBefore(list, row, undefined)
+			yield* commands.scrollTo(list, { to: "start" })
+			yield* commands.scrollTo(list, { key: "match" })
+			expect(yield* Effect.flip(commands.scrollTo(list, { key: "missing" }))).toMatchObject({
+				command: "scrollTo",
+			})
+			expect(
+				yield* Effect.flip(commands.revealRow(list, { key: "match", center: true })),
+			).toMatchObject({
+				command: "revealRow",
+				reason: "post-scroll measurements unavailable",
+			})
 		}),
 	))

@@ -41,8 +41,8 @@ import {
 } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Effect, Layer, Match, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import type { Glyph } from "./Icon.ts"
 import { CHECK_MS } from "./motion.ts"
 import { closeOverlay, finishExit, SITE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
@@ -114,7 +114,7 @@ const SiteControlsModel = Schema.Struct({
 })
 type SiteControlsModel = typeof SiteControlsModel.Type
 
-const SiteControlsDef = UI.core({
+const SiteControlsDef = barkScreen({
 	name: "SiteControls",
 	model: SiteControlsModel,
 	message: SiteControlsMessage,

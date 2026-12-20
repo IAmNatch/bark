@@ -381,8 +381,10 @@ For a portable component, use `const compact = UI.subset(["button", "text"])` an
 `compact(options).make(...)` in place of `UI.component(options).make(...)`.
 The declared list is the set of builders the component requires. `Mod.screen`
 accepts subsets of Bark's controls and rejects components that declare additional
-builders, including the unrestricted Tessera vocabulary. Bark currently renders these screens in the same isolated web frame
-as HTML widgets.
+builders, including the unrestricted Tessera vocabulary. The [widget controls](../packages/mod-ui/src/controls.ts)
+compose boxes, text, images and pressables. The web frame renders those parts in the DOM.
+On Rune, an isolated helper sends the parts and their events to the native host, which supplies the
+theme and icon artwork.
 
 ### Compose an HTML view
 

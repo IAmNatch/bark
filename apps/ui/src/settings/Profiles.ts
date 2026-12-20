@@ -12,8 +12,9 @@ import {
 	ShellCommand,
 } from "@bark/protocol"
 import { Component, Renderer, UiSchema } from "@effect/ui"
-import { Legacy as UI, TesseraCommand, TextField } from "@mapletechlabs/tessera/ui"
+import { UI, TesseraCommand, TextField } from "@mapletechlabs/tessera/ui"
 import { Result, Schema } from "effect"
+import { barkScreen } from "../tessera/screen.ts"
 import { isMac, shortcutText } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { SyncSettings } from "../SyncSettings.ts"
@@ -41,7 +42,7 @@ const ProfilesModel = Schema.Struct({
 })
 type ProfilesModel = typeof ProfilesModel.Type
 
-const ProfilesDef = UI.core({
+const ProfilesDef = barkScreen({
 	name: "ProfilesSettings",
 	props: BrowserState,
 	model: ProfilesModel,

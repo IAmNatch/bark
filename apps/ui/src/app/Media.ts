@@ -8,8 +8,8 @@
  */
 import { NowPlaying, ShellCommand, TabId } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Clock, Schema, Stream } from "effect"
+import { barkScreen } from "../tessera/screen.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
 import { MediaStackView } from "../tessera/media.ts"
 
@@ -48,7 +48,7 @@ const MediaProps = Schema.Struct({
 	pictureInPicture: Schema.Boolean,
 })
 
-const MediaDef = UI.core({
+const MediaDef = barkScreen({
 	name: "MediaPlayers",
 	props: MediaProps,
 	model: MediaModel,

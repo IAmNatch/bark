@@ -1,9 +1,9 @@
 /**
  * Tessera extension for Bark's first-launch onboarding steps (`Onboarding.ts`).
  * Draws the `ob-*` surface over the intro's paper, preserving `rune/Welcome.ts` and every ARIA / keyboard
- * contract while `Onboarding.ts` is `UI.core`.
+ * contract while `Onboarding.ts` is `barkScreen`.
  */
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { NativeClass } from "../native-contract.ts"

@@ -201,7 +201,7 @@ export function tesseraSettingsStyle(
 		return true
 	}
 
-	// 3. Settings navigation vertical tabBar (`ts:tabBar`)
+	// 3. Vertical tab bar for Settings navigation
 	if (t === "tabBar") {
 		Object.assign(a, resolveForRune({ target: "tabBar", surface: SURFACE }))
 		return true
@@ -408,7 +408,7 @@ export function tesseraSettingsStyle(
 		return true
 	}
 
-	// 5. Grids & grid/account items (`ts:grid`, `ts:item`)
+	// 5. Grids and account rows
 	if (t === "grid") {
 		const density = option(n, "density")
 		if (density === "tight") {

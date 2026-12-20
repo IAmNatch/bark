@@ -1,5 +1,5 @@
 /**
- * Tessera parts shared by Settings pages (`UI.core`): a scrolling page, a titled card group, a justified
+ * Tessera parts shared by Settings pages (`barkScreen`): a scrolling page, a titled card group, a justified
  * property row, a switch, a segmented choice group, and an action button.
  */
 import {
@@ -11,11 +11,12 @@ import {
 	type Profile,
 } from "@bark/protocol"
 import type { View } from "@effect/ui"
-import { type IconName, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { type IconName, UI } from "@mapletechlabs/tessera/ui"
 import { shortcutText } from "../keys.ts"
-import { capsOf } from "../tessera/primitives.ts"
+import type { BarkControl } from "../tessera/screen.ts"
+import { capsOf } from "../tessera/parts.ts"
 
-export type SettingsH<M> = View.WithTags<M, unknown, UI.Subset<UI.CoreKey>>
+export type SettingsH<M> = View.WithTags<M, unknown, UI.Subset<BarkControl>>
 
 export const activeProfileOf = (browser: BrowserState): Profile | undefined =>
 	browser.profiles.find((each) => each.id === browser.activeProfileId)

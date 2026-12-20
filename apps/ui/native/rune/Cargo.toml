@@ -38,6 +38,8 @@ bark-chromium = { path = "../../../shell/native/chromium", optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 # The adapter Rune gives its own window, for the surfaces Rune gives none (`src/reader.rs`).
 accesskit_macos = "0.27.2"
+objc2 = "0.6.5"
+objc2-metal = { version = "0.3.2", default-features = false, features = ["MTLTexture"] }
 
 [features]
 # Chromium pages are Bark's default. `--no-default-features` builds WebKit alone.

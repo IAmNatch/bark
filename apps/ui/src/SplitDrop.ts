@@ -15,8 +15,8 @@ import {
 	type TabId,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Equal, Match, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { titleOf } from "./tabs.ts"
@@ -38,7 +38,7 @@ const SplitDropModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
 })
 
-const SplitDropDef = UI.core({
+const SplitDropDef = barkScreen({
 	name: "SplitDrop",
 	model: SplitDropModel,
 	message: SplitDropMessage,

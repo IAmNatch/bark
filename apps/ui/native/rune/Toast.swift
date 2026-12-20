@@ -91,10 +91,9 @@ extension CALayer {
 
 // A sibling of the web surfaces, so even a toast over a link leaves the link clickable.
 // AppKit composites the spring and the rolling number without waking the shell renderer.
-// Every size, colour and beat is set here; `apps/ui/src/Toast.ts` says which toast shows
-// and what it reads.
+// Tessera selects the material, the shell supplies the theme colours and Toast.ts supplies the words.
 final class ToastSurface: NSView {
-  private let pill = NSView()
+  private let pill = GlassPill(frame: .zero)
   private let edge = CALayer()
   private let tint = CAGradientLayer()
   private let icon = GlyphView()
@@ -102,6 +101,8 @@ final class ToastSurface: NSView {
   private let dot = CALayer()
   private let tick = GlyphView()
   private let label = NSTextField(labelWithString: "")
+  private var ink = NSColor.labelColor
+  private var muted = NSColor.secondaryLabelColor
   private var current: Int?
   private var zoom: Int?
   weak var surface: NSView?
@@ -120,23 +121,20 @@ final class ToastSurface: NSView {
     super.init(frame: frame)
     isHidden = true
     wantsLayer = true
-    pill.wantsLayer = true
     // `0 4px 12px rgb(0 0 0 / 14%)`: a CSS blur is twice Core Animation's radius.
-    pill.layer?.shadowOpacity = 0.14
     pill.layer?.shadowRadius = 6
     pill.layer?.shadowOffset = CGSize(width: 0, height: -4)
     edge.borderWidth = 0.5
-    tint.borderWidth = 0.5
     tint.startPoint = CGPoint(x: 0.5, y: 1)
     tint.endPoint = CGPoint(x: 0.5, y: 0)
     for layer in [edge, tint] {
       layer.cornerCurve = .continuous
-      pill.layer?.addSublayer(layer)
+      pill.content.layer?.addSublayer(layer)
     }
     addSubview(pill)
     for view in [label, icon, check] {
       view.wantsLayer = true
-      pill.addSubview(view)
+      pill.content.addSubview(view)
     }
     // An 11 point disc in the accent, ringed by 1.5 points of the pill's own colour.
     check.layer?.cornerRadius = 7
@@ -164,9 +162,16 @@ final class ToastSurface: NSView {
     let width = min(bounds.width - 32, left + 18 + gap + words + right)
     let x = compact ? bounds.width - 16 - width : (bounds.width - width) / 2
     pill.frame = NSRect(x: round(x), y: 16, width: width, height: height)
-    let radius: CGFloat = compact ? 10 : 12
+    let radius: CGFloat = pill.hasGlass ? height / 2 : (compact ? 10 : 12)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    // The fallback gradient would cover the system material and its edge.
+    edge.isHidden = pill.hasGlass
+    tint.isHidden = pill.hasGlass
+    tint.borderWidth = 0.5
+    label.textColor = pill.hasGlass ? .labelColor : ink
+    icon.tint = pill.hasGlass ? .secondaryLabelColor : muted
+    pill.layer?.shadowOpacity = pill.hasGlass ? 0 : 0.14
     tint.frame = pill.bounds
     tint.cornerRadius = radius
     edge.frame = pill.bounds.insetBy(dx: -0.5, dy: -0.5)
@@ -189,7 +194,9 @@ final class ToastSurface: NSView {
     for view in [pill, label, icon, check, tick] { view.layer?.removeAllAnimations() }
     tick.layer?.mask = nil
   }
-  func updateMotion() {
+  func updateDisplayOptions() {
+    pill.updateMaterial()
+    place()
     if reduced {
       stopMotion()
       isHidden = current == nil
@@ -251,8 +258,9 @@ final class ToastSurface: NSView {
     func color(_ role: String, _ fallback: String) -> NSColor {
       NSColor(cmd[role] as? String ?? fallback)
     }
-    let ink = color("ink", "#2c1a11")
+    ink = color("ink", "#2c1a11")
     let dark = cmd["dark"] as? Bool == true
+    pill.configure(glass: cmd["material"] as? String == "glass", dark: dark)
     let foot = color("bottom", "#fbeee3f7")
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -265,7 +273,7 @@ final class ToastSurface: NSView {
     dot.backgroundColor = color("accent", "#167247").cgColor
     CATransaction.commit()
     icon.glyph = cmd["glyph"] as? String ?? ""
-    icon.tint = color("muted", "#2c1a11ad")
+    muted = color("muted", "#2c1a11ad")
     tick.tint = color("palette", "#ffffff")
     // A toast that says something failed has nothing to tick.
     check.isHidden = zoom != nil || cmd["failed"] as? Bool == true
@@ -273,7 +281,6 @@ final class ToastSurface: NSView {
       zoom == nil
       ? .systemFont(ofSize: 13, weight: .medium)
       : .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
-    label.textColor = ink
     label.lineBreakMode = .byTruncatingTail
     if !reduced && !fresh, let zoom, let previous, zoom != previous {
       let roll = CATransition()
@@ -364,6 +371,7 @@ final class ToastSurface: NSView {
     let keys =
       (pill.layer?.animationKeys() ?? []) + (label.layer?.animationKeys() ?? [])
       + (check.layer?.animationKeys() ?? [])
-    return label.stringValue + " " + (reduced ? "reduced " : "") + keys.joined(separator: ",")
+    let material = pill.hasGlass ? "glass " : "plain "
+    return label.stringValue + " " + material + (reduced ? "reduced " : "") + keys.joined(separator: ",")
   }
 }

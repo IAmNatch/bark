@@ -17,8 +17,8 @@ import {
 	Toast,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { isMac, shortcutKeys } from "./keys.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -45,7 +45,7 @@ const LittleArcModel = Schema.Struct({
 	said: Schema.NullOr(Toast),
 })
 
-const LittleArcDef = UI.core({
+const LittleArcDef = barkScreen({
 	name: "LittleArc",
 	props: LittleArcProps,
 	model: LittleArcModel,

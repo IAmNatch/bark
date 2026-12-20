@@ -1,6 +1,17 @@
 import { alpha, linearGradient, lit, px, ring, shadowLayer } from "@mapletechlabs/tessera/style"
 import { b } from "./Tokens.ts"
 
+// AppKit renders the labels inside each glass capsule.
+export const barkLinkCapsuleExt = b.defineRecipe({
+	extension: "bark.linkCapsule",
+	base: { root: { material: "floating", radius: "full" } },
+})
+
+export const barkToastPillExt = b.defineRecipe({
+	extension: "bark.toastPill",
+	base: { root: { material: "floating", radius: "full" } },
+})
+
 export const barkMarkExt = b.defineRecipe({
 	extension: "bark.mark",
 	parts: { glyph: "part" },

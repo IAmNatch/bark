@@ -19,6 +19,14 @@ it(
 	() =>
 		runeFlow(({ browser, action, shell, captureShell }) =>
 			Effect.gen(function* () {
+				const address = () =>
+					[...shell.nodes.values()].find((n) => n.attrs.class?.split(" ").includes("address"))
+				const docked = yield* waitForPatch(() => {
+					const item = address()
+					if (!item) throw new Error("Missing address field")
+					expect(item.attrs).not.toHaveProperty("material")
+					return item.attrs
+				})
 				action("ToggleSidebar")
 				yield* waitForPatch(() => expect(browser.state().sidebarVisible).toBe(false))
 				const zone = (name: string) =>
@@ -39,7 +47,13 @@ it(
 					if (!sidebar) throw new Error("The sidebar is not floating")
 					return sidebar
 				})
-				expect(floating.attrs).toMatchObject({ floating: "5", radius: "12", clip: "1" })
+				expect(floating.attrs).toMatchObject({
+					floating: "5",
+					radius: "12",
+					clip: "1",
+					material: "glass",
+				})
+				expect(address()?.attrs).toEqual(docked)
 				const width = browser.state().sidebarWidth
 				for (let t = 0, frame = 0; t <= FLOATING_REVEAL_MS; t += FRAME_MS, frame++)
 					captureShell("floating-in-" + String(frame).padStart(3, "0"), [

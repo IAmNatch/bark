@@ -13,7 +13,7 @@ import type { Node } from "./Host.ts"
 import { INHERITED, nativeStyle, type ShellStyle } from "./Styles.ts"
 import { always, cascade, type Part, rule, type Rule, where } from "./rules.ts"
 import { numberRow, type SurfaceControlAction } from "./Wire.ts"
-import { resolveForRune } from "./BarkDesign.ts"
+import { resolveForRune, resolveRole } from "./BarkDesign.ts"
 import { tesseraLayer, tesseraStyle, tesseraText } from "./TesseraStyles.ts"
 
 /** Declared Tessera panel surfaces: styled declaratively via `BarkDesign`, bypassing generic HTML `PARTS`. */
@@ -258,7 +258,10 @@ const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 		const left = Math.max(8, Math.min(middle + 22 - NEW_MENU_WIDTH, w - NEW_MENU_WIDTH - 8))
 		const top = (anchor?.y ?? h) - 12 - height
 		style(a, { width: NEW_MENU_WIDTH, height, radius: 14, padding: 6, gap: 0, shadow: "new-menu" })
-		Object.assign(a, { panel: "1", fill: "new-menu", color: NEW_MENU_TEXT })
+		Object.assign(a, resolveRole("menu.darkPanel"), {
+			panel: "1",
+			color: NEW_MENU_TEXT,
+		})
 		at(a, left, top)
 		// A 12 point square on its corner, 5 below the card, over the plus.
 		a.arrow = numberRow("arrow", [middle - left - 6, height - 7])

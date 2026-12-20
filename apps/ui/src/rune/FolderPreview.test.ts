@@ -53,6 +53,11 @@ it("previews a collapsed folder after a rest on its header, searches it, and ope
 					n.attrs.class?.startsWith("folder-preview"),
 				)
 				expect(card?.attrs.left).toBe(String(browser.state().sidebarWidth + PREVIEW.gap))
+				expect(card?.attrs).toMatchObject({
+					appearance: "dark",
+					material: "glass",
+					materialToken: "preview",
+				})
 				expect(card?.attrs.width).toBe(String(PREVIEW.width))
 				// Centred on the header: its middle is at 145, and the card is 188 tall.
 				expect(card?.attrs.top).toBe(String(145 - 188 / 2))

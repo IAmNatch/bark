@@ -20,8 +20,9 @@ import {
 } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { TesseraCommand, TextField } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import {
@@ -54,7 +55,7 @@ const EditorModel = Schema.Struct({
 })
 type EditorModel = typeof EditorModel.Type
 
-const EditorDef = UI.core({ name: "ProfileEditor", model: EditorModel, message: EditorMessage })
+const EditorDef = barkScreen({ name: "ProfileEditor", model: EditorModel, message: EditorMessage })
 
 type H = Component.Helper<typeof EditorDef>
 

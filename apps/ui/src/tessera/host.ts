@@ -1,14 +1,12 @@
 /**
- * Tessera on Bark's hosts. `wrapHost` wraps an HTML host (Rune's, or Effect UI's test host) so each `ts:*`
- * element gets the parts its primitive builds (`primitives.ts`), as Tessera's web host wraps the DOM; every
- * other element passes through. `Tessera.Host`'s commands act on the part a command means (a field's input)
- * through `Html.Host`, so one renderer serves the native window and the play tests alike.
+ * Play and Rune share a host for Tessera primitives and platform extensions. Commands use
+ * the native part that owns focus or selection, such as a field's input.
  */
 import { Renderer, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { UI } from "@mapletechlabs/tessera/ui"
 import { Effect, Result } from "effect"
-import { create, type Kit, type Listener, type Primitive } from "./primitives.ts"
+import { create, type Kit, type Primitive } from "./primitives.ts"
 
 type Handlers = Readonly<Record<string, View.Handler<unknown, any>>>
 
@@ -128,9 +126,6 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 			changed = true
 			return primitive.outer
 		},
-		setAttr: (node, name, value, previous) => {
-			if (!created.has(node)) inner.setAttr(node, name, value, previous)
-		},
 		normalizeAttrs: (node, attrs) =>
 			created.has(node) || inner.normalizeAttrs === undefined
 				? attrs
@@ -240,24 +235,24 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 				return { focused }
 			}),
 		scrollTo: (node, to) =>
-			Effect.sync(() => {
+			Effect.suspend(() => {
 				// SAFETY: as in `target`.
-				const primitive = live.get(node as N)
-				if (primitive?.scrollTo !== undefined) primitive.scrollTo(to)
+				const list = live.get(node as N)
+				return list?.scrollTo?.(to)
+					? Effect.void
+					: Effect.fail(
+							new UI.CommandRefusedError({ command: "scrollTo", reason: "target unavailable" }),
+						)
 			}),
-		revealRow: (node, to) => {
-			// SAFETY: as in `target`.
-			const primitive = live.get(node as N)
-			if (primitive?.scrollTo === undefined) {
-				return Effect.fail(
-					new UI.CommandRefusedError({ command: "revealRow", reason: "scroll unavailable" }),
-				)
-			}
-			return Effect.sync(() => {
-				primitive.scrollTo?.(to)
-				return { key: to.key, placement: "exact" as const, delta: 0 }
-			})
-		},
+		// Rune reports bounds on input, not after the scroll settles. Its cached
+		// rectangles cannot verify a row's position. Use scrollTo for unverified jumps.
+		revealRow: () =>
+			Effect.fail(
+				new UI.CommandRefusedError({
+					command: "revealRow",
+					reason: "post-scroll measurements unavailable",
+				}),
+			),
 		measure: (node) => Effect.sync(() => html.measure(target(node))),
 		select: (node, range) => {
 			if (!UI.validRange(range)) {
@@ -273,5 +268,3 @@ export const wrapHost = <N extends object>(inner: Renderer.Host<N>, html: Html.H
 	}
 	return { host, commands }
 }
-
-export type { Listener }

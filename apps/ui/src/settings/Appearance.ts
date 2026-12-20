@@ -14,8 +14,9 @@ import {
 	ThemeMode,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { type IconName, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { type IconName } from "@mapletechlabs/tessera/ui"
 import { Match, Schema } from "effect"
+import { barkScreen } from "../tessera/screen.ts"
 import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { ThemeSwatch } from "../tessera/extensions.ts"
@@ -32,7 +33,7 @@ const AppearanceMessage = UiSchema.TaggedEnum({
 	ClickedDarkenInDarkAppearance: { enabled: Schema.Boolean },
 })
 
-const AppearanceDef = UI.core({
+const AppearanceDef = barkScreen({
 	name: "AppearanceSettings",
 	props: BrowserState,
 	model: Schema.Struct({}),

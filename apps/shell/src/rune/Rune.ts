@@ -2,6 +2,7 @@ import { appDirectory } from "../app-directory.ts"
 import { ProfileFailed, ProfileLock } from "./profile.ts"
 import { RuneHandoff, revealAccent, selectedTabDrawn } from "./Handoff.ts"
 import { webAddress } from "../web-address.ts"
+import { capsuleMaterial } from "@bark/ui/rune/BarkDesign"
 import { runeDocument } from "@bark/ui/rune/Document"
 import { pictureResources } from "@bark/ui/rune/Pictures"
 import {
@@ -256,6 +257,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 							op: "linkPreview",
 							id: windowId,
 							...linkPreviewWords(preview),
+							material: capsuleMaterial("bark.linkCapsule"),
+							dark: shownTheme(state).backdrop.scheme === "Dark",
 							fill: linkPreviewFill(blendedColors(shownTheme(state).backdrop)[0]),
 							...preview.frame,
 						},
@@ -287,6 +290,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			const next = encodeHostCommand({
 				...base,
 				serial: toast.id,
+				material: capsuleMaterial("bark.toastPill"),
 				zoom: toast.zoom ?? null,
 				text,
 				glyph,

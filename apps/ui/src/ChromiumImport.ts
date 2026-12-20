@@ -16,7 +16,6 @@ import {
 	type ChromiumSelection,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Match, Schema, Stream } from "effect"
 import {
 	CHROMIUM_STEP_LINES,
@@ -32,6 +31,7 @@ import {
 	pickedOf,
 	profileLabelOf,
 } from "./chromium-library.ts"
+import { barkScreen } from "./tessera/screen.ts"
 import { plural } from "./arc-library.ts"
 import { importFromChromium, sheetKeys } from "./import-sheet.ts"
 import { closeOverlay, finishExit, SHEET_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
@@ -70,7 +70,7 @@ const ChromiumImportModel = Schema.Struct({
 })
 type ChromiumImportModel = typeof ChromiumImportModel.Type
 
-const ChromiumImportDef = UI.core({
+const ChromiumImportDef = barkScreen({
 	name: "ChromiumImport",
 	model: ChromiumImportModel,
 	message: ChromiumImportMessage,

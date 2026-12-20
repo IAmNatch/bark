@@ -428,6 +428,7 @@ it("draws the top bar on the page's colour, with one card round the bar and the 
 	})
 
 	const address = compute(part("address loading"), bar)
+	expect(address.attrs.material).toBeUndefined()
 	expect(address.attrs).toMatchObject({
 		height: "28",
 		radius: "8",

@@ -5,7 +5,7 @@
  */
 import { ProfileIcon, UpdatedCardRow, WindowButton } from "@bark/protocol"
 import type { View } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { bucketRing, DECLARED, NativeClass, nativeAttributes } from "../native-contract.ts"

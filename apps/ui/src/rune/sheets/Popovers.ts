@@ -1,7 +1,25 @@
 import { MENU_ROW_HEIGHT } from "../../menu-nav.ts"
 import { focusRing, pinAnchor, px } from "@mapletechlabs/tessera/style"
-import { FIND_BAR_HEIGHT, FIND_BAR_WIDTH, b } from "./Tokens.ts"
+import { b } from "./Tokens.ts"
 import { paletteTextField, paletteButton, baseFrame } from "./Controls.ts"
+
+const siteRow = b.defineRecipe({
+	role: "site.row",
+	base: {
+		root: {
+			layout: "row",
+			align: "center",
+			gap: 12,
+			height: 52,
+			marginX: -6,
+			paddingX: 6,
+			radius: "lg",
+		},
+		states: { disabled: { root: { opacity: 0.45 } } },
+	},
+	inert: ["disabled"],
+})
+const siteRowText = b.role("site.rowText", { grow: true })
 
 export const popoverRoles = [
 	b.role("site.actions", { gap: 8, zIndex: 1, host: { rune: { columns: "4", enter: "0" } } }),
@@ -70,34 +88,33 @@ export const popoverRoles = [
 		color: "on-glyph",
 		pin: pinAnchor("bottomEnd", { offsetX: -5, offsetY: -5 }),
 	}),
-	b.defineRecipe({
-		role: "site.row",
-		base: {
-			root: {
-				layout: "row",
-				align: "center",
-				gap: 12,
-				height: 52,
-				marginX: -6,
-				paddingX: 6,
-				radius: "lg",
-			},
-			states: { disabled: { root: { opacity: 0.45 } } },
+	siteRow,
+	b.role("site.glyph", { size: 18 }),
+	b.role("site.pinGlyph", { size: 12 }),
+	b.role("menu.glyph", { size: 14 }),
+	b.role(
+		"site.rowIcon",
+		{
+			layout: "row",
+			align: "center",
+			justify: "center",
+			size: 40,
+			radius: px(20),
+			background: "well",
+			color: "muted",
 		},
-		inert: ["disabled"],
-	}),
-	b.role("site.rowIcon", {
-		layout: "row",
-		align: "center",
-		justify: "center",
-		size: 40,
-		radius: px(20),
-		background: "well",
-		color: "muted",
-	}),
-	b.role("site.rowText", { grow: true }),
+		{
+			invalid: { background: "blocked-wash", color: "blocked" },
+			checked: { background: "on", color: "on-glyph" },
+		},
+	),
+	siteRowText,
 	b.role("site.rowTitle", { fontSize: 15, weight: "header", leading: 19, tracking: -0.15 }),
-	b.role("site.rowState", { fontSize: 13, weight: 450, leading: 17, color: "muted", numeric: true }),
+	b.role(
+		"site.rowState",
+		{ fontSize: 13, weight: 450, leading: 17, color: "muted", numeric: true },
+		{ invalid: { color: "blocked" } },
+	),
 	b.role("site.zoom", { layout: "row", align: "center", gap: 6 }),
 	b.defineRecipe({
 		role: "site.round",
@@ -252,20 +269,6 @@ export const popoverRoles = [
 		color: "muted",
 	}),
 	b.role("barkMenu.rule", { height: 1, marginX: 8, marginY: 4, background: "rule" }),
-	b.role("findBar.bar", {
-		layout: "row",
-		align: "center",
-		gap: 2,
-		width: FIND_BAR_WIDTH,
-		height: FIND_BAR_HEIGHT,
-		paddingStart: 14,
-		paddingEnd: 6,
-		radius: "lg",
-		background: "sheet",
-		shadow: "bar",
-		pin: pinAnchor("topStart", { offsetX: 16, offsetY: 16 }),
-		host: { rune: { fillEnd: "sheet-end" } },
-	}),
 	b.role("prompt.glyphs", { layout: "row", align: "center", gap: 6 }),
 	b.role("prompt.fields", { layout: "column", gap: 8, marginTop: 14 }),
 	b.role("prompt.text", {
@@ -360,3 +363,80 @@ export const promptPopoverSurface = b.defineSurface({
 
 /** Surface 11: Popovers / SiteControls / Bark Menus. */
 export const popoversSurface = b.defineSurface({ name: "popovers" })
+
+export const macPopoverSurface = b.defineSurface({
+	name: "macPopovers",
+	extends: "popovers",
+	recipes: [
+		// On Mac the whole popover is one material. Use quiet controls within it and
+		// keep permission values in a trailing column, like a menu's key equivalents.
+		b.role(
+			"site.action",
+			{
+				layout: "row",
+				align: "center",
+				justify: "center",
+				height: 32,
+				radius: px(16),
+				background: "fg-7",
+				host: { rune: { anchor: true } },
+			},
+			{
+				hover: { backgroundOverlay: "fg-11" },
+				pressed: { backgroundOverlay: "fg-20", scale: 0.97 },
+				focusVisible: { focusRing: focusRing("focus", 2, 2) },
+			},
+		),
+		b.role("site.heading", {
+			fontSize: 11,
+			weight: "semibold",
+			color: "muted",
+			leading: 15,
+			marginTop: 14,
+			marginBottom: 5,
+		}),
+		b.role("site.glyph", { size: 16 }),
+		b.role(
+			"site.rowIcon",
+			{
+				layout: "row",
+				align: "center",
+				justify: "center",
+				size: 22,
+				color: "muted",
+			},
+			{
+				invalid: { color: "blocked" },
+				checked: { color: "accent" },
+			},
+		),
+		b.role("site.rowTitle", { fontSize: 13, weight: "strong", leading: 17 }),
+		b.role(
+			"site.rowState",
+			{ fontSize: 12, leading: 16, color: "muted", numeric: true },
+			{ invalid: { color: "blocked" } },
+		),
+		b.role("site.secure", {
+			layout: "row",
+			align: "center",
+			gap: 5,
+			height: 28,
+			paddingStart: 3,
+			paddingEnd: 6,
+			radius: px(7),
+			color: "muted",
+			fontSize: 12,
+			weight: "strong",
+		}),
+	].map((recipe) => ({ mode: "replace", target: recipe.target, recipe })),
+})
+export const macSettingsSurface = b.defineSurface({
+	name: "macSettings",
+	extends: "macPopovers",
+	recipes: [
+		b.extendRecipe(siteRow, { base: { root: { height: 32, gap: 8, radius: px(9) } } }),
+		b.extendRecipe(siteRowText, {
+			base: { root: { layout: "row", align: "center", justify: "between", gap: 6 } },
+		}),
+	],
+})

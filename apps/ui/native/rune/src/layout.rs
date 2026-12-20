@@ -48,10 +48,24 @@ impl Tree {
         let class = item.tokens("class");
         let handles = item.tokens("events");
         let number = |k: &str| attr(k).and_then(|v| v.parse::<f32>().ok());
+        let glass = self.glass_enabled && item.native_material();
+        #[cfg(target_os = "macos")]
+        if glass {
+            // AppKit takes points directly. The squircle conversion belongs to Rune only.
+            let radius = number("radius").unwrap_or_default();
+            let dark = attr("appearance") == Some("dark");
+            let panel = super::surface::Glass { id, radius, dark };
+            let mut panels = self.glass.borrow_mut();
+            if let Some(current) = panels.iter_mut().find(|p| p.id == id) {
+                *current = panel;
+            } else {
+                panels.push(panel);
+            }
+        }
         let ink = |k: &str| attr(k).map(|name| self.glyph_ink(name));
         let color = |k: &str| attr(k).and_then(|value| self.tint(value));
         // The grain over the theme, where this part draws it.
-        let film = item.film(env.grain_scale);
+        let film = if glass { None } else { item.film(env.grain_scale) };
         // Text and glyphs with no colour of their own take the theme's ink, never a fixed grey.
         let ink_text = || {
             self.palette
@@ -294,7 +308,7 @@ impl Tree {
                 film.map(|film| film.tile()),
                 film.map_or(0., |film| film.layer()),
             );
-            if let Some(image) = item.wash(env.grain_scale) {
+            if !glass && let Some(image) = item.wash(env.grain_scale) {
                 // `backdrop` under 1: the theme washed over what is behind the part, then its
                 // grain, both cut to the part's own box. The web keeps such a part apart from
                 // what is behind it (`isolation: isolate`), so its noise is overlaid on the wash
@@ -364,11 +378,19 @@ impl Tree {
             let at = self.follow_scroll.clone();
             el = el.on_scroll_offset(move |pos| at.set(pos));
         }
-        if let Some(image) = &item.gradient {
+        // A material owns its background. Keep the paint token live so a preference
+        // change can switch to it without a document patch.
+        // The shared sheet colors have a translucent edge. Make both stops opaque
+        // for material fallbacks without changing the opacity of the whole panel.
+        let fallback = color("materialFallback");
+        let fill = || fallback.map(|c| c.alpha(1.)).or_else(|| color("fill"));
+        if glass {
+            el = el.mark(id as u32);
+        } else if let Some(image) = &item.gradient {
             if !class(cls::OB_WINDOW) && !class(cls::OB_SWATCH) && item.wash(1.).is_none() {
                 el = el.pixels(image.at(env.grain_scale))
             }
-        } else if let Some(fill) = color("fill")
+        } else if let Some(fill) = fill()
             && !(picture.is_some() && class(cls::FAVICON))
         {
             // Under grain a flat colour is drawn as the theme's picture is.
@@ -376,7 +398,7 @@ impl Tree {
             // The popover surface runs from one colour at the top to another at the bottom. A
             // gradient is painted over the fill, so a translucent surface takes it alone.
             el = match color("fillEnd") {
-                Some(end) => el.gradient(fill, end),
+                Some(end) => el.gradient(fill, if fallback.is_some() { end.alpha(1.) } else { end }),
                 None => el.fill(fill),
             };
         }
@@ -392,7 +414,7 @@ impl Tree {
         if let Some(tab) = attr("matched") {
             el = el.matched(format!("tab:{tab}")).matched_crop();
         }
-        if attr("clip").is_some() {
+        if glass || attr("clip").is_some() {
             // Children are cut to the part's own corners, so a picture never pokes past them.
             // With none it is cut square, as `overflow: hidden` cuts a box.
             el = el.clip_rounded(item.corner().map_or(0., |corner| corner.radius));
@@ -533,17 +555,17 @@ impl Tree {
             el = paint::corners(el, radii, item.round());
         }
         el = item.outlined(self, el);
-        if let Some(token) = attr("shadow") {
+        if let Some(token) = attr("shadow").filter(|_| !glass) {
             // `shadowScheme`: the palette's scheme a part on a page's colour casts its shadow in.
             let scheme = attr("shadowScheme").unwrap_or("scheme");
             let dark = self.palette.get(scheme).is_some_and(|s| s == "dark");
             el = self.elevate(el, token, dark);
         }
         // A part that is all shadow (the page's place) keeps its middle clear, as CSS does.
-        if attr("fill").is_none() && item.gradient.is_none() && item.casts() {
+        if !glass && fallback.is_none() && attr("fill").is_none() && item.gradient.is_none() && item.casts() {
             el = el.fill(paint::CLEAR);
         }
-        if let Some(c) = color("ring") {
+        if let Some(c) = color("ring").filter(|_| !glass) {
             el = paint::hairline(
                 el,
                 p.map_or_else(|| number("ringWidth").unwrap_or(0.5), |p| p.ring_width),
@@ -554,7 +576,7 @@ impl Tree {
             el = paint::lip(el, c);
         }
         if let (Some(at), Some(fill)) =
-            (rows::attr::<f32, 2>(contract::rows::ARROW, attr("arrow")), color("fill"))
+            (rows::attr::<f32, 2>(contract::rows::ARROW, attr("arrow").filter(|_| !glass)), fill())
         {
             el = paint::arrow(el, at.all(), fill);
         }

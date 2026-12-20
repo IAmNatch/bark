@@ -1,9 +1,9 @@
 /**
  * Tessera extension for Bark's sidebar media players (`app/Media.ts`).
  * Draws the `.media-stack` and `.media-player` cards with artwork haze, animated bars, timeline slider
- * and transport controls while `app/Media.ts` is `UI.core`.
+ * and transport controls while `app/Media.ts` is `barkScreen`.
  */
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { NativeClass } from "../native-contract.ts"
 import type { Drawn } from "./overlays.ts"

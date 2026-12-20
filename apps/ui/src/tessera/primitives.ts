@@ -1,23 +1,23 @@
 /**
- * What each `ts:*` tag Bark draws is on an HTML host: its parts, built once, marked as Tessera's web marks
- * them (`data-ts`, `data-ts-part`, `data-ts-slot`, an option as `data-<name>`), so a host's styles find them
- * by the same hooks on every platform. Props change attributes and text; the parts raise the tag's events.
- * Rune styles the hooks (`rune/TesseraStyles.ts`); the play tests read the roles and names they carry.
+ * The shared primitive host and Bark's stateful extensions. Native parts keep their edit revisions,
+ * list relationships, focus and exit motion between patches. Layout and text come from screen.ts.
  */
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
-import type { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import type { UI } from "@mapletechlabs/tessera/ui"
 import * as Revisions from "@mapletechlabs/tessera/native/revisions"
-import { Schema } from "effect"
-import { NativeClass, nativeAttributes } from "../native-contract.ts"
+import { Predicate, Schema } from "effect"
+import { NativeClass } from "../native-contract.ts"
+import { capsOf, GLYPHS } from "./parts.ts"
 import { steppedChoice } from "../SheetControls.ts"
+import { controls, nativeKeys, type NativeControl } from "./controls.ts"
 import { extensions } from "./extensions.ts"
 import { commandHeight, introCover, isStepping, tabLayout } from "./presentation.ts"
 
 /** A listener on one of a primitive's parts: the host's payload in, whether it dispatched. */
-export type Listener = (payload: unknown, onMessage?: (options: View.EventOptions) => void) => boolean
+type Listener = (payload: unknown, onMessage?: (options: View.EventOptions) => void) => boolean
 
-export interface Events {
+interface Events {
 	readonly handlers: Readonly<Record<string, View.Handler<unknown, any>>>
 	readonly dispatch: (
 		event: string,
@@ -45,7 +45,7 @@ export interface Primitive<N> {
 	readonly focus?: N
 	/** After a patch changed anything: work out what depends on other primitives (a field's listbox). */
 	readonly sync?: () => void
-	readonly scrollTo?: (to: UI.ScrollTarget) => void
+	readonly scrollTo?: (to: UI.ScrollTarget) => boolean
 	/** Whether a listbox list (`role` `listbox`), and its content's id. */
 	readonly listbox?: () => string | undefined
 	/** A listbox row that is current: its option's id. */
@@ -96,30 +96,8 @@ const option = <N>(kit: Kit<N>, node: N, name: string, value: unknown) =>
 	kit.attr(node, `data-${name}`, typeof value === "string" ? value : undefined)
 
 /** A Bark glyph, drawn by the host from its class (`Icon.ts`). */
-export const glyph = <N>(kit: Kit<N>, name: string, part?: string) =>
+const glyph = <N>(kit: Kit<N>, name: string, part?: string) =>
 	kit.el("span", { class: `icon icon-${name}`, "aria-hidden": "true", "data-ts-part": part })
-
-/** Tessera's icon names that Bark draws under a name of its own. */
-const GLYPHS = new Map([
-	["arrow-left", "back"],
-	["arrow-up", "chevron-up"],
-	["maximize", "expand"],
-	["sparkles", "sparkle"],
-	["warning", "zap"],
-	["refresh", "reload"],
-	["dots", "more"],
-	["download", "downloads"],
-	["paintbrush", "brush"],
-	["keyboard", "key"],
-	["volume", "sound"],
-	["volume-mute", "muted"],
-	["trash", "clear"],
-	["folders", "folder"],
-	["robot", "agent"],
-	["profiles", "space"],
-	["dashboard", "auto"],
-	["integration", "puzzle"],
-])
 
 // BOUNDARY: a host's event payloads, plain data from Rune or the test host; each listener decodes its own.
 const KeyPayload = Schema.Struct({
@@ -178,16 +156,8 @@ const decodeTabs = Schema.decodeUnknownOption(
 const HOLD_FOCUS = { mousedown: { preventDefault: "always" } } as const
 
 /** `ctrl+alt+shift+meta+key`, in the order Tessera's `KeyChord` reads. */
-export const chordOf = (key: typeof KeyPayload.Type) =>
+const chordOf = (key: typeof KeyPayload.Type) =>
 	`${key.ctrl ? "ctrl+" : ""}${key.alt ? "alt+" : ""}${key.shift ? "shift+" : ""}${key.meta ? "meta+" : ""}${key.key}`
-
-/** The keys a shortcut shows, one cap each: space-separated, `Ctrl+Shift+T` by `+`, or `⌘⇧T` by glyph. */
-export const capsOf = (shortcut: string) => {
-	if (shortcut.includes(" ")) return shortcut.split(" ")
-	if (/(?<=.)\+(?=.)/.test(shortcut)) return shortcut.split(/(?<=.)\+(?=.)/)
-	if (/[⌘⌃⌥⇧⌫⇥↩↑↓←→]/.test(shortcut)) return Array.from(shortcut)
-	return [shortcut]
-}
 
 /** A modal over the page: a scrim that dismisses it, and the panel its children go in. */
 const sheet: Make = (kit, key) => {
@@ -443,19 +413,22 @@ const list: Make = (kit, key) => {
 		},
 		listbox: () => listbox,
 		scrollTo: (to) => {
-			if ("to" in to && to.to === "start")
+			if ("to" in to && to.to === "start") {
 				kit.html.scrollIntoView(kit.element(start), { block: "start" })
-			else if ("key" in to)
-				for (const each of kit.primitives()) {
-					if (each.rowKey !== to.key) continue
-					for (const above of kit.ancestors(each.outer))
-						if (above === outer) {
-							kit.html.scrollIntoView(kit.element(each.outer), {
-								block: to.center === true ? "center" : "nearest",
-							})
-							return
-						}
-				}
+				return true
+			}
+			if (!("key" in to)) return false
+			for (const each of kit.primitives()) {
+				if (each.rowKey !== to.key) continue
+				for (const above of kit.ancestors(each.outer))
+					if (above === outer) {
+						kit.html.scrollIntoView(kit.element(each.outer), {
+							block: to.center === true ? "center" : "nearest",
+						})
+						return true
+					}
+			}
+			return false
 		},
 	}
 	return self
@@ -605,141 +578,6 @@ const item: Make = (kit, key) => {
 			return at._tag === "Some" && kit.moved(at.value) && kit.fire(self, "hover")
 		},
 	})
-	return self
-}
-
-/** A titled group of rows. */
-const section: Make = (kit, key) => {
-	const outer = kit.el("section", { "data-ts": key })
-	const title = kit.el("h2", { "data-ts-part": "title" })
-	const titleText = kit.text("")
-	kit.append(title, titleText)
-	const content = kit.el("div", { "data-ts-part": "content", role: "group" })
-	kit.append(outer, title)
-	kit.append(outer, content)
-	return {
-		key,
-		outer,
-		content,
-		events: undefined,
-		set: (name, value) => {
-			if (name === "title") {
-				kit.setText(titleText, textOf(value))
-				kit.attr(content, "aria-label", textOf(value) || undefined)
-			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
-			else option(kit, outer, name, value)
-		},
-	}
-}
-
-/** Text, or a layout box: its options as hooks, its children inside it. */
-const box =
-	(tag: string): Make =>
-	(kit, key) => {
-		const outer = kit.el(tag, { "data-ts": key })
-		return {
-			key,
-			outer,
-			content: outer,
-			events: undefined,
-			set: (name, value) => {
-				if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
-				else option(kit, outer, name, value)
-			},
-		}
-	}
-
-/** A button: its icon, then its label, which names it either way. */
-const button: Make = (kit, key) => {
-	const outer = kit.el("button", { "data-ts": key, type: "button" })
-	let icon: typeof outer | undefined
-	let words = ""
-	let detail = ""
-	let iconOnly = false
-	let disabled = false
-	let toggle = false
-	let selected = false
-	const pressed = () =>
-		kit.attr(outer, "aria-pressed", toggle || selected ? (selected ? "true" : "false") : undefined)
-	// Its words, or none: an icon-only button holds no text node, which a host would draw as an empty run.
-	// Words that come back get a new node, as a host may keep what it knew of a removed one.
-	let shortcut: typeof outer | undefined
-	let label: typeof outer | undefined
-	const drawn = () => {
-		const text = iconOnly || shortcut !== undefined ? "" : detail !== "" ? detail : words
-		if (text === "") {
-			if (label !== undefined) kit.remove(label)
-			label = undefined
-		} else if (label === undefined) {
-			label = kit.text(text)
-			kit.append(outer, label)
-		} else kit.setText(label, text)
-	}
-	const self: Primitive<typeof outer> = {
-		key,
-		outer,
-		content: outer,
-		focus: outer,
-		events: undefined,
-		set: (name, value) => {
-			if (name === "label") {
-				words = textOf(value)
-				kit.attr(outer, "aria-label", words || undefined)
-				kit.attr(outer, "title", words || undefined)
-				drawn()
-			} else if (name === "detail") {
-				detail = textOf(value)
-				drawn()
-			} else if (name === "shortcut") {
-				if (shortcut !== undefined) kit.remove(shortcut)
-				shortcut = undefined
-				const caps = textOf(value)
-				if (caps !== "") {
-					shortcut = kit.el("span", {
-						"data-ts-part": "shortcut",
-						"aria-label": caps.replaceAll(" ", ""),
-					})
-					for (const cap of capsOf(caps)) {
-						const kbd = kit.el("kbd")
-						kit.append(kbd, kit.text(cap))
-						kit.append(shortcut, kbd)
-					}
-					kit.append(outer, shortcut)
-				}
-				drawn()
-			} else if (name === "icon") {
-				if (icon !== undefined) kit.remove(icon)
-				icon = typeof value === "string" ? glyph(kit, GLYPHS.get(value) ?? value, "icon") : undefined
-				// Before its words, or last while it has none.
-				if (icon !== undefined) kit.append(outer, icon, label)
-			} else if (name === "iconOnly") {
-				iconOnly = value === true
-				flag(kit, outer, name, value)
-				drawn()
-			} else if (name === "disabled") {
-				disabled = value === true
-				kit.attr(outer, "disabled", disabled ? "" : undefined)
-				flag(kit, outer, name, value)
-			} else if (name === "toggle") {
-				toggle = value === true
-				flag(kit, outer, name, value)
-				pressed()
-			} else if (name === "selected") {
-				selected = value === true
-				flag(kit, outer, name, value)
-				pressed()
-			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
-			else option(kit, outer, name, value)
-		},
-	}
-	kit.on(
-		outer,
-		{
-			click: (_payload, onMessage) => (disabled ? false : kit.fire(self, "press", {}, onMessage)),
-			mousedown: () => false,
-		},
-		HOLD_FOCUS,
-	)
 	return self
 }
 
@@ -901,39 +739,6 @@ const choiceGroup: Make = (kit, key) => {
 		}
 	}
 	return self
-}
-
-/** What a list says when it has nothing: a title, a line under it, and an action. */
-const emptyState: Make = (kit, key) => {
-	const outer = kit.el("div", { "data-ts": key })
-	let icon: typeof outer | undefined
-	const title = kit.el("strong", { "data-ts-part": "title", hidden: "" })
-	const titleText = kit.text("")
-	kit.append(title, titleText)
-	const description = kit.el("p", { "data-ts-part": "description", hidden: "" })
-	const descriptionText = kit.text("")
-	kit.append(description, descriptionText)
-	kit.append(outer, title)
-	kit.append(outer, description)
-	const words = (node: typeof outer, text: typeof outer, value: unknown) => {
-		kit.setText(text, textOf(value))
-		kit.attr(node, "hidden", textOf(value) === "" ? "" : undefined)
-	}
-	return {
-		key,
-		outer,
-		content: outer,
-		events: undefined,
-		set: (name, value) => {
-			if (name === "title") words(title, titleText, value)
-			else if (name === "description") words(description, descriptionText, value)
-			else if (name === "icon") {
-				if (icon !== undefined) kit.remove(icon)
-				icon = typeof value === "string" ? glyph(kit, GLYPHS.get(value) ?? value, "icon") : undefined
-				if (icon !== undefined) kit.append(outer, icon, title)
-			} else if (typeof value === "string") option(kit, outer, name, value)
-		},
-	}
 }
 
 /** A named slot: content a primitive places where that slot goes. */
@@ -1173,103 +978,6 @@ const textArea: Make = (kit, key) => {
 	return self
 }
 
-/** A switch or checkbox toggle: `style` `switch` (default) glides a knob; `checkbox` draws a tick box and label. */
-const toggle: Make = (kit, key, props) => {
-	const checkbox = props.style === "checkbox"
-	const outer = kit.el("button", {
-		"data-ts": key,
-		type: "button",
-		role: checkbox ? "checkbox" : "switch",
-		"aria-checked": "false",
-	})
-	if (!checkbox)
-		for (const [name, value] of Object.entries(nativeAttributes({ glidingSwitch: true })))
-			kit.attr(outer, name, value)
-	const indicator = checkbox
-		? kit.el("span", { "data-ts-part": "box" })
-		: kit.el("span", { "data-ts-part": "knob", ...nativeAttributes({ glidingKnob: true }) })
-	let check: typeof outer | undefined
-	kit.append(outer, indicator)
-	const label = checkbox ? kit.el("span", { "data-ts-part": "label" }) : undefined
-	const labelText = checkbox ? kit.text("") : undefined
-	const description = checkbox ? kit.el("strong", { "data-ts-part": "description", hidden: "" }) : undefined
-	const descriptionText = checkbox ? kit.text("") : undefined
-	if (
-		label !== undefined &&
-		labelText !== undefined &&
-		description !== undefined &&
-		descriptionText !== undefined
-	) {
-		kit.append(label, labelText)
-		kit.append(description, descriptionText)
-		kit.append(label, description)
-		kit.append(outer, label)
-	}
-	let checked = false
-	let disabled = false
-	const syncCheck = () => {
-		if (!checkbox) return
-		if (checked && check === undefined) {
-			check = glyph(kit, "check", "check")
-			kit.append(indicator, check)
-		} else if (!checked && check !== undefined) {
-			kit.remove(check)
-			check = undefined
-		}
-	}
-	const self: Primitive<typeof outer> = {
-		key,
-		outer,
-		content: outer,
-		focus: outer,
-		events: undefined,
-		set: (name, value) => {
-			if (name === "checked") {
-				checked = value === true
-				kit.attr(outer, "aria-checked", checked ? "true" : "false")
-				flag(kit, outer, "checked", checked)
-				syncCheck()
-			} else if (name === "disabled") {
-				disabled = value === true
-				kit.attr(outer, "disabled", disabled ? "" : undefined)
-				flag(kit, outer, name, value)
-			} else if (name === "label") {
-				const words = textOf(value)
-				if (labelText !== undefined) kit.setText(labelText, words)
-				else kit.attr(outer, "aria-label", words || undefined)
-			} else if (name === "description") {
-				const words = textOf(value)
-				if (description !== undefined && descriptionText !== undefined) {
-					kit.setText(descriptionText, words)
-					kit.attr(description, "hidden", words === "" ? "" : undefined)
-				}
-			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
-			else option(kit, outer, name, value)
-		},
-	}
-	kit.on(outer, {
-		click: (_payload, onMessage) =>
-			disabled ? false : kit.fire(self, "change", { checked: !checked }, onMessage),
-	})
-	return self
-}
-
-/** A heading (`h1`, `h2` or `h3`). */
-const heading: Make = (kit, key, props) => {
-	const level = props.level === "1" ? "h1" : props.level === "3" ? "h3" : "h2"
-	const outer = kit.el(level, { "data-ts": key })
-	return {
-		key,
-		outer,
-		content: outer,
-		events: undefined,
-		set: (name, value) => {
-			if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
-			else option(kit, outer, name, value)
-		},
-	}
-}
-
 /** A native `<select>` control backed by `<option>` children so Rune's native select and Play both work. */
 const select: Make = (kit, key) => {
 	const outer = kit.el("select", { "data-ts": key })
@@ -1374,141 +1082,6 @@ const slider: Make = (kit, key) => {
 		},
 	})
 	return self
-}
-
-/** A label + optional description beside its control children (`property`, Settings' row). */
-const property: Make = (kit, key) => {
-	const outer = kit.el("div", { "data-ts": key })
-	const text = kit.el("div", { "data-ts-part": "text" })
-	const label = kit.el("span", { "data-ts-part": "label", hidden: "" })
-	const labelText = kit.text("")
-	const description = kit.el("span", { "data-ts-part": "description", hidden: "" })
-	const descriptionText = kit.text("")
-	kit.append(label, labelText)
-	kit.append(description, descriptionText)
-	kit.append(text, label)
-	kit.append(text, description)
-	const content = kit.el("div", { "data-ts-part": "value" })
-	kit.append(outer, text)
-	kit.append(outer, content)
-	return {
-		key,
-		outer,
-		content,
-		events: undefined,
-		set: (name, value) => {
-			if (name === "label") {
-				const words = textOf(value)
-				kit.setText(labelText, words)
-				kit.attr(label, "hidden", words === "" ? "" : undefined)
-			} else if (name === "description") {
-				const words = textOf(value)
-				kit.setText(descriptionText, words)
-				kit.attr(description, "hidden", words === "" ? "" : undefined)
-			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
-			else option(kit, outer, name, value)
-		},
-	}
-}
-
-/** A card or bordered surface holding its children and an optional `footer` slot. */
-const frame: Make = (kit, key, props) => {
-	const outer = kit.el("div", {
-		"data-ts": key,
-		class: props.surface === "flush" ? NativeClass.modWindow : undefined,
-	})
-	return {
-		key,
-		outer,
-		content: outer,
-		events: undefined,
-		set: (name, value) => {
-			if (name === "surface") {
-				kit.attr(outer, "class", value === "flush" ? NativeClass.modWindow : undefined)
-				option(kit, outer, name, value)
-			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
-			else option(kit, outer, name, value)
-		},
-	}
-}
-
-/** A status or category badge: an optional icon and its label text. */
-const badge: Make = (kit, key) => {
-	const outer = kit.el("span", { "data-ts": key })
-	let icon: typeof outer | undefined
-	const labelText = kit.text("")
-	kit.append(outer, labelText)
-	return {
-		key,
-		outer,
-		content: outer,
-		events: undefined,
-		set: (name, value) => {
-			if (name === "label") kit.setText(labelText, textOf(value))
-			else if (name === "icon") {
-				if (icon !== undefined) kit.remove(icon)
-				icon = typeof value === "string" ? glyph(kit, GLYPHS.get(value) ?? value, "icon") : undefined
-				if (icon !== undefined) kit.append(outer, icon, labelText)
-			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
-			else option(kit, outer, name, value)
-		},
-	}
-}
-
-/** A standalone icon glyph. */
-const iconPrimitive: Make = (kit, key) => {
-	const outer = kit.el("span", { "data-ts": key, "aria-hidden": "true" })
-	return {
-		key,
-		outer,
-		content: outer,
-		events: undefined,
-		set: (name, value) => {
-			if (name === "name" && typeof value === "string")
-				kit.attr(outer, "class", `icon icon-${GLYPHS.get(value) ?? value}`)
-			else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
-			else option(kit, outer, name, value)
-		},
-	}
-}
-
-/** An image (`<img>`), optionally pressable. */
-const image: Make = (kit, key) => {
-	const outer = kit.el("img", { "data-ts": key, alt: "", draggable: "false" })
-	const self: Primitive<typeof outer> = {
-		key,
-		outer,
-		content: outer,
-		events: undefined,
-		set: (name, value) => {
-			if (name === "src" || name === "alt") kit.attr(outer, name, textOf(value))
-			else if (name === "width" || name === "height")
-				kit.attr(outer, `data-${name}`, typeof value === "number" ? String(value) : undefined)
-			else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
-			else option(kit, outer, name, value)
-		},
-	}
-	kit.on(outer, { click: (_payload, onMessage) => kit.fire(self, "press", {}, onMessage) })
-	return self
-}
-
-/** A progress bar (`data-fraction` for Rune's native progress painting). */
-const progress: Make = (kit, key) => {
-	const outer = kit.el("div", { "data-ts": key, role: "progressbar" })
-	return {
-		key,
-		outer,
-		content: outer,
-		events: undefined,
-		set: (name, value) => {
-			if (name === "value" && typeof value === "number") {
-				kit.attr(outer, "data-fraction", String(value))
-				kit.attr(outer, "aria-valuenow", String(Math.round(value * 100)))
-			} else if (name === "label") kit.attr(outer, "aria-label", textOf(value) || undefined)
-			else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
-			else option(kit, outer, name, value)
-		},
-	}
 }
 
 /** A tab bar (`role="tablist"`): its tabs and optional indicator, stepping with arrows. */
@@ -1655,39 +1228,6 @@ const tabBar: Make = (kit, key, props) => {
 		}
 	}
 	return self
-}
-
-/** A callout banner: an alert or status line with an optional action slot. */
-const banner: Make = (kit, key) => {
-	const outer = kit.el("div", { "data-ts": key, role: "status" })
-	const title = kit.el("strong", { "data-ts-part": "title", hidden: "" })
-	const titleText = kit.text("")
-	kit.append(title, titleText)
-	const description = kit.el("p", { "data-ts-part": "description", hidden: "" })
-	const descriptionText = kit.text("")
-	kit.append(description, descriptionText)
-	kit.append(outer, title)
-	kit.append(outer, description)
-	const words = (node: typeof outer, text: typeof outer, value: unknown) => {
-		kit.setText(text, textOf(value))
-		kit.attr(node, "hidden", textOf(value) === "" ? "" : undefined)
-	}
-	return {
-		key,
-		outer,
-		content: outer,
-		events: undefined,
-		set: (name, value) => {
-			if (name === "title") words(title, titleText, value)
-			else if (name === "description") words(description, descriptionText, value)
-			else if (name === "tone") {
-				const tone = textOf(value)
-				kit.attr(outer, "role", tone === "danger" || tone === "warning" ? "alert" : "status")
-				option(kit, outer, name, value)
-			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
-			else option(kit, outer, name, value)
-		},
-	}
 }
 
 /** A floating popover (`trigger: "hover"`: Downloads card; `compactSheet`: icon picker; `width: "regular"`: site-anchored card; default `"auto"`: Find bar). */
@@ -1868,72 +1408,83 @@ const dialog: Make = (kit, key, props) => {
 	return self
 }
 
-/** A top-level screen container (`fill`: the transparent overlay root over the browser window). */
-const screen: Make = (kit, key, props) => {
-	const outer = kit.el("div", {
-		"data-ts": key,
-		class: props.fill === true ? NativeClass.overlay : undefined,
+const drawings = {
+	sheet,
+	popover,
+	dialog,
+	searchField,
+	textField,
+	textArea,
+	select,
+	slider,
+	tabBar,
+	list,
+	item,
+	choiceGroup,
+} satisfies Record<NativeControl, Make>
+const native = new Map<string, NativeControl>()
+for (const key of nativeKeys) native.set(controls[key].name, key)
+
+const argsOf = (value: unknown): Readonly<Record<string, unknown>> => (Predicate.isObject(value) ? value : {})
+
+/** Extensions receive one args record. Apply only changed fields so edits and scroll positions survive. */
+function control<N>(kit: Kit<N>, key: NativeControl, props: Readonly<Record<string, unknown>>) {
+	const drawing = drawings[key](kit, key, { ...argsOf(props.args), annotations: props.annotations })
+	let previous: Readonly<Record<string, unknown>> = {}
+	const update = drawing.set
+	return Object.assign(drawing, {
+		set(name: string, value: unknown) {
+			if (name !== "args") return
+			const next = argsOf(value)
+			for (const field of Object.keys(previous))
+				if (!Object.hasOwn(next, field)) update(field, undefined)
+			for (const [field, data] of Object.entries(next))
+				if (previous[field] !== data) update(field, data)
+			previous = next
+		},
 	})
-	return {
+}
+
+const elements = new Map([
+	["box", "div"],
+	["text", "span"],
+	["pressable", "button"],
+	["image", "img"],
+])
+
+export const create = <N>(
+	kit: Kit<N>,
+	tag: string,
+	props: Readonly<Record<string, unknown>>,
+): Primitive<N> => {
+	if (tag === "ts:slot") return slot(kit, "slot", props)
+	if (tag === "ts:ext") {
+		const key = native.get(textOf(props.ext))
+		return key ? control(kit, key, props) : ext(kit, "ext", props)
+	}
+	const key = tag.slice(3)
+	const fallback = elements.get(key)
+	if (!fallback) throw new Error("Unsupported Tessera primitive " + tag)
+	const outer = kit.el(textOf(props.as) || fallback)
+	let disabled = false
+	const self: Primitive<N> = {
 		key,
 		outer,
 		content: outer,
 		events: undefined,
-		set: (name, value) => {
-			if (name === "fill") {
-				kit.attr(outer, "class", value === true ? NativeClass.overlay : undefined)
-				flag(kit, outer, name, value)
-			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
-			else option(kit, outer, name, value)
+		focus: key === "pressable" ? outer : undefined,
+		set(name, value) {
+			if (name === "disabled") {
+				disabled = value === true
+				kit.attr(outer, "disabled", disabled ? "" : undefined)
+			}
 		},
 	}
-}
-
-const makers = new Map<string, Make>(
-	Object.entries({
-		screen,
-		sheet,
-		popover,
-		dialog,
-		searchField,
-		textField,
-		textArea,
-		toggle,
-		select,
-		slider,
-		property,
-		frame,
-		grid: box("div"),
-		badge,
-		divider: box("hr"),
-		icon: iconPrimitive,
-		image,
-		progress,
-		tabBar,
-		heading,
-		banner,
-		list,
-		item,
-		section,
-		text: box("span"),
-		stack: box("div"),
-		choiceGroup,
-		emptyState,
-		scroll: box("div"),
-		spacer: box("span"),
-		button,
-		slot,
-		ext,
-	}),
-)
-
-/** The tags Bark draws: a screen naming another fails as it mounts, never drawing a part of it. */
-export const drawn: ReadonlyArray<string> = [...makers.keys()]
-
-export const create = <N>(kit: Kit<N>, tag: string, props: Readonly<Record<string, unknown>>) => {
-	const key = tag.slice("ts:".length)
-	const make = makers.get(key)
-	if (make === undefined)
-		throw new Error(`Bark draws no ${tag}: it draws ${drawn.map((each) => `ts:${each}`).join(", ")}`)
-	return make(kit, key, props)
+	if (key === "pressable" || key === "image") {
+		const click: Listener = (_, onMessage) => !disabled && kit.fire(self, "press", {}, onMessage)
+		if (key === "pressable" && props.holdFocus)
+			kit.on(outer, { click, mousedown: () => false }, HOLD_FOCUS)
+		else kit.on(outer, { click })
+	}
+	return self
 }

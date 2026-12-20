@@ -1,9 +1,9 @@
 /**
  * Tessera extension for Bark's Arc & Chromium import sheets (`ArcImport.ts`, `ChromiumImport.ts`).
  * Draws the shared `arc-*` sheet surface, tinted cards, tiles, extension chips, progress bar and footer,
- * keeping `rune/Imports.ts` and every ARIA / keyboard contract intact while both screens are `UI.core`.
+ * keeping `rune/Imports.ts` and every ARIA / keyboard contract intact while both screens are `barkScreen`.
  */
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { NativeClass } from "../native-contract.ts"

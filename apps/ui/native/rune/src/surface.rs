@@ -15,10 +15,49 @@ unsafe extern "C" {
     fn bark_wake(id: i32);
     fn bark_copy(text: *const c_char);
     fn bark_glyph(svg: *const c_char);
+    fn bark_glass(id: i32, key: u64, x: f32, y: f32, w: f32, h: f32, radius: f32, alpha: f32, dark: bool);
 }
 
 thread_local! {
     static SURFACES: RefCell<HashMap<i32,LayerHost<Tree>>> = RefCell::default();
+}
+
+// Keep a backing for each menu column. Retain its key through removal: Rune presents the outgoing
+// node for its exit after the patch has dropped it from the document.
+#[derive(Clone, Copy)]
+pub(crate) struct Glass {
+    pub id: crate::Id,
+    pub dark: bool,
+    pub radius: f32,
+}
+
+impl Glass {
+    pub(crate) fn pose(self, rt: &rune::Runtime<Tree>) -> Option<([f32; 4], f32, f32)> {
+        if !rt.state.glass_enabled {
+            return None;
+        }
+        // Docking can reuse the floating sidebar's node and key.
+        let key = match rt.state.nodes.get(&self.id) {
+            Some(item) if !item.native_material() => return None,
+            Some(item) => item.key.as_str(),
+            None => &self.id.to_string(),
+        };
+        let (rect, alpha) = rt.presented(key)?;
+        let radius = (self.radius * rt.presented_pose(key)?.scale()).min(rect[2].min(rect[3]) * 0.5);
+        Some((rect, radius, alpha.clamp(0., 1.)))
+    }
+}
+
+pub(super) fn present_glass(rt: &rune::Runtime<Tree>) {
+    let tree = &rt.state;
+    let dark = tree.palette.get("scheme").is_some_and(|s| s == "dark");
+    tree.glass.borrow_mut().retain(|glass| {
+        let pose = glass.pose(rt);
+        let ([x, y, w, h], radius, alpha) = pose.unwrap_or_default();
+        // SAFETY: both frame hooks run on AppKit's main thread. The view takes only values.
+        unsafe { bark_glass(tree.surface, glass.id, x, y, w, h, radius, alpha, dark || glass.dark) }
+        pose.is_some()
+    });
 }
 
 // Asks `SurfaceView` for a frame, from any thread.
@@ -342,6 +381,16 @@ pub unsafe extern "C" fn drive(
         eprintln!("Unknown Rune surface op code {op_code}");
         return -1.;
     };
+    // The main window is Rune's own, outside the embedded surface map.
+    if op == Op::Motion && id == 0 {
+        if let Some(handle) = super::MAIN_HANDLE.get() {
+            handle.update(move |tree, tx| {
+                tree.glass_enabled = y != 0.;
+                tx.instant();
+            });
+        }
+        return -1.;
+    }
     let data = if data.is_null() {
         ""
     } else {
@@ -437,6 +486,9 @@ pub unsafe extern "C" fn drive(
             let frame = host.frame();
             super::rate::surface(id, frame.drew);
             let rt = host.runtime_mut();
+            if frame.drew {
+                present_glass(rt);
+            }
             let stepped = step_covered(rt, frame.drew);
             super::reader::sync(id, rt);
             if let Some(text) = copied(rt) {
@@ -509,7 +561,16 @@ pub unsafe extern "C" fn drive(
         let rt = host.runtime_mut();
         match op {
             Op::Focus | Op::Select | Op::Scroll | Op::Blur => control(rt, op.control_name(), data),
-            Op::Motion => rt.set_system_reduced_motion(x != 0.),
+            Op::Motion => {
+                rt.set_system_reduced_motion(x != 0.);
+                if rt.state.glass_enabled != (y != 0.) {
+                    rt.update(|tree, tx| {
+                        tree.glass_enabled = y != 0.;
+                        tx.instant();
+                    });
+                    wake(id);
+                }
+            }
             Op::RightDown => rt.secondary_down(x, y),
             Op::RightUp => rt.secondary_up(x, y),
             Op::Move => {
@@ -669,6 +730,148 @@ fn release(rt: &mut rune::Runtime<Tree>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_keeps_each_menu_column_until_its_own_exit() {
+        use rune::{Env, Runtime};
+        use serde_json::json;
+        let mut rt = Runtime::new(
+            Tree { surface: 1, glass_enabled: true, ..Tree::default() },
+            view,
+            (600., 400.),
+            Env::new(false, 2.),
+        );
+        let menu = |id, left| json!({"id":id, "tag":"div", "attrs":{
+            "class":"bark-menu", "panel":"1", "material":"glass","materialVariant":"regular","materialFallback":"#ffeecc", "width":"248",
+            "height":"80", "absolute":"1", "left":left, "top":"20", "radius":"12"
+        }, "children":[]});
+        let patch = |nested| {
+            let mut put = vec![json!({"id":0, "tag":"root", "attrs":{}, "children":[1]}), menu(1,"10")];
+            let mut drop = vec![];
+            if nested {
+                put[0]["children"] = json!([1, 2]);
+                put.push(menu(2,"254"));
+            } else {
+                drop.push(2);
+            }
+            serde_json::from_value(json!({"put":put,"drop":drop})).unwrap()
+        };
+        rt.update(|tree, _| tree.apply(patch(true)));
+        rt.frame(0.);
+        let panels = rt.state.glass.borrow().clone();
+        assert_eq!(panels.len(), 2);
+        assert!(panels.iter().all(|p| p.pose(&rt).is_some()));
+        assert!(!rt.instances.iter().any(|i| i.params[1] == rune::render::KIND_EFFECT));
+        rt.update(|tree, _| tree.receive(patch(false)));
+        for _ in 0..100 {
+            rt.frame(1. / 120.);
+        }
+        assert!(panels[0].pose(&rt).is_some());
+        assert!(panels[1].pose(&rt).is_none());
+    }
+
+    #[test]
+    fn glass_tracks_the_drawn_panel_through_its_exit_and_releases_a_docked_sidebar() {
+        use rune::{Env, Runtime};
+        use serde_json::json;
+        for kind in ["palette", "find-bar", "site-popover", "sidebar", "new-menu"] {
+            let sidebar = kind == "sidebar";
+            let mut rt = Runtime::new(
+                Tree {
+                    surface: if sidebar { 0 } else { 1 },
+                    ..Tree::default()
+                },
+                view,
+                (480., 320.),
+                Env::new(false, 2.),
+            );
+            let patch = |open: bool| {
+                let mut attrs = json!({"width":"240","height":"44","radius":"14",
+                    "class":kind,"material":"glass","materialVariant":"regular","materialFallback":"#ffeeccf7","absolute":"1","left":"24","top":"16"});
+                if kind == "find-bar" {
+                    attrs["radius"] = json!("9999");
+                } else if kind == "new-menu" {
+                    attrs["appearance"] = json!("dark");
+                    attrs["panel"] = json!("1");
+                    attrs["arrow"] = json!("200 37");
+                } else if sidebar {
+                    if open {
+                        attrs["floating"] = json!("5");
+                    } else {
+                        attrs.as_object_mut().unwrap().remove("material");
+                    }
+                } else if kind == "palette" {
+                    attrs["surfaceMotion"] = json!("palette");
+                    attrs["panel"] = json!("1");
+                } else if kind == "site-popover" {
+                    attrs["panel"] = json!("1");
+                    attrs["pivot"] = json!("0.85 0");
+                    attrs["rise"] = json!("14");
+                    attrs["fillEnd"] = json!("#ddccaaf7");
+                }
+                let mut put = vec![json!({"id":0,"tag":"root","attrs":{},"children":[1]})];
+                if open || sidebar {
+                    put.push(json!({"id":1,"tag":"div","attrs":attrs,"children":[]}));
+                } else {
+                    put[0]["children"] = json!([]);
+                }
+                let drop = if open || sidebar { vec![] } else { vec![1] };
+                serde_json::from_value(json!({"put":put,"drop":drop})).unwrap()
+            };
+            rt.update(|tree, _| tree.apply(patch(false)));
+            rt.frame(0.);
+            assert!(rt.state.glass.borrow().is_empty());
+            rt.update(|tree, _| {
+                tree.glass_enabled = true;
+                tree.receive(patch(true));
+            });
+            for _ in 0..160 {
+                rt.frame(1. / 120.);
+                let (rect, radius, alpha) = rt.state.glass.borrow()[0].pose(&rt).unwrap();
+                assert_eq!((rect, alpha), rt.presented("1").unwrap());
+                let expected = if kind == "find-bar" {
+                    rect[3] / 2.
+                } else {
+                    14. * rect[2] / 240.
+                };
+                assert!((radius - expected).abs() < 0.002, "{kind}: {radius} vs {expected}");
+            }
+            assert_eq!(rt.state.glass.borrow()[0].dark, kind == "new-menu");
+            if sidebar {
+                rt.update(|tree, tx| {
+                    tx.instant();
+                    tree.floating_left = Some(-100.);
+                });
+                rt.frame(1. / 120.);
+                assert_eq!(rt.state.glass.borrow()[0].pose(&rt).unwrap().0[0], -100.);
+            }
+            let glass = rt.state.glass.borrow()[0];
+            rt.update(|tree, tx| {
+                tx.instant();
+                tree.glass_enabled = false;
+            });
+            rt.frame(1. / 120.);
+            assert!(glass.pose(&rt).is_none());
+            assert!(!rt.instances.iter().any(|i| i.params[1] == rune::render::KIND_EFFECT));
+            assert!(rt.instances.iter().any(|i| i.fill[3] == 1.), "{kind}");
+            rt.update(|tree, tx| {
+                tx.instant();
+                tree.glass_enabled = true;
+            });
+            rt.frame(1. / 120.);
+            assert!(glass.pose(&rt).is_some());
+            assert!(rt.instances.iter().all(|i| i.fill[3] == 0.), "{kind}");
+            rt.update(|tree, _| tree.receive(patch(false)));
+            rt.frame(1. / 120.);
+            if !sidebar {
+                assert!(glass.pose(&rt).is_some());
+                for _ in 0..100 {
+                    rt.frame(1. / 120.);
+                }
+            }
+            assert!(glass.pose(&rt).is_none());
+        }
+    }
 
     // The palette mounts its field and asks for the keyboard in one go, and an Escape pressed
     // before the next frame is the field's, which closes the palette, not the document's.

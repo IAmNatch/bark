@@ -1,3 +1,4 @@
+import { capture } from "./flow.ts"
 import { waitFor } from "./wait-for.ts"
 import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
@@ -24,7 +25,7 @@ function projected(patches: readonly string[]) {
 		)
 	const inside = (item: Item | undefined, tag: string) =>
 		item?.children.map((id) => items.get(id)).find((child) => child?.tag === tag)
-	return { all, named, inside }
+	return { items, all, named, inside }
 }
 
 it("lays the palette out as its parts say", async () => {
@@ -34,10 +35,20 @@ it("lays the palette out as its parts say", async () => {
 	})
 	try {
 		await waitFor(() => expect(doc.find("ts-item-shortcut")).toBeDefined())
-		const { named, inside } = projected(patches)
+		const { items, all, named, inside } = projected(patches)
+		capture("command-palette", items)
+		expect(all.filter((item) => item.attrs.material !== undefined)).toEqual([named("ts-sheet-panel")[0]])
+		expect(named("ts-sheet-backdrop")[0]?.attrs).toMatchObject({ fill: "scrim" })
 		// 640 wide in the middle of a 1440 by 900 window, 18vh down, with no padding of its own.
 		const sheet = named("ts-sheet-panel")[0]?.attrs
-		expect(sheet).toMatchObject({ width: "640", left: "400", top: "162", radius: "18", maxHeight: "520" })
+		expect(sheet).toMatchObject({
+			width: "640",
+			left: "400",
+			top: "162",
+			radius: "18",
+			maxHeight: "520",
+			material: "glass",
+		})
 		expect(sheet).not.toHaveProperty("padding-left")
 		expect(named("ts-searchField")[0]?.attrs).toMatchObject({
 			height: "52",
@@ -115,7 +126,9 @@ it("hangs the plus menu over the plus and keeps it inside the window", async () 
 			top: "250",
 			left: "88",
 			radius: "14",
-			fill: "new-menu",
+			material: "glass",
+			appearance: "dark",
+			materialFallback: "new-menu",
 			shadow: "new-menu",
 			color: "#fbf3ee",
 			arrow: "220 331",

@@ -195,6 +195,11 @@ impl Item {
                     && value.split_ascii_whitespace().any(|token| token == name))
         }
     }
+    pub(crate) fn native_material(&self) -> bool {
+        self.attrs.get("material").is_some_and(|kind| kind == "glass")
+            && self.attrs.get("materialVariant").is_some_and(|variant| variant == "regular")
+    }
+
     pub(crate) fn class(&self, c: &str) -> bool {
         self.tokens("class")(c)
     }

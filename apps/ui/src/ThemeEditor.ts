@@ -27,8 +27,8 @@ import {
 } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Effect, Layer, Random, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { closeOverlay, finishExit, THEME_EDITOR_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -91,7 +91,7 @@ const ThemeEditorModel = Schema.Struct({
 })
 type ThemeEditorModel = typeof ThemeEditorModel.Type
 
-const ThemeEditorDef = UI.core({
+const ThemeEditorDef = barkScreen({
 	name: "ThemeEditor",
 	model: ThemeEditorModel,
 	message: ThemeEditorMessage,

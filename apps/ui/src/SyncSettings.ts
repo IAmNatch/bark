@@ -1,7 +1,8 @@
 import { type SyncRequest, SyncStatus } from "@bark/protocol"
 import { Command, Component, UiSchema } from "@effect/ui"
-import { TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { TextField } from "@mapletechlabs/tessera/ui"
 import { Effect, Match, Redacted, Schema } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 
 const Secret = Schema.Redacted(Schema.String)
@@ -49,7 +50,7 @@ class SendSync extends Command.Service<SendSync>()("settings/SendSync", {
 	)
 }
 
-export const SyncSettings = UI.core({
+export const SyncSettings = barkScreen({
 	name: "SyncSettings",
 	props: SyncStatus,
 	model: Schema.Struct({

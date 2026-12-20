@@ -88,7 +88,10 @@ export function tesseraStyle(n: Node, a: Attributes, size: Size, state: BrowserS
 
 	// Sheet backdrop & panel (dynamic viewport placement over declarative card recipe).
 	if (partOf(n, "backdrop", "sheet")) {
-		Object.assign(a, resolveForRune({ target: "sheet", part: "backdrop", surface }))
+		Object.assign(
+			a,
+			resolveForRune({ target: "sheet", part: "backdrop", surface, role: roleOf(n.parent) }),
+		)
 		return
 	}
 	if (partOf(n, "panel", "sheet")) {
@@ -320,7 +323,7 @@ export function tesseraStyle(n: Node, a: Attributes, size: Size, state: BrowserS
  * a narrow form sheet (Feedback), 520 wide with inner padding; or a mod's command sheet, 600 wide.
  */
 function panel(n: Node, a: Attributes, w: number, h: number, surface: string) {
-	Object.assign(a, resolveForRune({ target: "sheet", part: "panel", surface }))
+	Object.assign(a, resolveForRune({ target: "sheet", part: "panel", surface, role: roleOf(n.parent) }))
 	const form = surface === "formSheet"
 	const frame = panelFrame(w, h, form, option(n.parent, "detent"), option(n, "command-height"))
 	a.absolute = "1"

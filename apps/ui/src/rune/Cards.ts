@@ -333,8 +333,6 @@ function profileEditorStyle(n: Node, a: Attrs, { width: w, height: h }: Size, st
 			a,
 			nativeStyle(
 				{
-					background: "sheet",
-					shadow: "site",
 					width: box.width,
 					radius: 16,
 					padding: PICKER.padding,
@@ -343,6 +341,7 @@ function profileEditorStyle(n: Node, a: Attrs, { width: w, height: h }: Size, st
 			),
 			{
 				absolute: "1",
+				...resolveRole("menu.panel"),
 				left: String(box.left),
 				top: String(box.top),
 				height: String(box.height),
@@ -606,13 +605,12 @@ function downloadsStyle(n: Node, a: Attrs, { width: w, height: h }: Size, state:
 			height: h,
 		})
 		style({ shadow: "palette", width: box.width, height: box.height, radius: 16, gap: 0 })
-		Object.assign(a, {
+		Object.assign(a, resolveRole("downloads.panel"), {
 			absolute: "1",
 			left: String(box.left),
 			top: String(box.top),
 			panel: "1",
 			clip: "1",
-			fill: surface(),
 			color: "ink-text",
 			resize: "320",
 		})

@@ -13,8 +13,8 @@
  */
 import { BrowserState, type ScreenshotResult, type Toast as ToastState } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Match, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import type { Glyph } from "./Icon.ts"
 import { TOAST_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { isMac, shortcutText } from "./keys.ts"
@@ -33,7 +33,7 @@ const ToastModel = Schema.Struct({
 })
 type ToastModel = typeof ToastModel.Type
 
-const ToastDef = UI.core({ name: "Toast", model: ToastModel, message: ToastMessage })
+const ToastDef = barkScreen({ name: "Toast", model: ToastModel, message: ToastMessage })
 
 export const toastHasCheck = (kind: ToastState["kind"]) =>
 	kind !== "PressAgain" &&

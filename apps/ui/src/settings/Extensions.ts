@@ -22,8 +22,9 @@ import {
 	supports,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { TextField, UI } from "@mapletechlabs/tessera/ui"
 import { Match, Result, Schema } from "effect"
+import { barkScreen } from "../tessera/screen.ts"
 import { listingFor, searchStore, storeManifest } from "../mods/store.ts"
 import { closeOverlay } from "../overlay-exit.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
@@ -135,7 +136,7 @@ const ExtensionsModel = Schema.Struct({
 })
 type ExtensionsModel = typeof ExtensionsModel.Type
 
-const ExtensionsDef = UI.core({
+const ExtensionsDef = barkScreen({
 	name: "ExtensionsSettings",
 	props: BrowserState,
 	model: ExtensionsModel,

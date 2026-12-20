@@ -1,14 +1,14 @@
 import { BrowserState, modCommand } from "@bark/protocol"
 import { Subscription, UiSchema } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { ModFrame } from "./tessera/extensions.ts"
 
 const Message = UiSchema.TaggedEnum({ Changed: { state: BrowserState } })
 
 /** The native window owns the title bar and its controls. Only its content is supplied by the mod. */
-export const ModWindow = UI.core({
+export const ModWindow = barkScreen({
 	name: "ModWindow",
 	props: Schema.Struct({ id: Schema.String, command: Schema.String }),
 	model: Schema.Struct({ browser: Schema.NullOr(BrowserState) }),

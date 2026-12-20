@@ -8,8 +8,9 @@
 import { BrowserState, hasOverlay, Scheme, ShellCommand } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { UI } from "@mapletechlabs/tessera/ui"
 import { Effect, Layer, Match, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { INTRO_BEATS } from "./introBeats.ts"
 import { IntroSound, FadeIntroSound, PlayIntroSound } from "./IntroSound.ts"
 import { Onboarding } from "./Onboarding.ts"
@@ -45,7 +46,7 @@ const IntroModel = Schema.Struct({
 	scheme: Scheme,
 })
 
-const IntroDef = UI.core({ name: "Intro", model: IntroModel, message: IntroMessage })
+const IntroDef = barkScreen({ name: "Intro", model: IntroModel, message: IntroMessage })
 
 /** Rune signals its first cover frame. */
 class WaitForWindow extends Command.Service<WaitForWindow>()("intro/WaitForWindow", {

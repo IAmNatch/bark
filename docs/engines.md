@@ -271,6 +271,24 @@ from Rune's hit rectangles. WebKit draws website content including the live page
 or Peek window.
 [Native toasts](../apps/ui/native/rune/Toast.swift) sit above the page, pass clicks
 through, announce their text to assistive technology and respect Reduce Motion.
+On macOS 26 and later, toasts, the zoom readout and [link previews](../apps/ui/native/rune/LinkPreview.swift)
+share a [Liquid Glass pill](../apps/ui/native/rune/GlassPill.swift). The
+[Tessera extension recipes](../apps/ui/src/rune/sheets/Extensions.ts) and
+[panel styles](../apps/ui/src/rune/sheets/Materials.ts) select semantic materials.
+Tessera's Rune binding sends the variant and themed fallback alongside the shape.
+[The compositor](../apps/ui/native/rune/src/material.rs) places earlier content, such as the
+palette scrim or a parent menu, on a Metal layer behind the native material. It splits the
+drawing order at whole layer boundaries so opacity and clipping stay with each group.
+Rune supplies the presented bounds, radius and opacity through the end of the exit animation.
+AppKit draws the material, edge and shadow. The Find bar
+follows the capsule shape. Site Controls opens just below its button, with a trailing column for
+permission states. The floating sidebar shows the window backdrop because Bark cuts the page away
+under it. The address field keeps its themed background in both sidebar layouts. Downloads, the
+profile icon picker, Little Arc’s Open in menu and each context menu column have independent
+backings. The plus menu and folder preview request dark glass to match their fixed light text.
+
+On earlier versions of macOS, or with Reduce Transparency or Increase Contrast enabled, Bark draws
+the themed backgrounds and shadows instead.
 
 - Press ⌃⌥⌘N on an HTTP or HTTPS page to open it in Little Arc. Choose Open in Bark, press ⌘O or use
   the green window button to move its page into the main window.
@@ -632,6 +650,20 @@ The gesture replay runs native layout and hit testing offscreen. The default tes
 Rune controls by ID. They do not measure display timing or verify macOS event delivery.
 
 #### Tessera styles and motion on Rune
+
+Bark screens use [barkScreen](../apps/ui/src/tessera/screen.ts). It composes Tessera boxes,
+text, images and pressables before Play or Rune sees the tree. Put layout, accessibility names and
+style hooks there. The [host](../apps/ui/src/tessera/host.ts) handles focus, placement and events.
+[Native extensions](../apps/ui/src/tessera/controls.ts) keep state across patches for editing,
+list navigation, selection and overlay motion. Their arguments come from Tessera's control schemas.
+
+Widget authors use the same eight builders on both platforms. The [widget vocabulary](../packages/mod-ui/src/controls.ts)
+builds one tree of primitive parts for the frame and the native helper. Both hosts apply Hazel recipes.
+The native helper sends icon names and the host supplies the artwork.
+
+Use `TesseraCommand.scrollTo` for list navigation. Rune reports bounds on input events, so the host
+cannot confirm a row's position after scrolling. A request for verified placement (`revealRow`)
+returns `CommandRefusedError`.
 
 Bark and the mod widgets link their [sheets](../apps/ui/src/rune/sheets) once. A binding maps a
 resolved slot to the attributes Rune reads. Application roles use `role`. Controls with parts and

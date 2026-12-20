@@ -3,7 +3,7 @@
  * those Clear Today swept away, newest first. Type to search them, click one (or Enter) to open it again
  * as a Today tab, and choose how long Today tabs may go unseen before they are archived.
  *
- * It is a Tessera screen (`UI.core`), drawn in the overlay's view while `BrowserState.overlay` is `Archive`:
+ * It is a Tessera screen (`barkScreen`), drawn in the overlay's view while `BrowserState.overlay` is `Archive`:
  * a sheet like the command palette's, its search field over a choice of when tabs are archived and the
  * listbox of archived tabs. It fades away as the palette does.
  */
@@ -19,8 +19,9 @@ import {
 } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera/ui"
 import { Clock, Effect, Layer, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { ago } from "./download-text.ts"
 import { archiveMatches } from "./results.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
@@ -61,7 +62,7 @@ const ArchiveModel = Schema.Struct({
 })
 type ArchiveModel = typeof ArchiveModel.Type
 
-const ArchiveDef = UI.core({ name: "Archive", model: ArchiveModel, message: ArchiveMessage })
+const ArchiveDef = barkScreen({ name: "Archive", model: ArchiveModel, message: ArchiveMessage })
 
 type H = Component.Helper<typeof ArchiveDef>
 

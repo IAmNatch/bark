@@ -14,8 +14,8 @@ import {
 	ShellCommand,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
+import { barkScreen } from "../tessera/screen.ts"
 import { bytes } from "../download-text.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
 import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
@@ -51,7 +51,7 @@ const PrivacyModel = Schema.Struct({
 })
 type PrivacyModel = typeof PrivacyModel.Type
 
-const PrivacyDef = UI.core({
+const PrivacyDef = barkScreen({
 	name: "PrivacySettings",
 	props: BrowserState,
 	model: PrivacyModel,

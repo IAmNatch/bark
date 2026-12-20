@@ -12,8 +12,9 @@
 import { BrowserState, hasOverlay, ShellCommand, type SignInPrompt, SignInId } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { TesseraCommand, TextField } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { finishExit, silent, SITE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -41,7 +42,7 @@ const SignInModel = Schema.Struct({
 })
 type SignInModel = typeof SignInModel.Type
 
-const SignInDef = UI.core({ name: "SignIn", model: SignInModel, message: SignInMessage })
+const SignInDef = barkScreen({ name: "SignIn", model: SignInModel, message: SignInMessage })
 
 type H = Component.Helper<typeof SignInDef>
 

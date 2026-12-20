@@ -2,7 +2,7 @@
  * Browsing History (`⌘Y`): the active profile's full visit journal, paged from the shell one screen at a
  * time (`Channel.visitPage`). Only the current page lives in this overlay; Private profiles never open it.
  *
- * It is a Tessera screen (`UI.core`), drawn in the overlay's view while `BrowserState.overlay` is `History`
+ * It is a Tessera screen (`barkScreen`), drawn in the overlay's view while `BrowserState.overlay` is `History`
  * (and while it fades out): a sheet like the Archive's, its search field over date/visibility filters, a
  * day-grouped listbox of visits, and a pagination footer.
  */
@@ -17,8 +17,9 @@ import {
 } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera/ui"
 import { Effect, Layer, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import {
@@ -66,7 +67,7 @@ const BrowsingHistoryModel = Schema.Struct({
 })
 type BrowsingHistoryModel = typeof BrowsingHistoryModel.Type
 
-const HistoryDef = UI.core({
+const HistoryDef = barkScreen({
 	name: "BrowsingHistory",
 	model: BrowsingHistoryModel,
 	message: BrowsingHistoryMessage,

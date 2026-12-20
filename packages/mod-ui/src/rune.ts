@@ -2,12 +2,14 @@
 import { MOD_STATE_LIMIT } from "@bark/protocol/mod-state"
 import { Command, Component, Mount, Renderer, Subscription, UiSchema, View } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
-import { Legacy as Tessera } from "@mapletechlabs/tessera/ui"
+import { UI as Tessera } from "@mapletechlabs/tessera/ui"
 import { Context, Effect, Layer, Option, Result, Schema, Stream, SubscriptionRef } from "effect"
-import { kit, type WidgetData } from "./kit.ts"
+import { UI } from "./controls.ts"
+import { kit } from "./kit.ts"
 import {
 	Host,
 	hostLayer,
+	widgetData,
 	Route,
 	route,
 	routes,
@@ -58,7 +60,7 @@ const renderTree = () => {
 			id: node.id,
 			tag: node.tag,
 			parent,
-			text: node.text,
+			text: node.tag === "ts:text" ? node.attrs.get("words") : node.text,
 			attrs: Object.fromEntries(node.attrs),
 			events: Object.keys(node.events?.handlers ?? {}),
 		})
@@ -153,22 +155,9 @@ const Mod = {
 	screen: view,
 	run,
 }
-const legacy = (value: Snapshot): WidgetData => ({
-	...value,
-	shared: value.shared === null ? null : JSON.parse(value.shared),
-})
-const watchData = <A>(f: (value: WidgetData) => A) =>
-	Subscription.make("Bark.widgetData", SubscriptionRef.changes(ref).pipe(Stream.map((v) => f(legacy(v)))))
 const Write = Command.make("Bark.share", { args: { value: Schema.String } }, ({ value }) =>
 	publish(value).pipe(Effect.as(Component.noop)),
 )
-const UI_KEYS = ["badge", "progress", "text", "button", "toggle", "divider", "spacer", "stack"] as const
-type UiKey = (typeof UI_KEYS)[number]
-const UI = {
-	Presentation: Tessera.Presentation,
-	component: Tessera.subset(UI_KEYS),
-	subset: <K extends UiKey>(names: readonly K[]) => Tessera.subset(names),
-}
 const styled = <T>(element: { attr: (key: string, value: string) => T }, style: Style) =>
 	element.attr("bark-style", JSON.stringify(style))
 const defineMod = (views: Parameters<typeof select<() => void>>[1]) => {
@@ -205,8 +194,7 @@ const api = {
 	get command() {
 		return current.command
 	},
-	data: () => legacy(SubscriptionRef.getUnsafe(ref)),
-	watchData,
+	...widgetData(ref),
 	defineMod,
 	render: <N extends string, M, A, B, L>(
 		component: Component.Members<N, {}, M, A, B, Html.Host, Html.Elements, L>,

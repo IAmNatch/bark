@@ -16,8 +16,8 @@ import {
 	ShellCommand,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { firstGlyph } from "./tabs.ts"
@@ -40,7 +40,7 @@ const LittleMoveModel = Schema.Struct({
 	focusRev: Schema.Int,
 })
 
-const LittleMoveDef = UI.core({
+const LittleMoveDef = barkScreen({
 	name: "LittleMoveMenu",
 	props: Schema.Struct({ id: LittleArcId }),
 	model: LittleMoveModel,

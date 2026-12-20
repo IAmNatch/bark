@@ -16,8 +16,9 @@ import {
 	shortcutPriorityLabel,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { TextField } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
+import { barkScreen } from "../tessera/screen.ts"
 import { isMac, shortcutKeys } from "../keys.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
 import { shortcutMatches } from "../shortcut-list.ts"
@@ -31,7 +32,7 @@ const ShortcutsMessage = UiSchema.TaggedEnum({
 	ClickedResetShortcut: { id: Schema.NullOr(ActionId) },
 })
 
-const ShortcutsDef = UI.core({
+const ShortcutsDef = barkScreen({
 	name: "ShortcutsSettings",
 	props: BrowserState,
 	model: Schema.Struct({

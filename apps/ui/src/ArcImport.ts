@@ -22,7 +22,6 @@ import {
 	ShellCommand,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
 import {
 	broughtOf,
@@ -38,6 +37,7 @@ import {
 	skippedLineOf,
 	STEP_LINES,
 } from "./arc-library.ts"
+import { barkScreen } from "./tessera/screen.ts"
 import { COVER, importFromArc, initialOf, LIGHT_INK, sheetKeys } from "./import-sheet.ts"
 import { closeOverlay, finishExit, SHEET_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
@@ -83,7 +83,7 @@ const ArcImportModel = Schema.Struct({
 })
 type ArcImportModel = typeof ArcImportModel.Type
 
-const ArcImportDef = UI.core({
+const ArcImportDef = barkScreen({
 	name: "ArcImport",
 	model: ArcImportModel,
 	message: ArcImportMessage,

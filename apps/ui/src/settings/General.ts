@@ -40,8 +40,9 @@ import {
 	takesWords,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
+import { TextField, UI } from "@mapletechlabs/tessera/ui"
 import { Match, Schema } from "effect"
+import { barkScreen } from "../tessera/screen.ts"
 import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
@@ -106,7 +107,7 @@ const GeneralModel = Schema.Struct({
 })
 type GeneralModel = typeof GeneralModel.Type
 
-const GeneralDef = UI.core({
+const GeneralDef = barkScreen({
 	name: "GeneralSettings",
 	props: BrowserState,
 	model: GeneralModel,

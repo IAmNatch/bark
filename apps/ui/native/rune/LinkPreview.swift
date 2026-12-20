@@ -5,11 +5,12 @@ import QuartzCore
 /// Arc's link preview (`LinkPreview.ts` in the UI, `link-preview.ts` in the protocol): the link under the
 /// pointer in a capsule at the bottom left of the page it is over. A sibling of the web surfaces that
 /// takes no pointer, so the link under it stays the page's, as the toast does (`Toast.swift`). The shell
-/// sends the words, the fill and the page's frame in the window (`linkPreview` in `Rune.ts`); every size
-/// and colour is Arc's, as measured from it (24 points tall, a white rim at 20%, 12 point medium words 10
-/// in from the ends, 6 in from the page's corner, the dim words 175/255).
+/// sends the words, space colour, material and page frame. The 24 point capsule sits 6 points
+/// from the page's corner and keeps its white rim on the plain background.
 final class LinkPreviewSurface: NSView {
-  private let bubble = NSView()
+  private let bubble = GlassPill(frame: .zero)
+  private var shade = NSColor.black
+  private var parts: [(text: String, emphasized: Bool)] = []
   private let label = NSTextField(labelWithString: "")
   weak var surface: NSView?
   /// The page's frame in the window, top left first, as the shell has it.
@@ -20,15 +21,13 @@ final class LinkPreviewSurface: NSView {
     super.init(frame: frame)
     isHidden = true
     wantsLayer = true
-    bubble.wantsLayer = true
-    bubble.layer?.cornerRadius = 12
-    bubble.layer?.cornerCurve = .continuous
-    bubble.layer?.borderWidth = 1
-    bubble.layer?.borderColor = NSColor(white: 1, alpha: 0.2).cgColor
+    bubble.content.layer?.cornerRadius = 12
+    bubble.content.layer?.cornerCurve = .continuous
+    bubble.content.layer?.borderColor = NSColor(white: 1, alpha: 0.2).cgColor
     label.lineBreakMode = .byTruncatingMiddle
     label.maximumNumberOfLines = 1
     addSubview(bubble)
-    addSubview(label)
+    bubble.content.addSubview(label)
     setAccessibilityElement(false)
   }
 
@@ -41,26 +40,43 @@ final class LinkPreviewSurface: NSView {
       let width = cmd["width"] as? Double, let height = cmd["height"] as? Double
     else {
       page = nil
+      parts = []
       isHidden = true
       return
     }
+    parts = ["lead", "emphasis", "trail"].compactMap { key in
+      guard let text = cmd[key] as? String, !text.isEmpty else { return nil }
+      return (text, key == "emphasis")
+    }
+    shade = Self.color(fill)
+    bubble.configure(glass: cmd["material"] as? String == "glass", dark: cmd["dark"] as? Bool == true)
+    page = NSRect(x: x, y: y, width: width, height: height)
+    isHidden = parts.isEmpty
+    paint()
+    place()
+  }
+
+  private func paint() {
     let font = NSFont.systemFont(ofSize: 12, weight: .medium)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineBreakMode = .byTruncatingMiddle
-    let dim = NSColor(srgbRed: 175 / 255, green: 175 / 255, blue: 175 / 255, alpha: 1)
+    let dim = bubble.hasGlass ? NSColor.secondaryLabelColor : NSColor(white: 175 / 255, alpha: 1)
+    let emphasis = bubble.hasGlass ? NSColor.labelColor : NSColor.white
     let shown = NSMutableAttributedString()
-    var words = ""
-    for (key, color) in [("lead", dim), ("emphasis", NSColor.white), ("trail", dim)] {
-      guard let part = cmd[key] as? String, !part.isEmpty else { continue }
-      words += part
+    for (part, emphasized) in parts {
+      let color = emphasized ? emphasis : dim
       shown.append(
         NSAttributedString(
           string: part, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]))
     }
     label.attributedStringValue = shown
-    bubble.layer?.backgroundColor = Self.color(fill).cgColor
-    page = NSRect(x: x, y: y, width: width, height: height)
-    isHidden = words.isEmpty
+    bubble.content.layer?.borderWidth = bubble.hasGlass ? 0 : 1
+    bubble.content.layer?.backgroundColor = bubble.hasGlass ? nil : shade.cgColor
+  }
+
+  func updateDisplayOptions() {
+    bubble.updateMaterial()
+    paint()
     place()
   }
 
@@ -75,7 +91,7 @@ final class LinkPreviewSurface: NSView {
     let line = ceil(label.intrinsicContentSize.height)
     // A label keeps two points clear of its words on either side.
     label.frame = NSRect(
-      x: bubble.frame.minX + 8, y: bubble.frame.minY + (24 - line) / 2, width: max(0, width - 16),
+      x: 8, y: (24 - line) / 2, width: max(0, width - 16),
       height: line)
   }
 

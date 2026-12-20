@@ -16,8 +16,8 @@
 import { BrowserState, hasOverlay, ShellCommand, type Tab, TabId } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Effect, Layer, Match, Schema, Stream } from "effect"
+import { barkScreen } from "./tessera/screen.ts"
 import { previewRows } from "./folder-preview.ts"
 import { closeOverlay, finishExit, FOLDER_PREVIEW_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
@@ -69,7 +69,7 @@ const FolderPreviewModel = Schema.Struct({
 })
 type FolderPreviewModel = typeof FolderPreviewModel.Type
 
-const FolderPreviewDef = UI.core({
+const FolderPreviewDef = barkScreen({
 	name: "FolderPreview",
 	model: FolderPreviewModel,
 	message: FolderPreviewMessage,

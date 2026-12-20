@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { backdropOf, DEFAULT_THEME } from "@bark/protocol"
-import { createDerivedRunePalette } from "@mapletechlabs/tessera/rune"
+import { bindRune, createDerivedRunePalette } from "@mapletechlabs/tessera/rune"
 import {
 	barkSystem,
 	barkTheme,
@@ -16,6 +16,73 @@ import { themePaint } from "./Styles.ts"
 import { barkWidgetsSystem, resolveWidgetColor, resolveWidgetStyle } from "./WidgetDesign.ts"
 
 describe("BarkDesign declarative Tessera style system", () => {
+	it("keeps shape and themed fallback independent of native glass availability", () => {
+		const native = bindRune(barkTheme, undefined, { glass: true })
+		const reduced = bindRune(barkTheme, undefined, { glass: true, reduceTransparency: true })
+		const unsupported = bindRune(barkTheme)
+		for (const [name, token, paint] of [
+			["menu.panel", "floating", "sheet"],
+			["site.panel", "floating", "sheet"],
+			["findBar.bar", "floating", "sheet"],
+			["sidebar.floating", "elevated", "ink-palette"],
+			["menu.darkPanel", "menu", "new-menu"],
+			["folder.preview", "preview", "#1d1c1fff"],
+			["downloads.panel", "elevated", "ink-palette"],
+		] as const) {
+			const query = { target: "frame", role: name }
+			const attrs = native.attributes(query)
+			expect(attrs).toMatchObject({
+				material: "glass",
+				materialVariant: "regular",
+				materialToken: token,
+				materialFallback: paint,
+			})
+			expect(attrs).not.toHaveProperty("fill")
+			expect(attrs).not.toHaveProperty("glass")
+			expect(resolveRole(name)).toMatchObject(attrs)
+			const { material, ...rest } = attrs
+			expect(material).toBe("glass")
+			for (const binding of [unsupported, reduced]) {
+				expect(binding.attributes(query)).toEqual({ ...rest, fill: paint })
+			}
+		}
+		const command = { target: "sheet", role: "palette.command", surface: "palette" }
+		expect(native.attributes({ ...command, part: "panel" })).toMatchObject({
+			material: "glass",
+			clip: "1",
+			radius: "18",
+		})
+		expect(reduced.attributes({ ...command, part: "panel" })).toMatchObject({
+			fill: "ink-palette",
+			shadow: "palette",
+		})
+		expect(native.attributes({ ...command, part: "backdrop" })).not.toHaveProperty("material")
+		expect(native.attributes({ target: "sheet", part: "panel", surface: "palette" })).not.toHaveProperty(
+			"material",
+		)
+	})
+
+	it("resolves permission colors and glyph sizes from the popover surface", () => {
+		for (const [surface, side] of [
+			["popovers", "18"],
+			["macPopovers", "16"],
+			["macSettings", "16"],
+		] as const) {
+			expect(resolveRole("site.glyph", { surface })).toMatchObject({ width: side, height: side })
+			const checked = resolveRole("site.rowIcon", { surface, states: ["checked"] })
+			const blocked = resolveRole("site.rowIcon", { surface, states: ["invalid"] })
+			expect(blocked.color).toBe("blocked")
+			if (surface === "popovers") {
+				expect(checked).toMatchObject({ fill: "on", color: "on-glyph" })
+				expect(blocked.fill).toBe("blocked@0.18")
+			} else {
+				expect(checked.color).toBe("ink-accent")
+				expect(checked).not.toHaveProperty("fill")
+				expect(blocked).not.toHaveProperty("fill")
+			}
+		}
+	})
+
 	it("binds by role and surface and reuses equivalent widget queries", () => {
 		const base = { target: "frame", surface: "settings" } as const
 		const nav = resolveForRune({ ...base, role: "settings.navTitle" })
