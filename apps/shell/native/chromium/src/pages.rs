@@ -556,8 +556,8 @@ pub(crate) fn page_command(envelope: &Envelope, browser: &Browser) {
     let host = browser.host();
     match &envelope.command {
         // Closed as a person closes it: Chromium runs its `beforeunload`, which may ask to stay
-        // (`on_before_unload_dialog`), then its `unload`, and says the page may go (`do_close`), which the
-        // shell hears as `Close`.
+        // (`on_before_unload_dialog`), then its `unload`. The shell hears `Close` from
+        // `do_close` or `on_before_close` once the page may go.
         Command::TryClose => {
             with(|state| {
                 state.pages.get_mut(&id).map(|page| {

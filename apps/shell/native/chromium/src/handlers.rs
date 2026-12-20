@@ -460,22 +460,28 @@ wrap_life_span_handler! {
                 state.starting.retain(|(at, _)| *at != key);
                 state.unloading.remove(&key);
                 if let Some((id, container)) = state.closing.remove(&key) {
-                    return Some((id, container, false));
+                    return Some((id, container, false, false));
                 }
                 // Kept for its downloads, and gone by itself (its page closed itself as it unloaded).
                 if let Some((id, _, container)) = state.parked.remove(&key) {
-                    return Some((id, container, false));
+                    return Some((id, container, false, false));
                 }
                 // Gone without the shell letting it go.
                 let id = state.ids.remove(&key)?;
                 let page = state.pages.remove(&id)?;
-                Some((id, page.container, true))
+                // Chrome-style tabs skip Alloy's do_close. Finish a pending tryClose here
+                // instead of making the shell wait for its hung-page deadline on every quit.
+                let notify = page.trying_close && !page.close_asked;
+                Some((id, page.container, true, notify))
             })
             .flatten();
             for (asked, then) in take_answers(key) {
                 then(asked, Err("The page closed".into()));
             }
-            let Some((id, container, unasked)) = gone else { return };
+            let Some((id, container, unasked, notify)) = gone else { return };
+            if notify {
+                emit("Close", id, json!({}));
+            }
             if unasked {
                 forget_questions(id);
                 #[cfg(target_os = "macos")]

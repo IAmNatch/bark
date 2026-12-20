@@ -1,17 +1,14 @@
 import AppKit
 import ImageIO
-import Metal
-import MetalKit
 import QuartzCore
 
 // Restart to Update without a gap on screen. The Bark being replaced keeps its window's last frame and
 // where it was (`capture`), and a stand-in shows that frame (`bark_hold`, its own process of the old app's
 // `Bark`) while the update installs and the new Bark starts, as the old one quits. The new Bark opens
-// its window where the old one was, under a cover that draws the same frame (`coverAtLaunch`), so the
-// stand-in can go without anything changing on screen. Once the selected tab has drawn, the shell asks for
-// the reveal: the frame ripples away from where the person pressed Restart to Update, on a Metal shader,
-// and the new window is all that is left. Everything is in the folder the shell names (`BARK_HANDOFF`):
-// `frame.png`, `handoff.json`, and `held`, the stand-in's process, once its window is up.
+// its window in the same position. Only the stand-in reads the image. Its progress indicator runs
+// independently of both Barks, and it fades out over the live shell as soon as the shell can take input.
+// The folder the shell names (`BARK_HANDOFF`) contains `frame.tiff`, `handoff.json` and `held`, the
+// stand-in's process ID once its window is up.
 //
 // On macOS 15+, `CGWindowListCreateImage` returns `nil` without Screen Recording permission even for this
 // process's own window. When it does, `capture` composites the window in-process from Rune's own Metal
@@ -35,16 +32,11 @@ private func windowImage(_ number: CGWindowID) -> CGImage? {
   )?.takeRetainedValue()
 }
 
-/// What the old Bark left for the new one: its window's frame on screen (AppKit's, from the main display's
-/// bottom left), where the ripple starts (from the window's top left, as a fraction of its size), whether it
-/// was in native full screen, and when.
+/// Placement is all the new process needs. Older versions also saved a ripple origin.
 struct Handed {
   let frame: NSRect
-  let origin: SIMD2<Float>
   let fullScreen: Bool
-  let image: CGImage
 
-  /// Left more than this long ago, the handoff is an old update's, and is not shown.
   static let freshFor: TimeInterval = 120
 
   init?(_ dir: String) {
@@ -53,247 +45,124 @@ struct Handed {
       let data = try? Data(contentsOf: folder.appendingPathComponent("handoff.json")),
       let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let frame = saved["frame"] as? [Double], frame.count == 4,
-      let origin = saved["origin"] as? [Double], origin.count == 2,
       let at = saved["at"] as? Double,
-      Date().timeIntervalSince1970 - at < Handed.freshFor,
-      let source = CGImageSourceCreateWithURL(
-        folder.appendingPathComponent("frame.png") as CFURL, nil),
-      let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+      Date().timeIntervalSince1970 - at < Handed.freshFor
     else { return nil }
     self.frame = NSRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
-    self.origin = SIMD2(Float(origin[0]), Float(origin[1]))
     self.fullScreen = saved["fullScreen"] as? Bool ?? false
-    self.image = image
   }
 }
 
-/// The ripple: the frame stays where the front has not reached, bends a little at the front, and is gone
-/// behind it, where whatever is under the cover shows. The front is a circle from `origin` roughened by
-/// noise, lit in the theme's accent. Under Reduce Motion it is a fade (`mode` 2).
-private let shader = """
-  #include <metal_stdlib>
-  using namespace metal;
+private func statusText(_ message: String) -> NSAttributedString {
+  NSAttributedString(
+    string: message,
+    attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white])
+}
 
-  struct Out { float4 position [[position]]; float2 uv; };
+/// Keep motion in Core Animation so neither a busy renderer nor a cold start can pause it.
+private func updateStatus(
+  reducedMotion: Bool, scale: CGFloat, entering: Bool = false, label: CATextLayer = CATextLayer()
+) -> CALayer {
+  let pill = CALayer()
+  let text = statusText("Updating Bark…")
+  let size = text.size()
+  let inset: CGFloat = reducedMotion ? 16 : 38
+  pill.bounds = CGRect(x: 0, y: 0, width: inset + ceil(size.width) + 16, height: 38)
+  pill.cornerRadius = 19
+  pill.backgroundColor = CGColor(gray: 0.12, alpha: 0.96)
+  pill.borderColor = CGColor(gray: 1, alpha: 0.18)
+  pill.borderWidth = 1 / scale
+  pill.shadowOpacity = 0.2
+  pill.shadowRadius = 8
+  pill.shadowOffset = CGSize(width: 0, height: -2)
+  label.alignmentMode = .center
+  label.contentsScale = scale
+  label.string = text
+  label.frame = CGRect(x: inset, y: floor((38 - size.height) / 2), width: ceil(size.width), height: ceil(size.height))
+  pill.addSublayer(label)
+  if !reducedMotion {
+    let ring = CAShapeLayer()
+    ring.frame = CGRect(x: 15, y: 12, width: 14, height: 14)
+    ring.path = CGPath(ellipseIn: ring.bounds.insetBy(dx: 1, dy: 1), transform: nil)
+    ring.fillColor = nil
+    ring.strokeColor = CGColor(gray: 1, alpha: 0.95)
+    ring.strokeEnd = 0.72
+    ring.lineCap = .round
+    ring.lineWidth = 1.8
+    let spin = CABasicAnimation(keyPath: "transform.rotation")
+    // Core Animation's media clock is shared by the old window and the stand-in. Anchor both
+    // rotations to the same epoch so spawning the stand-in never resets the spinner.
+    spin.beginTime = 1
+    spin.fromValue = 0
+    spin.toValue = -2 * Double.pi
+    spin.duration = 0.85
+    spin.repeatCount = .infinity
+    ring.add(spin, forKey: "spin")
+    pill.addSublayer(ring)
+  }
+  if entering && !reducedMotion {
+    let appear = CABasicAnimation(keyPath: "opacity")
+    appear.fromValue = 0.45
+    appear.toValue = 1
+    appear.duration = 0.09
+    pill.add(appear, forKey: "appear")
+  }
+  return pill
+}
 
-  vertex Out cover_vertex(uint id [[vertex_id]]) {
-    float2 p = float2((id << 1) & 2, id & 2);
-    Out out;
-    out.position = float4(p * 2.0 - 1.0, 0.0, 1.0);
-    out.uv = float2(p.x, 1.0 - p.y);
-    return out;
+private final class UpdateCover: NSView {
+  private let label = CATextLayer()
+
+  // The installer signals the swap before asking macOS to launch. Keep the spinner running
+  // through that wait, with no change in size or position as the message changes.
+  func opening(reducedMotion: Bool) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if !reducedMotion {
+      let fade = CATransition()
+      fade.type = .fade
+      fade.duration = 0.12
+      label.add(fade, forKey: kCATransition)
+    }
+    label.string = statusText("Opening Bark…")
+    CATransaction.commit()
   }
 
-  struct Ripple { float t; float aspect; float reach; float mode; float2 origin; float2 unused; float4 accent; };
-
-  static float hash(float2 p) {
-    p = fract(p * float2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-  }
-  static float noise(float2 p) {
-    float2 i = floor(p), f = fract(p);
-    float2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + float2(1, 0)), u.x), mix(hash(i + float2(0, 1)), hash(i + float2(1, 1)), u.x), u.y);
-  }
-  static float fbm(float2 p) {
-    float v = 0.0, a = 0.5;
-    for (int i = 0; i < 5; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; }
-    return v;
-  }
-
-  fragment float4 cover_fragment(Out in [[stage_in]], texture2d<float> frame [[texture(0)]], constant Ripple& r [[buffer(0)]]) {
-    constexpr sampler s(filter::linear, address::clamp_to_edge);
-    float2 uv = in.uv;
-    float4 here = frame.sample(s, uv);
-    if (r.mode > 1.5) return here * (1.0 - r.t);
-    float2 q = float2(uv.x * r.aspect, uv.y);
-    float n = fbm(q * 4.0 + float2(0.0, r.t * 0.8));
-    float d = distance(q, float2(r.origin.x * r.aspect, r.origin.y)) / r.reach;
-    float field = d * 0.86 + (n - 0.5) * 0.16 + 0.05;
-    float front = r.t * 1.22 - 0.1;
-    float w = 0.055;
-    float keep = smoothstep(front - w * 0.35, front + w * 0.35, field);
-    float band = 1.0 - smoothstep(0.0, w, abs(field - front));
-    float2 away = normalize(uv - r.origin + 1e-5);
-    float4 kept = frame.sample(s, uv + away * band * 0.014) * keep;
-    float3 glow = (r.accent.rgb * pow(band, 2.0) * 0.6 + pow(band, 8.0) * 0.25) * here.a;
-    float a = max(kept.a, saturate(max(glow.r, max(glow.g, glow.b))));
-    return float4(min(kept.rgb + glow, float3(a)), a);
-  }
-  """
-
-/// A view that draws a kept frame with Metal, `progress` of the way through the ripple. It takes no clicks.
-final class FrameCover: NSView {
-  private let metal = CAMetalLayer()
-  private let queue: MTLCommandQueue
-  private let pipeline: MTLRenderPipelineState
-  private let texture: MTLTexture
-  private let origin: SIMD2<Float>
-  private var timer: Timer?
-  var progress: Float = 0
-  var accent = SIMD3<Float>(0.88, 0.54, 0.42)
-  var fades = false
-
-  init?(_ handed: Handed) {
-    guard
-      let device = MTLCreateSystemDefaultDevice(),
-      let queue = device.makeCommandQueue(),
-      let library = try? device.makeLibrary(source: shader, options: nil),
-      let texture = try? MTKTextureLoader(device: device).newTexture(
-        cgImage: handed.image,
-        options: [.SRGB: false, .textureStorageMode: MTLStorageMode.private.rawValue])
+  init?(_ handed: Handed, dir: String, reducedMotion: Bool) {
+    let file = URL(fileURLWithPath: dir).appendingPathComponent("frame.tiff")
+    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+      let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
     else { return nil }
-    let described = MTLRenderPipelineDescriptor()
-    described.vertexFunction = library.makeFunction(name: "cover_vertex")
-    described.fragmentFunction = library.makeFunction(name: "cover_fragment")
-    described.colorAttachments[0].pixelFormat = .bgra8Unorm
-    guard let pipeline = try? device.makeRenderPipelineState(descriptor: described) else { return nil }
-    self.queue = queue
-    self.pipeline = pipeline
-    self.texture = texture
-    self.origin = handed.origin
     super.init(frame: NSRect(origin: .zero, size: handed.frame.size))
-    metal.device = device
-    metal.pixelFormat = .bgra8Unorm
-    metal.isOpaque = false
-    // The frame's pixels are the display's, as the window server composited them.
-    metal.colorspace = handed.image.colorSpace
-    layer = metal
+    let scale = max(1, CGFloat(image.width) / max(1, bounds.width))
+    let background = CALayer()
+    background.contents = image
+    background.contentsScale = scale
+    let status = updateStatus(reducedMotion: reducedMotion, scale: scale, label: label)
+    status.position = CGPoint(x: bounds.midX.rounded(), y: bounds.midY.rounded())
+    background.addSublayer(status)
+    layer = background
     wantsLayer = true
-    autoresizingMask = [.width, .height]
   }
 
   required init?(coder: NSCoder) { nil }
-
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    draw()
-  }
-
-  override func layout() {
-    super.layout()
-    draw()
-  }
-
-  /// Draws the frame as it is at `progress`.
-  func draw() {
-    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-    metal.contentsScale = scale
-    let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
-    guard size.width > 0, size.height > 0 else { return }
-    if metal.drawableSize != size { metal.drawableSize = size }
-    guard let drawable = metal.nextDrawable(), let commands = queue.makeCommandBuffer() else {
-      return
-    }
-    let pass = MTLRenderPassDescriptor()
-    pass.colorAttachments[0].texture = drawable.texture
-    pass.colorAttachments[0].loadAction = .clear
-    pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-    pass.colorAttachments[0].storeAction = .store
-    guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
-    let aspect = Float(bounds.width / max(bounds.height, 1))
-    // The ripple has reached the whole window once it has reached its farthest corner.
-    let corners: [SIMD2<Float>] = [SIMD2(0, 0), SIMD2(1, 0), SIMD2(0, 1), SIMD2(1, 1)]
-    let reach = corners.map { (corner: SIMD2<Float>) -> Float in
-      let apart = (corner - origin) * SIMD2<Float>(aspect, 1)
-      return (apart * apart).sum().squareRoot()
-    }.max() ?? 1
-    var ripple: [Float] = [
-      progress, aspect, reach, fades ? 2 : 0, origin.x, origin.y, 0, 0, accent.x, accent.y, accent.z, 1,
-    ]
-    encoder.setRenderPipelineState(pipeline)
-    encoder.setFragmentTexture(texture, index: 0)
-    encoder.setFragmentBytes(&ripple, length: ripple.count * MemoryLayout<Float>.size, index: 0)
-    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-    encoder.endEncoding()
-    commands.present(drawable)
-    commands.commit()
-  }
-
-  /// Runs `progress` from 0 to 1 over `seconds`, eased in and out, then calls `done`.
-  func run(_ seconds: Double, _ done: @escaping () -> Void) {
-    let start = CACurrentMediaTime()
-    timer?.invalidate()
-    let tick = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
-      guard let self else { return timer.invalidate() }
-      let t = Float(min(1, (CACurrentMediaTime() - start) / seconds))
-      self.progress = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
-      self.draw()
-      if t >= 1 {
-        timer.invalidate()
-        done()
-      }
-    }
-    timer = tick
-    RunLoop.main.add(tick, forMode: .common)
-  }
-}
-
-/// A lightweight layer-hosting view for the stand-in process: displays the captured frame immediately
-/// without compiling Metal shaders, so the stand-in appears on screen before the old Bark hides.
-private final class StaticCover: NSView {
-  private let imageLayer = CALayer()
-
-  init(_ handed: Handed) {
-    super.init(frame: NSRect(origin: .zero, size: handed.frame.size))
-    imageLayer.contents = handed.image
-    imageLayer.contentsGravity = .resize
-    imageLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
-    layer = imageLayer
-    wantsLayer = true
-    autoresizingMask = [.width, .height]
-  }
-
-  required init?(coder: NSCoder) { nil }
-
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    if let scale = window?.backingScaleFactor, scale > 0 {
-      imageLayer.contentsScale = scale
-    }
-  }
-}
-
-/// A clear, borderless window that shows `cover`. The new window's cover lets clicks through to it; the
-/// stand-in, with no window of Bark's under it, takes them, so none lands on what is behind.
-private func coverWindow(
-  _ frame: NSRect, _ cover: NSView, standIn: Bool, fullScreen: Bool = false
-) -> NSWindow {
-  let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-  window.isOpaque = false
-  window.backgroundColor = .clear
-  window.hasShadow = standIn && !fullScreen
-  window.animationBehavior = .none
-  window.ignoresMouseEvents = !standIn
-  window.isReleasedWhenClosed = false
-  window.contentView = cover
-  return window
 }
 
 private final class CoveringState {
   let dir: String
   let window: NSWindow
-  let cover: FrameCover
-  let fullScreen: Bool
-  var shown: NSWindow?
   var ready = false
   var pendingReveal = false
-  var pendingAccent: String?
   var fullScreenObserver: NSObjectProtocol?
 
-  init(dir: String, window: NSWindow, cover: FrameCover, fullScreen: Bool) {
+  init(dir: String, window: NSWindow) {
     self.dir = dir
     self.window = window
-    self.cover = cover
-    self.fullScreen = fullScreen
   }
 }
 
 public enum Handoff {
-  /// The new window's cover, until the reveal is done.
+  /// The new window, until it can take over from the stand-in.
   private static var covering: CoveringState?
   /// The file the stand-in writes once it is on screen, and goes once it is gone: the new Bark, the old one
   /// as it asks a question, or the installer should the install not go ahead, ends it so, by no process of
@@ -322,7 +191,46 @@ public enum Handoff {
     return false
   }
 
-  /// Keeps `window`'s frame on screen, where it is, and where the pointer is in it, in `dir`. Calls `done`
+  /// A child window puts feedback above even a Chromium page without baking it into the snapshot.
+  /// The stand-in draws the same indicator, so this one can leave as soon as the stand-in takes over.
+  private static func showProgress(on parent: NSWindow, dir: String) {
+    let status = updateStatus(
+      reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      scale: max(1, parent.backingScaleFactor), entering: true)
+    let size = parent.frame.size
+    let view = NSView(frame: NSRect(origin: .zero, size: size))
+    let container = CALayer()
+    status.position = CGPoint(x: (size.width / 2).rounded(), y: (size.height / 2).rounded())
+    container.addSublayer(status)
+    view.layer = container
+    view.wantsLayer = true
+    let progress = NSWindow(contentRect: parent.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    progress.contentView = view
+    progress.isOpaque = false
+    progress.backgroundColor = .clear
+    progress.hasShadow = false
+    progress.animationBehavior = .none
+    progress.ignoresMouseEvents = true
+    progress.collectionBehavior = [.fullScreenAuxiliary]
+    if headless { progress.alphaValue = 0 }
+    parent.addChildWindow(progress, ordered: .above)
+    progress.displayIfNeeded()
+    CATransaction.flush()
+
+    let held = URL(fileURLWithPath: dir).appendingPathComponent(heldFile).path
+    let deadline = CACurrentMediaTime() + 4
+    let dismiss = Timer(timeInterval: 0.025, repeats: true) { timer in
+      let files = FileManager.default
+      guard files.fileExists(atPath: held) || !files.fileExists(atPath: dir)
+        || !parent.isVisible || CACurrentMediaTime() >= deadline else { return }
+      timer.invalidate()
+      parent.removeChildWindow(progress)
+      progress.orderOut(nil)
+    }
+    RunLoop.main.add(dismiss, forMode: .common)
+  }
+
+  /// Keeps the image and placement of `window` in `dir`. Calls `done`
   /// with `false` when there is nothing to keep (the window is not on screen or minimized), and Restart to
   /// Update restarts as it did before.
   ///
@@ -340,10 +248,12 @@ public enum Handoff {
     guard window.isVisible, !window.isMiniaturized,
       window.frame.width > 1, window.frame.height > 1
     else { return done(false) }
+    showProgress(on: window, dir: dir)
+    let started = Date().timeIntervalSince1970
     if window.windowNumber > 0, let number = CGWindowID(exactly: window.windowNumber),
       let image = windowImage(number), image.width > 1, image.height > 1, hasVisiblePixels(image)
     {
-      return done(write(image, for: window, into: dir))
+      return write(image, for: window, started: started, into: dir, done: done)
     }
     struct PageLayer {
       let rect: CGRect
@@ -372,7 +282,7 @@ public enum Handoff {
           ui: uiImage,
           pages: layers.map { ($0.rect, $0.cornerRadius, $0.maskPath, $0.image) })
       else { return done(false) }
-      done(write(image, for: window, into: dir))
+      write(image, for: window, started: started, into: dir, done: done)
     }
     let step = {
       pending -= 1
@@ -390,7 +300,7 @@ public enum Handoff {
       if !accepted { step() }
     }
     // Never hold Restart to Update for a stalled renderer: use whatever layers landed in time.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { finish() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { finish() }
   }
 
   /// Composites Rune's UI pixels, visible page snapshots, and native traffic lights into one window-sized
@@ -429,7 +339,6 @@ public enum Handoff {
     buttons: [(rect: CGRect, image: CGImage)] = [],
     fullScreen: Bool = false
   ) -> CGImage? {
-    guard let ui else { return nil }
     let pw = Int((size.width * scale).rounded())
     let ph = Int((size.height * scale).rounded())
     guard pw > 1, ph > 1, let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -454,7 +363,9 @@ public enum Handoff {
         ? CGColor(srgbRed: 0.12, green: 0.12, blue: 0.13, alpha: 1)
         : CGColor(srgbRed: 0.96, green: 0.96, blue: 0.97, alpha: 1))
     context.fill(full)
-    context.draw(ui, in: full)
+    // If Rune misses the capture deadline, keep the page and progress on this backing.
+    // Dropping the whole frame would also drop the indicator throughout the relaunch.
+    if let ui { context.draw(ui, in: full) }
     for page in pages {
       guard let image = page.image else { continue }
       context.saveGState()
@@ -479,161 +390,171 @@ public enum Handoff {
     return context.makeImage()
   }
 
-  private static func write(_ image: CGImage, for window: NSWindow, into dir: String) -> Bool {
-    let folder = URL(fileURLWithPath: dir)
-    guard
-      let png = CGImageDestinationCreateWithURL(
-        folder.appendingPathComponent("frame.png") as CFURL, "public.png" as CFString, 1, nil)
-    else { return false }
-    CGImageDestinationAddImage(png, image, nil)
-    guard CGImageDestinationFinalize(png) else { return false }
+  /// Encode the Retina snapshot off the AppKit thread. Read all window state before dispatching.
+  private static func write(
+    _ image: CGImage, for window: NSWindow, started: TimeInterval, into dir: String, done: @escaping (Bool) -> Void
+  ) {
     let frame = window.frame
-    // The ripple starts where the person pressed Restart to Update; from the menu, at the sidebar's foot,
-    // where the button is.
-    var at = window.mouseLocationOutsideOfEventStream
-    if !NSRect(origin: .zero, size: frame.size).contains(at) { at = NSPoint(x: 44, y: 70) }
     let saved: [String: Any] = [
       "frame": [frame.minX, frame.minY, frame.width, frame.height],
-      "origin": [at.x / frame.width, 1 - at.y / frame.height],
       "fullScreen": window.styleMask.contains(.fullScreen),
-      "at": Date().timeIntervalSince1970,
+      "at": started,
     ]
-    guard let json = try? JSONSerialization.data(withJSONObject: saved) else { return false }
-    return (try? json.write(to: folder.appendingPathComponent("handoff.json"), options: .atomic))
-      != nil
+    guard let json = try? JSONSerialization.data(withJSONObject: saved) else { return done(false) }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let written = saveFrame(image, json: json, into: dir)
+      DispatchQueue.main.async { done(written) }
+    }
+  }
+
+  // This image lives for a single restart. Avoid PNG compression on the click path.
+  fileprivate static func saveFrame(_ image: CGImage, json: Data, into dir: String) -> Bool {
+    let folder = URL(fileURLWithPath: dir)
+    guard let file = CGImageDestinationCreateWithURL(
+      folder.appendingPathComponent("frame.tiff") as CFURL, "public.tiff" as CFString, 1, nil)
+    else { return false }
+    CGImageDestinationAddImage(file, image, nil)
+    guard CGImageDestinationFinalize(file) else { return false }
+    return (try? json.write(to: folder.appendingPathComponent("handoff.json"), options: .atomic)) != nil
   }
 
   private static var handoffConsumed = false
 
-  /// Puts the cover on the new main `window` as it attaches, when the shell names a handoff
-  /// (`BARK_HANDOFF`): the window goes where the old one was, and shows nothing of its own until the cover
-  /// is on it, in front.
+  /// The stand-in is already above the window. No second snapshot or shader is needed on launch.
   public static func coverAtLaunch(_ window: NSWindow) {
     guard !handoffConsumed else { return }
     handoffConsumed = true
     guard let dir = ProcessInfo.processInfo.environment["BARK_HANDOFF"], !dir.isEmpty else { return }
-    // Without a cover the frame is not shown here, and the stand-in goes with the folder.
-    guard let handed = Handed(dir), let cover = FrameCover(handed) else {
+    guard let handed = Handed(dir) else {
       try? FileManager.default.removeItem(atPath: dir)
       return
     }
     window.animationBehavior = .none
     window.setFrame(handed.frame, display: false)
     window.alphaValue = 0
-    let shown = coverWindow(handed.frame, cover, standIn: false, fullScreen: handed.fullScreen)
-    if handed.fullScreen { shown.collectionBehavior = [.fullScreenAuxiliary] }
-    // A child window is ordered in by its parent, not by the calls a headless run conceals (`Headless.swift`).
-    if headless { shown.alphaValue = 0 }
-    let state = CoveringState(dir: dir, window: window, cover: cover, fullScreen: handed.fullScreen)
+    let state = CoveringState(dir: dir, window: window)
     covering = state
-    let attachCover = {
+    let ready = {
       guard covering === state, !state.ready else { return }
-      if let observer = state.fullScreenObserver {
-        NotificationCenter.default.removeObserver(observer)
-        state.fullScreenObserver = nil
-      }
-      shown.setFrame(window.frame, display: false)
-      window.addChildWindow(shown, ordered: .above)
-      cover.draw()
-      state.shown = shown
       state.ready = true
-      if state.pendingReveal {
-        let accent = state.pendingAccent
-        covering = nil
-        performReveal(state, accent: accent)
-      }
+      if state.pendingReveal { reveal() }
     }
-    // A child window is ordered in with its parent, which is still to be shown.
     let attach = Timer(timeInterval: 1.0 / 120, repeats: true) { timer in
       guard covering === state else { return timer.invalidate() }
       guard window.isVisible else { return }
       timer.invalidate()
       if handed.fullScreen && !headless {
-        // Re-enter native full screen behind the stand-in so the Space transition is invisible.
-        // Activate first so macOS honors `toggleFullScreen` even right after `open -n`.
         window.collectionBehavior.insert(.fullScreenPrimary)
         state.fullScreenObserver = NotificationCenter.default.addObserver(
           forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main
-        ) { _ in attachCover() }
+        ) { _ in ready() }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.toggleFullScreen(nil)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { attachCover() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { ready() }
       } else {
-        attachCover()
+        ready()
       }
     }
     RunLoop.main.add(attach, forMode: .common)
-    // A reveal the shell never asks for is done anyway.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { reveal(accent: nil) }
+    // Never leave an invisible window behind if the shell misses the reveal or visibility event.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+      guard covering === state else { return }
+      state.ready = true
+      reveal()
+    }
   }
 
-  /// Ripples the cover away, in `accent` (`#rrggbb`), and lets the stand-in go.
-  public static func reveal(accent: String?) {
+  public static func reveal() {
     guard let state = covering else { return }
-    if !state.ready {
+    guard state.ready else {
       state.pendingReveal = true
-      state.pendingAccent = accent
       return
     }
     covering = nil
-    performReveal(state, accent: accent)
-  }
-
-  private static func performReveal(_ state: CoveringState, accent: String?) {
     if let observer = state.fullScreenObserver {
       NotificationCenter.default.removeObserver(observer)
-      state.fullScreenObserver = nil
-    }
-    let heldPath = URL(fileURLWithPath: state.dir).appendingPathComponent(heldFile).path
-    let standInPid: pid_t? = (try? String(contentsOfFile: heldPath, encoding: .utf8))
-      .flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-      .flatMap { $0 > 0 ? $0 : nil }
-    // Bring the fully loaded new window to full opacity and frontmost behind the static cover
-    // before dismissing the floating stand-in, so no flash or double shadow is ever visible.
-    if let shown = state.shown {
-      shown.setFrame(state.window.frame, display: false)
-      state.cover.draw()
     }
     if !headless {
       state.window.alphaValue = 1
       state.window.makeKeyAndOrderFront(nil)
       NSApp.activate(ignoringOtherApps: true)
+      state.window.displayIfNeeded()
+      CATransaction.flush()
     }
-    try? FileManager.default.removeItem(atPath: heldPath)
-    let done = {
-      if let shown = state.shown {
-        state.window.removeChildWindow(shown)
-        shown.orderOut(nil)
-      }
-      state.window.animationBehavior = .default
-      try? FileManager.default.removeItem(atPath: state.dir)
-    }
-    guard state.shown != nil else { return done() }
-    if let accent, let color = rgb(accent) { state.cover.accent = color }
-    state.cover.fades = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    let startRipple = {
-      state.cover.run(state.cover.fades ? 0.25 : 0.72, done)
-    }
-    // Wait until the floating stand-in has exited (typically <10ms via kqueue) and a few frames have
-    // composited `window.alphaValue = 1` behind `shown`, so the ripple's opening frames are unobstructed.
-    let startedAt = CACurrentMediaTime()
-    let waitStandIn = Timer(timeInterval: 0.005, repeats: true) { timer in
-      let elapsed = CACurrentMediaTime() - startedAt
-      let standInGone = standInPid.map { kill($0, 0) != 0 && errno == ESRCH } ?? true
-      if (standInGone && elapsed >= 0.05) || elapsed >= 0.16 {
-        timer.invalidate()
-        startRipple()
-      }
-    }
-    RunLoop.main.add(waitStandIn, forMode: .common)
+    state.window.animationBehavior = .default
+    // Also releases older stand-ins that watch only the held file.
+    try? FileManager.default.removeItem(atPath: state.dir)
   }
 
-  private static func rgb(_ hex: String) -> SIMD3<Float>? {
-    let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
-    guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
-    return SIMD3(
-      Float((value >> 16) & 0xff) / 255, Float((value >> 8) & 0xff) / 255, Float(value & 0xff) / 255)
+  /// Check executable paths, including a reopened Bark and Chromium helpers, without reading
+  /// thousands of unrelated command lines. The stand-in itself stays until the new window draws.
+  private static func bundleInUse(_ app: String) -> Bool {
+    let count = proc_listallpids(nil, 0)
+    guard count > 0 else { return true }
+    var pids = [pid_t](repeating: 0, count: Int(count) + 256)
+    let size = Int32(pids.count * MemoryLayout<pid_t>.stride)
+    let found = proc_listallpids(&pids, size)
+    guard found > 0, found < pids.count else { return true }
+    let prefix = Array((app + "/Contents/").utf8)
+    var path = [CChar](repeating: 0, count: 4096)
+    for pid in pids.prefix(Int(found)) where pid != getpid() {
+      if proc_pidpath(pid, &path, 4096) > 0 && path.withUnsafeBytes({ $0.starts(with: prefix) }) {
+        return true
+      }
+    }
+    return false
+  }
+
+  /// Only the shell's willQuit writes the second line of our private pipe. Until then a prompt
+  /// can cancel this restart. Never start the new shell while the old profile is still locked.
+  private static func installOnQuit(_ dir: String, parent: pid_t) {
+    // Match the kernel's path, including the /private prefix macOS hides for /tmp.
+    guard let path = realpath(Bundle.main.bundlePath, nil) else { return }
+    let app = String(cString: path)
+    free(path)
+    DispatchQueue.global(qos: .userInitiated).async {
+      guard let line = readLine(),
+        let next = try? JSONDecoder().decode(String.self, from: Data(line.utf8))
+      else { return }
+      guard next.hasSuffix("/Bark.app"), !next.utf8.contains(0), app.hasSuffix(".app"),
+        next.hasPrefix(URL(fileURLWithPath: dir).deletingLastPathComponent().path + "/Updates/Bark-")
+      else { return }
+      let files = FileManager.default
+      let held = dir + "/held"
+      while kill(parent, 0) == 0 {
+        guard files.fileExists(atPath: held) else { return }
+        Thread.sleep(forTimeInterval: 0.005)
+      }
+      let deadline = CACurrentMediaTime() + 2
+      while bundleInUse(app) {
+        guard CACurrentMediaTime() < deadline else {
+          try? files.removeItem(atPath: dir)
+          return
+        }
+        Thread.sleep(forTimeInterval: 0.025)
+      }
+      guard files.fileExists(atPath: held) else { return }
+      let swapped = renamex_np(app, next, UInt32(RENAME_SWAP)) == 0
+      files.createFile(atPath: dir + "/opening", contents: nil)
+      // A restart has no launch URL. The shell starts the new bundle's native window as usual.
+      let shell = Process()
+      shell.executableURL = URL(fileURLWithPath: app + "/Contents/Resources/app/bark-shell")
+      shell.standardInput = FileHandle.nullDevice
+      shell.qualityOfService = .userInitiated
+      do {
+        try shell.run()
+      } catch {
+        if swapped { _ = renamex_np(app, next, UInt32(RENAME_SWAP)) }
+        try? files.removeItem(atPath: dir)
+        let reopen = Process()
+        reopen.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        reopen.arguments = ["-n", app]
+        try? reopen.run()
+        return
+      }
+      if swapped { try? files.removeItem(atPath: next) }
+    }
   }
 
   /// The stand-in: shows the frame in `dir` where the old window was until its `held` file goes, or,
@@ -641,9 +562,24 @@ public enum Handoff {
   static func hold(_ dir: String) -> Int32 {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
+    // Warm up the borderless window while Rune captures. It remains unordered until the frame is ready.
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    // EOF cancels a failed capture or a quit prompt.
+    if CommandLine.arguments.last == "--wait" {
+      let parent = getppid()
+      guard let action = readLine(), action == "show" || action == "restart" else { return 1 }
+      if action == "restart" { installOnQuit(dir, parent: parent) }
+    }
     guard let handed = Handed(dir) else { return 1 }
-    let cover = StaticCover(handed)
-    let window = coverWindow(handed.frame, cover, standIn: true, fullScreen: handed.fullScreen)
+    let reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    guard let cover = UpdateCover(handed, dir: dir, reducedMotion: reducedMotion) else { return 1 }
+    window.setFrame(handed.frame, display: false)
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.hasShadow = !handed.fullScreen
+    window.animationBehavior = .none
+    window.contentView = cover
     // Stay above regular app windows when the old Bark quits and macOS activates the app behind it,
     // so that other app cannot jump over Bark's frame during the update swap.
     window.level =
@@ -659,16 +595,25 @@ public enum Handoff {
     if !handed.fullScreen { window.invalidateShadow() }
     let held = URL(fileURLWithPath: dir).appendingPathComponent(heldFile)
     var watchSource: DispatchSourceFileSystemObject?
+    var leaving = false
     let leave = {
+      guard !leaving else { return }
+      leaving = true
       watchSource?.cancel()
       watchSource = nil
-      window.orderOut(nil)
-      exit(0)
+      // Input belongs to the live window from the very first frame of the fade.
+      window.ignoresMouseEvents = true
+      if reducedMotion { exit(0) }
+      NSAnimationContext.runAnimationGroup({ context in
+        context.duration = 0.16
+        context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        window.animator().alphaValue = 0
+      }, completionHandler: { exit(0) })
     }
     // On screen: the old Bark quits once it reads this.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
       try? "\(getpid())".write(to: held, atomically: true, encoding: .utf8)
-      // Watch `held` with kqueue so the stand-in vanishes in <1ms when the new Bark removes it.
+      // Start the fade as soon as the new Bark removes the file.
       let fd = open(held.path, O_EVTONLY)
       if fd >= 0 {
         let source = DispatchSource.makeFileSystemObjectSource(
@@ -682,26 +627,32 @@ public enum Handoff {
         leave()
         return
       }
+      let opening = held.deletingLastPathComponent().appendingPathComponent("opening")
+      var launching = false
       let gone = Timer(timeInterval: 0.05, repeats: true) { _ in
-        if !FileManager.default.fileExists(atPath: held.path) { leave() }
+        if !FileManager.default.fileExists(atPath: held.path) { return leave() }
+        if !launching && FileManager.default.fileExists(atPath: opening.path) {
+          launching = true
+          cover.opening(reducedMotion: reducedMotion)
+        }
       }
       RunLoop.main.add(gone, forMode: .common)
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
-      NSAnimationContext.runAnimationGroup(
-        { context in
-          context.duration = 0.3
-          window.animator().alphaValue = 0
-        },
-        completionHandler: {
-          // A launch later on is no new Bark come for it.
-          try? FileManager.default.removeItem(atPath: dir)
-          leave()
-        })
+      try? FileManager.default.removeItem(atPath: dir)
+      leave()
     }
-    app.run()
+    // A headless replay needs timers and file events only. Starting the AppKit event loop here
+    // can activate the otherwise invisible helper on macOS.
+    if headless { RunLoop.main.run() } else { app.run() }
     return 0
   }
+}
+
+/// Rune has submitted its first frame containing the shell. Page loads continue independently.
+@_cdecl("bark_handoff_drawn")
+public func handoffDrawn() {
+  Handoff.reveal()
 }
 
 /// `bark-rune --hold <dir>`: the stand-in (`Handoff.hold`), called from `main` (`main.rs`).
@@ -710,9 +661,9 @@ public func holdFrame(_ dir: UnsafePointer<CChar>) -> Int32 {
   Handoff.hold(String(cString: dir))
 }
 
-/// For `cargo test`: composites a synthetic UI image + rounded page snapshot into `frame.png` +
+/// For `cargo test`: composites a synthetic UI image + rounded page snapshot into `frame.tiff` +
 /// `handoff.json` without `CGWindowListCreateImage` or Screen Recording permission, loads it via `Handed`,
-/// and verifies `FrameCover` builds its Metal pipeline and texture. 0 on success.
+/// and checks the status layers with and without motion. 0 on success.
 @_cdecl("bark_handoff_check")
 public func handoffCheck() -> Int32 {
   guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return 1 }
@@ -741,29 +692,42 @@ public func handoffCheck() -> Int32 {
   else { return 3 }
   if composed.width != 320 * scale || composed.height != 200 * scale { return 4 }
   if !Handoff.hasVisiblePixels(composed) { return 13 }
+  guard let fallback = Handoff.composeImage(
+    size: CGSize(width: 320, height: 200), scale: 2, dark: true, ui: nil, pages: []),
+    Handoff.hasVisiblePixels(fallback)
+  else { return 17 }
   let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bark-handoff-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: dir) }
   do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) } catch {
     return 5
   }
-  guard
-    let png = CGImageDestinationCreateWithURL(
-      dir.appendingPathComponent("frame.png") as CFURL, "public.png" as CFString, 1, nil)
-  else { return 6 }
-  CGImageDestinationAddImage(png, composed, nil)
-  guard CGImageDestinationFinalize(png) else { return 7 }
   let saved: [String: Any] = [
     "frame": [100.0, 100.0, 320.0, 200.0],
-    "origin": [0.15, 0.85],
     "fullScreen": true,
     "at": Date().timeIntervalSince1970,
   ]
   guard let json = try? JSONSerialization.data(withJSONObject: saved),
-    (try? json.write(to: dir.appendingPathComponent("handoff.json"), options: .atomic)) != nil
+    Handoff.saveFrame(composed, json: json, into: dir.path)
   else { return 8 }
   guard let handed = Handed(dir.path), handed.fullScreen else { return 9 }
-  guard FrameCover(handed) != nil else { return 10 }
-  let staticCover = StaticCover(handed)
-  guard (staticCover.layer?.contents as AnyObject?) === (handed.image as AnyObject) else { return 14 }
+  guard let cover = UpdateCover(handed, dir: dir.path, reducedMotion: false),
+    cover.layer?.contents != nil, let status = cover.layer?.sublayers?.first,
+    status.position == CGPoint(x: 160, y: 100),
+    status.animation(forKey: "appear") == nil,
+    let rotation = status.sublayers?.last?.animation(forKey: "spin")
+  else { return 10 }
+  let initial = updateStatus(reducedMotion: false, scale: 2, entering: true)
+  guard initial.animation(forKey: "appear") != nil, initial.bounds == status.bounds,
+    rotation.beginTime > 0, initial.sublayers?.last?.animation(forKey: "spin")?.beginTime == rotation.beginTime
+  else { return 15 }
+  cover.opening(reducedMotion: false)
+  guard let label = status.sublayers?.first as? CATextLayer,
+    (label.string as? NSAttributedString)?.string == "Opening Bark…",
+    label.animation(forKey: kCATransition) != nil,
+    status.sublayers?.last?.animation(forKey: "spin")?.beginTime == rotation.beginTime
+  else { return 16 }
+  let still = updateStatus(reducedMotion: true, scale: 2, entering: true)
+  guard still.animationKeys() == nil, still.sublayers?.count == 1,
+    still.sublayers?.first is CATextLayer else { return 14 }
   return 0
 }

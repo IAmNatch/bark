@@ -20,7 +20,6 @@ export const HostCommand = Schema.Union([
 	Schema.Struct({ op: Schema.Literal("scheme"), id, dark: Schema.Boolean }),
 	Schema.Struct({ op: Schema.Literal("surface"), id }),
 	Schema.Struct({ op: Schema.Literal("focusShell"), id }),
-	Schema.Struct({ op: Schema.Literal("handoffReveal"), id: Schema.Literal(0), value: Schema.String }),
 	Schema.Struct({ op: Schema.Literal("dockIcon"), id: Schema.Literal(0), value: Schema.String }),
 	Schema.Struct({
 		op: Schema.Literal("linkPreview"),
