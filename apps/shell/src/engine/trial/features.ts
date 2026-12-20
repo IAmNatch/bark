@@ -49,10 +49,10 @@ const settled = (page: Page, code: string, gesture = false) =>
 	})
 
 /** Waits for the browser to be `ready`, for ten seconds at most. */
-const until = (what: string, ready: () => boolean) =>
+const until = (what: string, ready: () => boolean, timeoutMs = 10_000) =>
 	Effect.sync(ready).pipe(
 		Effect.repeat({ schedule: Schedule.spaced(30), until: Boolean }),
-		Effect.timeout("10 seconds"),
+		Effect.timeout(timeoutMs),
 		Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
 	)
 
@@ -256,6 +256,9 @@ export const checkLeavePage = Effect.fn("Trial.checkLeavePage")(function* (page:
 		if (!stayed) return yield* Effect.die("A page answered Stay to Leave this site? was closed anyway")
 		yield* leaver.run(`(()=>{window.barkMayLeave=true;return true})()`)
 		browser.run(ShellCommand.cases.CloseTab.make({ id: leaving }))
+		// The sidebar hides the tab immediately. Check the actual close acknowledgement before
+		// the three-second hung-page fallback can mask a missing Chromium close event.
+		yield* until("Chromium to acknowledge the close", () => leaver.isDestroyed(), 2_000)
 	}
 	yield* until("the tab that asked to close", () => !open() && browser.state().tabs.length === count)
 	if (home !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: home }))

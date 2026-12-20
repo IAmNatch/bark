@@ -48,8 +48,20 @@ names its zip (`scripts/pack-rune.sh` writes it, with `apps/shell/scripts/update
 - its `CFBundleShortVersionString` is the version the feed promised.
 - the zip came over HTTPS (or, with a local feed, from this machine).
 
-Installing waits for Bark's processes to exit, copies the new app beside the old one, swaps them with two
-renames (putting the old one back if the second fails) and, for **Restart to Update**, opens the new one.
+After signature and version checks, a build that supports `--update-preflight` starts its shell once
+and exits before opening a profile or window. This moves the first launch cost before the update card
+appears. A build without that capability skips this step.
+
+On restart, the window helper can swap a prepared app on the same volume in one atomic exchange after
+Bark and its other helpers exit. It starts the new shell and exchanges the apps back if the shell cannot
+start. The regular installer handles other updates, including install on quit. It stages a copy if the
+download is on another volume and puts the old app back if the second rename fails.
+
+**Restart to Update** shows **Updating Bark…** before capturing the window. The indicator keeps spinning
+in place as the message changes to **Opening Bark…** when the installer launches the app. Rune releases
+the window for input as soon as it draws the first shell frame. The selected tab can finish loading while you use the sidebar.
+With Reduce Motion on, the message stays still and clears immediately when the window is ready.
+
 Only a packaged Bark updates, and only from where it can replace itself: run from the disk image (or where
 macOS runs a downloaded app it has not moved), it says to move Bark to Applications, and in a folder it
 cannot write to, it says so.

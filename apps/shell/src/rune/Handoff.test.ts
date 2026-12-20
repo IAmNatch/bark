@@ -1,43 +1,19 @@
-import { Effect, Fiber } from "effect"
-import { TestClock } from "effect/testing"
-import { expect, it } from "vitest"
-import { selectedTabDrawn } from "./Handoff.ts"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { expect, it, onTestFinished } from "vitest"
+import { takeHandoff } from "./Handoff.ts"
 
-it("waits past Chromium's initial about:blank when restoring a web page", () =>
-	Effect.runPromise(
-		Effect.gen(function* () {
-			let url = "about:blank"
-			let loading = false
-			const fiber = yield* Effect.forkChild(
-				selectedTabDrawn(
-					() => ({ url: () => url, isLoading: () => loading }),
-					() => true,
-				),
-			)
-			yield* TestClock.adjust("500 millis")
-			expect(fiber.pollUnsafe()).toBeUndefined()
-
-			url = "https://example.com/"
-			loading = true
-			yield* TestClock.adjust("200 millis")
-			expect(fiber.pollUnsafe()).toBeUndefined()
-
-			loading = false
-			yield* TestClock.adjust("200 millis")
-			yield* Fiber.join(fiber)
-		}).pipe(Effect.provide(TestClock.layer())),
-	))
-
-it("reveals immediately on a genuinely blank tab", () =>
-	Effect.runPromise(
-		Effect.gen(function* () {
-			const fiber = yield* Effect.forkChild(
-				selectedTabDrawn(
-					() => ({ url: () => "about:blank", isLoading: () => false }),
-					() => false,
-				),
-			)
-			yield* TestClock.adjust("150 millis")
-			yield* Fiber.join(fiber)
-		}).pipe(Effect.provide(TestClock.layer())),
-	))
+it("only the first launch with a visible stand-in takes the update frame", () => {
+	const dir = mkdtempSync(join(tmpdir(), "bark-handoff-"))
+	onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+	expect(takeHandoff(undefined).take()).toBeUndefined()
+	writeFileSync(join(dir, "handoff.json"), "{}")
+	expect(takeHandoff(dir).take()).toBeUndefined()
+	writeFileSync(join(dir, "held"), "1")
+	const launch = takeHandoff(dir)
+	expect(launch.take()).toBe(dir)
+	expect(launch.take()).toBeUndefined()
+	rmSync(join(dir, "handoff.json"))
+	expect(takeHandoff(dir).take()).toBeUndefined()
+})

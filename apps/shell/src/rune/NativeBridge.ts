@@ -31,8 +31,6 @@ export interface NativeBridgeDefinition {
 	readonly dispatch: (event: Event) => void
 	/** How the native process went, once it has. */
 	readonly exit: Effect.Effect<ProcessExit>
-	/** This process opened behind an update's last frame, which waits for the reveal (`RuneHandoff`). */
-	readonly handedOff: boolean
 	/** Hands `listener` each of the shell's lines until the scope closes. */
 	readonly hear: (listener: (line: RuneLine) => void) => Effect.Effect<void, never, Scope.Scope>
 }
@@ -82,7 +80,6 @@ export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefi
 					: { BARK_RUNE_NATIVE: "1", BARK_HANDOFF: handoff },
 			)
 			return NativeBridge.of({
-				handedOff: handoff !== undefined,
 				pages,
 				quit,
 				write,

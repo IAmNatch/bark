@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { INSTALL_SCRIPT } from "./Updater.ts"
@@ -78,8 +78,48 @@ const quitting = () =>
 		}).stdout.trim(),
 	)
 
-// Exercise the real ditto copy and app swap in the macOS CI job.
+// Exercise the real app swap in the macOS CI job.
 describe.runIf(process.platform === "darwin")("the update's installer", () => {
+	it("restarts from the verified bundle in place while an unrelated child is still running", () => {
+		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
+		const { app, dir, pid } = appWithStandIn(root)
+		try {
+			const update = join(root, "Updates", "1", "Bark.app")
+			mkdirSync(update, { recursive: true })
+			writeFileSync(join(update, "version"), "new")
+			const verified = statSync(update).ino
+			// Substitute open so this exercises the actual relaunch branch without opening a window.
+			writeFileSync(join(root, "open"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$2/opened"\n', {
+				mode: 0o755,
+			})
+			const parent = spawnSync("/bin/sh", ["-c", "(sleep 6 & sleep 0.6) >/dev/null 2>&1 & echo $!"], {
+				encoding: "utf8",
+			})
+			const ran = spawnSync(
+				"/bin/sh",
+				[
+					"-c",
+					INSTALL_SCRIPT,
+					"bark-update",
+					parent.stdout.trim(),
+					update,
+					app,
+					"1",
+					dir,
+					String(pid),
+				],
+				{ env: { ...process.env, PATH: `${root}:/usr/bin:/bin` }, timeout: 4000 },
+			)
+			expect(ran.status).toBe(0)
+			expect(statSync(app).ino).toBe(verified)
+			expect(readFileSync(join(app, "opened"), "utf8")).toBe(`-n\n${app}\n`)
+			expect(existsSync(join(dir, "held"))).toBe(true)
+			expect(existsSync(join(dir, "opening"))).toBe(true)
+		} finally {
+			rmSync(root, { recursive: true, force: true })
+		}
+	})
+
 	it("swaps the app only once Bark and what it started have gone", () => {
 		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
 		try {
@@ -153,7 +193,7 @@ describe.runIf(process.platform === "darwin")("the update's installer", () => {
 	})
 
 	it("ends the stand-in when the update cannot install", reopenOptions, () => {
-		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
+		const root = mkdtempSync(join(tmpdir(), "Bark (Beta) [1]-"))
 		const { app, dir, pid } = appWithStandIn(root)
 		const reopened = reopen(app)
 		try {

@@ -751,8 +751,6 @@ public func desktopService(
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(text, forType: .string)
     }
-  // Restart to Update: ripples away the kept frame once the new window has drawn (`Handoff`).
-  case "handoffReveal": Handoff.reveal(accent: value)
   case "readClipboard": reply(serial, NSPasteboard.general.string(forType: .string))
   case "clipboardPng":
     guard let value, let png = Data(base64Encoded: value) else {

@@ -89,6 +89,7 @@ unsafe extern "C" {
     );
     fn bark_command(json: *const c_char);
     fn bark_ask_now(json: *const c_char) -> i32;
+    fn bark_handoff_drawn();
     fn bark_hold(dir: *const c_char) -> i32;
     fn bark_listen_links();
     fn bark_headless();
@@ -418,7 +419,15 @@ fn main() {
     } else {
         app
     };
+    #[cfg(target_os = "macos")]
+    let mut handing_off = std::env::var_os("BARK_HANDOFF").is_some();
     app.on_frame_drawn(move |rt| {
+        #[cfg(target_os = "macos")]
+        if handing_off && rt.state.revision > 0 {
+            handing_off = false;
+            // SAFETY: this hook runs on the main thread with the window still alive.
+            unsafe { bark_handoff_drawn() };
+        }
         rate::window();
         #[cfg(target_os = "macos")]
         surface::present_glass(rt);
