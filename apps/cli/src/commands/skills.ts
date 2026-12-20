@@ -2,10 +2,11 @@
  * Self-describing, version-matched agent guidance generated from `@bark/control`'s live `COMMANDS`
  * table and `apiReference()` signatures so instructions never drift from the installed CLI or MCP server.
  */
-import { COMMANDS, type Command as ControlCommand, type ToolGroup } from "@bark/control"
+import { COMMANDS, type ControlTag, type ToolGroup } from "@bark/control"
 import { apiReference } from "@bark/control/reference"
 import { Console, Option } from "effect"
 import { Command, Flag } from "effect/cli"
+import { COMMAND_FOR } from "./index.ts"
 import { VERSION } from "../version.ts"
 
 export type SkillsRef = "commands" | "code"
@@ -25,11 +26,11 @@ const renderCoreSkill = (version: string): string =>
 		`# Bark CLI & MCP Guide (v${version})`,
 		"",
 		"## Core loop",
-		"1. Check or isolate work in a group (`group_create`), keeping user tabs undisturbed.",
-		"2. Open or navigate (`tab_open` / `tab_navigate`). Use `background: true` when parallel.",
-		"3. Read controls with `snapshot -i` (compact interactive list with `@ref` ids).",
+		"1. Create a group with `bark group-create` (MCP `group_create`).",
+		"2. Use `bark open --background` or `bark goto` (MCP `tab_open` or `tab_navigate`).",
+		"3. Read controls with `bark snapshot -i` (MCP `snapshot` with `interactive: true`).",
 		"4. Act by ref (`click`, `fill`, `fill_form`, `select`, `press`).",
-		"5. Verify cheaply with `wait` or re-read with `snapshot -i` (or `find` / `text`).",
+		"5. Verify the result with `bark wait`, `bark snapshot -i` or `bark find`.",
 		"6. Use `run_code` in `--code` mode when batching several steps saves round trips.",
 		"",
 		"## Safety",
@@ -44,14 +45,18 @@ const renderCoreSkill = (version: string): string =>
 
 /** Command reference grouped by `ToolGroup`, generated directly from `@bark/control`. */
 export const renderCommandsSkill = (): string => {
-	const entries: ReadonlyArray<readonly [string, ControlCommand]> = Object.entries(COMMANDS)
+	// SAFETY: COMMANDS is a literal with exactly one entry per ControlTag.
+	const tags = Object.keys(COMMANDS) as ControlTag[]
 	const sections: Array<string> = ["## Commands & MCP tools"]
 	for (const group of GROUP_ORDER) {
-		const inGroup = entries.filter(([, meta]) => meta.group === group)
+		const inGroup = tags.filter((tag) => COMMANDS[tag].group === group)
 		if (inGroup.length === 0) continue
 		sections.push("", `### ${GROUP_LABELS[group]}`)
-		for (const [tag, meta] of inGroup) {
-			sections.push(`- \`${tag}\` (${meta.effect}) — ${meta.description}`)
+		for (const tag of inGroup) {
+			const meta = COMMANDS[tag]
+			sections.push(
+				`- \`${tag}\` → \`bark ${COMMAND_FOR[tag].name}\` (${meta.effect}) — ${meta.description}`,
+			)
 		}
 	}
 	return sections.join("\n")

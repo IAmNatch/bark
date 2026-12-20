@@ -22,7 +22,9 @@ workspace, run it from source (`bun apps/cli/src/main.ts`) or build it (`bun run
 ```sh
 bark open example.com
 bark snapshot -i                                # - button "Sign in" [ref=e12]
+bark snapshot -i -o before.txt
 bark click @e12
+bark snapshot -i --diff before.txt              # compare with the same snapshot flags
 bark fill @e3 "hello" --submit
 bark fill-form @e3=Ada @e5=true @e7=Large      # many fields in one call
 bark screenshot --tab 7 -o page.png             # a background tab, without switching to it
@@ -30,9 +32,14 @@ bark screenshots example.com -d mobile,ipad,laptop,desktop --full -o shots/
 bark shot example.com -o launch.png             # a picture to post: framed, on a background, shadowed
 bark shot example.com -d iphone -c story -b aurora --overlay palm
 bark run task.js                                # a script against bark.<request>(…); --reference
+bark skills --ref commands                      # MCP names alongside their CLI commands
 bark mcp                                        # MCP on stdio: claude mcp add bark -- bark mcp
 bark mcp --code                                 # code mode: run_code and the two picture tools
 ```
+
+`bark skills` prints a short guide for the installed version. Use `--ref code` for the scripting API or
+`--full` for the guide and both references. With `snapshot --diff`, a second `-o before.txt` updates the
+baseline after reading it. JSON output includes the current snapshot and the diff.
 
 `bark --help` lists every command; each request in `ControlRpcs` has one, and `bark mcp` offers the same
 requests as tools (`--caps manage,eval` or `all` for more than the core ones; an unknown name is an error).

@@ -13,6 +13,8 @@ describe("renderSkill", () => {
 
 	it("lists every command from COMMANDS in the commands reference", () => {
 		const out = renderCommandsSkill()
+		expect(out).toContain("`tab_open` → `bark open`")
+		expect(out).toContain("`tab_navigate` → `bark goto`")
 		for (const tag of Object.keys(COMMANDS)) {
 			expect(out).toContain(`\`${tag}\``)
 		}

@@ -3,7 +3,17 @@ import { diffSnapshots, nothingFound } from "@bark/control"
 import { Console, Effect, FileSystem, Option } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { resolve } from "node:path"
-import { run, print, printStatus, printSnapshot, output, timeout, ref, optional } from "./shared.ts"
+import {
+	run,
+	print,
+	rememberTab,
+	printStatus,
+	printSnapshot,
+	output,
+	timeout,
+	ref,
+	optional,
+} from "./shared.ts"
 
 export const pageCommands = {
 	snapshot: Command.make(
@@ -51,9 +61,10 @@ export const pageCommands = {
 				if (Option.isSome(file)) yield* fs.writeFileString(file.value, snapshot.snapshot)
 				if (previous !== undefined) {
 					const diff = diffSnapshots(previous, snapshot.snapshot)
-					return yield* print({ ...snapshot, diff }, () => diff.text)
+					return yield* printSnapshot({ ...snapshot, diff })
 				}
 				if (Option.isNone(file)) return yield* printSnapshot(snapshot)
+				yield* rememberTab(snapshot.tab)
 				yield* Console.log(resolve(file.value))
 			}),
 	).pipe(Command.withDescription("The page's elements, with refs to act on")),
