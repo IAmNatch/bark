@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import type { ContentRules } from "@bark/engine"
-import { webKitEngine } from "./engine.ts"
+import { productVersion, webKitEngine, webKitFeatures } from "./engine.ts"
 
 const rulesOf = (blocked: ReadonlyArray<string>, provisional = false): ContentRules => ({
 	blocked,
@@ -43,5 +43,31 @@ describe("WebKit's content rules", () => {
 		const files = readdirSync(folder).sort()
 		expect(files).toEqual([...bundled.lists, ...all.lists].map((id) => `${id}.json`).sort())
 		expect(existsSync(join(folder, "bark-blocking-old.json"))).toBe(false)
+	})
+})
+
+describe("webKitFeatures", () => {
+	const darkens = (macOS: string | undefined) => webKitFeatures(macOS)?.includes("AutoDarkMode")
+
+	it("offers Adaptive Dark Mode from macOS 27.3 on, as WebKit marks its preference", () => {
+		expect([
+			darkens("27.3"),
+			darkens("27.3.1"),
+			darkens("27.10"),
+			darkens("28.0"),
+			darkens("28"),
+		]).toEqual([true, true, true, true, true])
+		expect([darkens("27.2.9"), darkens("27"), darkens("26.7.3"), darkens(undefined)]).toEqual([
+			false,
+			false,
+			false,
+			false,
+		])
+	})
+
+	it("reads the version a SystemVersion.plist names", () => {
+		const plist = `<dict>\n\t<key>ProductName</key>\n\t<string>macOS</string>\n\t<key>ProductVersion</key>\n\t<string>27.3</string>\n</dict>`
+		expect(productVersion(plist)).toBe("27.3")
+		expect(productVersion("<dict></dict>")).toBeUndefined()
 	})
 })

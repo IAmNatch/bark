@@ -141,6 +141,8 @@ export const withBrowser = <E>(
 		desktop?: Parameters<typeof portablePlatform>[4]
 		/** What the host's pages do of what the platform otherwise lacks (`Transport.features`). */
 		features?: Transport["features"]
+		/** What WebKit's pages do, with `engines`, where not what the host's do (`webKitFeatures`). */
+		webKitFeatures?: Transport["features"]
 		uiDevTools?: boolean
 		/** How long the whole check may take: a flow that renders captures between its steps takes longer. */
 		timeout?: Duration.Input
@@ -194,7 +196,7 @@ export const withBrowser = <E>(
 				name: "WebKit",
 				downloadsWithoutPage: true,
 				isolatedWorlds: host.isolatedWorlds,
-				features: host.features,
+				features: options.webKitFeatures ?? host.features,
 			}
 			const adapters = (options.engines ?? []).map((name) =>
 				name === "Chromium"

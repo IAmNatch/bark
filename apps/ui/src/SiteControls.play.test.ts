@@ -6,6 +6,7 @@ import { expect, it } from "vitest"
 import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 import { mountOverlay, runPlay } from "./test-play.ts"
 import { sidebar } from "./rune/fixture.ts"
+import { webKitFeatures } from "../../shell/src/engine/webkit/engine.ts"
 
 const anchor = { x: 120, y: 20, width: 28, height: 28 }
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
@@ -152,6 +153,54 @@ it("keeps a site dark in the browser once its row is pressed, and not another si
 			}),
 		"Memory",
 		{ features: ["AutoDarkMode"] },
+	))
+
+// A site that opens in WebKit, drawn dark by WebKit's Adaptive Dark Mode where the system's WebKit has it.
+const webKitSite = (macOS: string) =>
+	({
+		siteEngines: { "reader.example": "WebKit" },
+		webKitFeatures: webKitFeatures(macOS),
+	}) as const
+const openWebKitSite = (browser: Parameters<Parameters<typeof withBrowserPlay>[0]>[1]) =>
+	Effect.gen(function* () {
+		browser.openTab("https://reader.example/", true, "Today")
+		yield* publish
+		browser.run({ _tag: "OpenSiteControls", anchor })
+		yield* publish
+	})
+
+it("draws a WebKit site dark from its row on macOS 27.3, through WebKit's own pages", () =>
+	withBrowserPlay(
+		({ play, memory, chromium }, browser) =>
+			Effect.gen(function* () {
+				yield* openWebKitSite(browser)
+				yield* play.click(button(/^Dark Mode.*Auto \(off\)/))
+				yield* publish
+				expect(browser.state().site).toMatchObject({ darkMode: true, darkModeSetting: "Dark" })
+				yield* play.expect(button(/^Dark ModeOn$/)).toExist()
+				// WebKit's pages are the host's memory's here: the site's page is drawn dark, and no page of
+				// Chromium's (the space's others, told they are light).
+				expect(memory.commands.filter((each) => each.op === "autoDark").at(-1)).toMatchObject({
+					value: true,
+				})
+				expect(chromium.commands.some((each) => each.op === "autoDark" && each.value)).toBe(false)
+			}),
+		"Hybrid",
+		webKitSite("27.3"),
+	))
+
+it("has no Dark Mode row for a WebKit site before macOS 27.3", () =>
+	withBrowserPlay(
+		({ play, memory }, browser) =>
+			Effect.gen(function* () {
+				yield* openWebKitSite(browser)
+				yield* play.expect(button(/^Apps/)).toExist()
+				yield* play.expect(button(/^Dark Mode/)).toBeAbsent()
+				expect(browser.state().site).toMatchObject({ darkMode: null, darkModeSetting: null })
+				expect(memory.commands.some((each) => each.op === "autoDark")).toBe(false)
+			}),
+		"Hybrid",
+		webKitSite("26.7.3"),
 	))
 
 it("turns a disabled boost back on when picking a font and reflects the browser reply", () =>

@@ -58,8 +58,13 @@ restored, Peek, a Little Arc, a site moved from WebKit), and again as each commi
 calls are skipped so commits do not invalidate styles unnecessarily. While the override is active on a light
 page, Bark also attaches to cross-process frames so embedded frames (such as 1Password's inline menus) match its
 scheme; when a page already draws itself dark, those frames are left alone too. The row is the site's setting: a
-page the call failed for (its renderer gone) is told again at its next load. WebKit has no such mode, so a WebKit
-page (in a site that opens in WebKit) and a page that is no site's have no Dark Mode row.
+page the call failed for (its renderer gone) is told again at its next load.
+
+A site that opens in WebKit has the row from macOS 27.3, where the system's WebKit has Safari's Adaptive Dark
+Mode: the page's own `WKPreferences` turn it on or off (`_setAXCustomColorModeEnabled:`), at once and with no
+reload. WebKit chooses for itself what it darkens, and leaves alone a page that declares `color-scheme` or
+already draws itself dark. Before 27.3 a WebKit page has no Dark Mode row, and neither does a page that is no
+site's.
 
 What stays light:
 
