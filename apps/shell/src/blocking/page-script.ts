@@ -658,12 +658,19 @@ const safeSelector = (selector: string) => {
 	const stack: string[] = []
 	for (let i = 0; i < selector.length; i++) {
 		const ch = selector[i]
-		if (ch === "\\" && i + 1 < selector.length) {
+		if (ch === "\\") {
+			if (i + 1 === selector.length) return false
 			i++
 			continue
 		}
 		if (quote !== "") {
 			if (ch === quote) quote = ""
+			continue
+		}
+		if (ch === "/" && selector[i + 1] === "*") {
+			const end = selector.indexOf("*/", i + 2)
+			if (end === -1) return false
+			i = end + 1
 			continue
 		}
 		if (ch === '"' || ch === "'") quote = ch

@@ -66,6 +66,9 @@ describe("blockingScripts", () => {
 				"##div:not(.unclosed",
 				'##a[title="unterminated]',
 				"##.bad{color:red}",
+				"##.bad-comment/*",
+				"##.bad-escape\\",
+				'##a[title="/*"]',
 				"##.still-valid",
 			].join("\n"),
 		)
@@ -77,5 +80,8 @@ describe("blockingScripts", () => {
 		expect(isolated).not.toContain("unclosed")
 		expect(isolated).not.toContain("unterminated")
 		expect(isolated).not.toContain("color:red")
+		expect(isolated).not.toContain("bad-comment")
+		expect(isolated).not.toContain("bad-escape")
+		expect(isolated).toContain('a[title=\\"/*\\"]')
 	})
 })
