@@ -36,6 +36,9 @@ import { WindowChrome } from "./WindowChrome.ts"
 
 const encodeVisitPage = Schema.encodeSync(VisitPage)
 
+/** The icon history keeps for a page: not an inline (`data:`) one, which would swell its file. */
+const keptIcon = (favicon: string | null) => (favicon?.startsWith("data:") === true ? null : favicon)
+
 export class BrowserHistory extends Context.Service<BrowserHistory>()("bark/browser/BrowserHistory", {
 	make: Effect.gen(function* () {
 		const runtime = yield* BrowserRuntime
@@ -127,7 +130,14 @@ export class BrowserHistory extends Context.Service<BrowserHistory>()("bark/brow
 			}
 			changeHistory(
 				open.profile,
-				recordVisit(open.profile.history, { url, title, favicon: null }, now, replacing),
+				recordVisit(
+					open.profile.history,
+					// A new page within the document keeps the document's icon, and the engine says no
+					// other: unless it is given here, the visit would go without one.
+					{ url, title, favicon: inPage ? keptIcon(open.favicon) : null },
+					now,
+					replacing,
+				),
 			)
 		}
 
@@ -142,13 +152,7 @@ export class BrowserHistory extends Context.Service<BrowserHistory>()("bark/brow
 			} catch {
 				void runFork(Effect.logWarning("Could not update a visit"))
 			}
-			changeHistory(
-				owner,
-				describeVisit(owner.history, {
-					...page,
-					favicon: page.favicon?.startsWith("data:") === true ? null : page.favicon,
-				}),
-			)
+			changeHistory(owner, describeVisit(owner.history, { ...page, favicon: keptIcon(page.favicon) }))
 		}
 
 		/** The History sheet's page of visits, or the page after one is forgotten, sent to the overlay. */
