@@ -1,9 +1,12 @@
+import { DownloadId, type Download } from "@bark/protocol"
 import { TestClock } from "effect/testing"
 import { HtmlLocator } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { Effect } from "effect"
 import { expect, it } from "vitest"
 import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
+import { mountOverlay, runPlay } from "./test-play.ts"
+import { testBrowser } from "./test-shell.ts"
 
 const button = (name: string) => HtmlLocator.role("button", { name })
 const url = "https://files.example/notes.txt"
@@ -78,5 +81,85 @@ it("cancels a brief bucket hover and never replaces an open palette", () =>
 			yield* TestClock.adjust(140)
 			expect(browser.state().overlay?._tag).toBe("Palette")
 			expect(commands).not.toContain("OpenDownloads")
+		}),
+	))
+
+const anchor = { x: 8, y: 856, width: 28, height: 28 }
+const peek = { ...testBrowser, overlay: { _tag: "Downloads", anchor, expanded: false } as const }
+
+it("keeps a peek open on reentry and closes only after the pointer stays away", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mountOverlay
+			yield* shell.state(peek)
+			yield* play.expect(button("Show All")).toExist()
+			yield* play.fire(button("Downloads"), "pointerleave")
+			yield* TestClock.adjust(150)
+			yield* play.fire(button("Downloads"), "pointerenter")
+			yield* TestClock.adjust(100)
+			expect(shell.sent).toEqual([])
+			yield* play.fire(button("Downloads"), "pointerleave")
+			yield* TestClock.adjust(220)
+			expect(shell.sent).toEqual([{ _tag: "CloseOverlay" }])
+		}),
+	))
+
+it("keeps an expanded bucket at its anchor past the peek's pending close", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mountOverlay
+			yield* shell.state(peek)
+			yield* play.fire(button("Downloads"), "pointerleave")
+			yield* play.click(button("Show All"))
+			yield* shell.state({ ...peek, overlay: { ...peek.overlay, expanded: true } })
+			yield* TestClock.adjust(220)
+			yield* play.expect(button("Open Folder")).toExist()
+			yield* play.expect(button("Show All")).toBeAbsent()
+			expect(shell.sent).toEqual([{ _tag: "OpenDownloads", expanded: true, anchor }])
+		}),
+	))
+
+const file: Download = {
+	id: DownloadId.make("notes"),
+	name: "notes.txt",
+	url,
+	state: "Interrupted",
+	totalBytes: 0,
+	receivedBytes: 812,
+	startedAt: 0,
+}
+
+it("replaces Retry with a cancel action when an interrupted transfer resumes without a known size", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mountOverlay
+			yield* shell.state({ ...peek, downloads: [file] })
+			yield* play.expect(Locator.text("Failed")).toExist()
+			yield* play.click(button("Retry"))
+			yield* shell.state({ ...peek, downloads: [{ ...file, state: "Progressing" }] })
+			yield* play.expect(button("Retry")).toBeAbsent()
+			yield* play.expect(Locator.text("812 bytes")).toExist()
+			yield* shell.state({ ...peek, downloads: [{ ...file, state: "Paused", totalBytes: 2000 }] })
+			yield* play.expect(Locator.text("812 bytes of 2.0 KB")).toExist()
+			yield* play.click(button("Cancel Download"))
+			expect(shell.sent).toEqual([
+				{ _tag: "RetryDownload", id: file.id },
+				{ _tag: "CancelDownload", id: file.id },
+			])
+		}),
+	))
+
+it("offers reveal instead of retry for a failed local file without a source URL", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mountOverlay
+			yield* shell.state({
+				...peek,
+				downloads: [{ ...file, url: "" }],
+				revealLabel: "Show in Explorer",
+			})
+			yield* play.expect(button("Retry")).toBeAbsent()
+			yield* play.click(button("Show in Explorer"))
+			expect(shell.sent).toEqual([{ _tag: "RevealDownload", id: file.id }, { _tag: "CloseOverlay" }])
 		}),
 	))

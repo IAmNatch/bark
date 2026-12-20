@@ -265,3 +265,28 @@ it("routes full-screen and Windows caption controls to the shell", () =>
 			])
 		}),
 	))
+
+it("shows a manual update failure over the release card and restores the card when the check clears", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { play, shell, show } = yield* mountChrome
+			const state: BrowserState = {
+				...testBrowser,
+				updatedCard: { version: "1.0.0", rows: ["WhatsNew"] },
+			}
+			const message = "Update download failed."
+			const failed = { ...state.update, status: { _tag: "Failed", message } } as const
+			const title = Locator.text("Bark updated!")
+			yield* show({ ...state, update: failed })
+			yield* play.expect(title).toExist()
+			yield* play.expect(Locator.text(message)).toBeAbsent()
+			yield* show({ ...state, update: { ...failed, manual: true } })
+			yield* play.expect(Locator.text(message)).toExist()
+			yield* play.expect(title).toBeAbsent()
+			yield* show(state)
+			yield* play.expect(Locator.text(message)).toBeAbsent()
+			yield* play.expect(title).toExist()
+			yield* play.click(button("Dismiss"))
+			expect(shell.sent).toEqual([{ _tag: "DismissUpdatedCard" }])
+		}),
+	))
