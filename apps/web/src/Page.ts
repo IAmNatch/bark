@@ -7,17 +7,17 @@
  * `main.ts` hydrates it for the two things that are touched: the window's theme and the copy button.
  * Nothing on it moves unless the reader makes it.
  */
-import { Command, Component, Head, Subscription, UiSchema } from "@effect/ui"
+import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html, HtmlHead } from "@effect/ui/html"
-import { Effect, Layer, Match, Schema, Stream } from "effect"
-import { detectPlatform, downloadsFor, glyphOf, offerLabelFor, Platform, PLATFORMS } from "./downloads.ts"
+import { Effect, Layer, Match, Schema } from "effect"
+import { macDownloads } from "./downloads.ts"
 import { type Glyph, Icon, Mark } from "./Icon.ts"
 import { ASSET_NAMES, SITE_URL, VERSION } from "./release.ts"
 import { Footer, GitHubLink, siteIcons } from "./Site.ts"
 import { AskShot, StopShot, TabsShot, ThemeName, THEMES, windowUrl, WindowShot } from "./Shots.ts"
 
 const DESCRIPTION =
-	"Bark is an Arc-style browser for Mac, Windows and Linux with agent control built in. Agents work in tabs of their own, signed in as you, while you carry on in yours."
+	"Bark is an Arc-style browser for Mac with agent control built in. Agents work in tabs of their own, signed in as you, while you carry on in yours."
 
 /** What gives Claude Code Bark's tools, as Install Command Line Tool… offers it. */
 const CONNECT_COMMAND = "claude mcp add bark -- bark mcp"
@@ -28,25 +28,15 @@ type CopyState = typeof CopyState.Type
 
 const PageMessage = UiSchema.TaggedEnum({
 	ClickedTheme: { theme: ThemeName },
-	ClickedPlatform: { platform: Platform },
-	DetectedPlatform: { platform: Schema.NullOr(Platform) },
 	ClickedCopy: {},
 	SucceededCopyText: {},
 	FailedCopyText: {},
 	CompletedWaitBeforeReset: {},
 })
 
-/**
- * `platform` is the one the downloads are for: the Mac as the page is built, then the visitor's own once
- * the browser says (`detected`), unless they picked one first.
- */
 const PageModel = Schema.Struct({
 	theme: ThemeName,
 	copy: CopyState,
-	platform: Platform,
-	detected: Schema.NullOr(Platform),
-	checked: Schema.Boolean,
-	picked: Schema.Boolean,
 })
 
 const PageDef = Html.component({ name: "Page", model: PageModel, message: PageMessage })
@@ -81,17 +71,10 @@ class WaitBeforeReset extends Command.Service<WaitBeforeReset>()("web/WaitBefore
 	)
 }
 
-/** Chromium's own word for the platform, which its user agent string no longer tells truly. */
-const platformHint = (): string | undefined =>
-	"userAgentData" in navigator &&
-	typeof navigator.userAgentData === "object" &&
-	navigator.userAgentData !== null &&
-	"platform" in navigator.userAgentData &&
-	typeof navigator.userAgentData.platform === "string"
-		? navigator.userAgentData.platform
-		: undefined
+const DOWNLOADS = macDownloads(ASSET_NAMES)
+const REQUIREMENTS = `Version ${VERSION} · ${DOWNLOADS.requirements}`
 
-const Nav = <M>(h: Html.H<M>, platform: Platform) =>
+const Nav = <M>(h: Html.H<M>) =>
 	h.header.class("nav").children(
 		h.nav
 			.class("nav-bar")
@@ -101,44 +84,18 @@ const Nav = <M>(h: Html.H<M>, platform: Platform) =>
 				h.a.class("nav-link").attr("href", "#agents").children("Agents"),
 				h.a.class("nav-link").attr("href", "#browser").children("Browser"),
 				GitHubLink(h),
-				h.a
-					.class("button", "small")
-					.attr("href", downloadsOf(platform).primary.href)
-					.children("Download"),
+				h.a.class("button", "small").attr("href", DOWNLOADS.primary.href).children("Download"),
 			),
 	)
 
 /** The ribbon of light across a stage (`ribbon.svg`). */
 const Ribbon = <M>(h: Html.H<M>) => h.div.class("ribbon").attr("aria-hidden", "true")
 
-const downloadsOf = (platform: Platform) => downloadsFor(platform, ASSET_NAMES)
+/** The big button: the Mac download. */
+const DownloadButton = <M>(h: Html.H<M>) =>
+	h.a.class("button").attr("href", DOWNLOADS.primary.href).children(Icon(h, "apple"), "Download for Mac")
 
-/** The big button: the platform's download. */
-const DownloadButton = <M>(h: Html.H<M>, platform: Platform) =>
-	h.a
-		.class("button")
-		.attr("href", downloadsOf(platform).primary.href)
-		.children(Icon(h, glyphOf(platform)), offerLabelFor(platform))
-
-const requirementsOf = (platform: Platform) => `Version ${VERSION} · ${downloadsOf(platform).requirements}`
-
-/** The links under the hero's button: the other platforms, which the download section offers. */
-const OtherPlatforms = PageDef.fragment((h, platform: Platform) =>
-	h.p.class("fine").children(
-		requirementsOf(platform),
-		" · Also for ",
-		PLATFORMS.filter((each) => each !== platform).flatMap((each, index) => [
-			index > 0 ? " and " : "",
-			h.a
-				.key(each)
-				.attr("href", "#download")
-				.on("click", PageMessage.ClickedPlatform({ platform: each }))
-				.children(each),
-		]),
-	),
-)
-
-const Hero = PageDef.fragment((h, theme: ThemeName, copy: CopyState, platform: Platform) =>
+const Hero = PageDef.fragment((h, theme: ThemeName, copy: CopyState) =>
 	h.section
 		.class("stage-panel", "hero")
 		.attr("id", "top")
@@ -149,10 +106,10 @@ const Hero = PageDef.fragment((h, theme: ThemeName, copy: CopyState, platform: P
 				h.p
 					.class("lead")
 					.children(
-						"Bark is an Arc-style browser for Mac, Windows and Linux with agent control built in. Claude and other agents work in tabs of their own, signed in as you, while you carry on in yours.",
+						"Bark is a native Arc-style browser for Mac with agent control built in. Claude and other agents work in tabs of their own, signed in as you, while you carry on in yours.",
 					),
 				h.div.class("actions").children(
-					DownloadButton(h, platform),
+					DownloadButton(h),
 					h.div.class("glass").children(
 						h.code(CONNECT_COMMAND),
 						h.button
@@ -165,7 +122,7 @@ const Hero = PageDef.fragment((h, theme: ThemeName, copy: CopyState, platform: P
 							.children(Icon(h, "duplicate"), Icon(h, "check")),
 					),
 				),
-				OtherPlatforms(h, platform),
+				h.p.class("fine").children(REQUIREMENTS),
 				h.div.class("stage").children(WindowShot(h, theme)),
 				h.div.class("themes").children(
 					h.span.attr("id", "themes-label").children("Every profile wears its own theme. Try one."),
@@ -305,9 +262,9 @@ const Agents = PageDef.fragment((h, copy: CopyState) =>
 							h.div.class("card-art").children(Connect(h, copy)),
 							h.h3("One line to connect Claude Code"),
 							h.p(
-								"On macOS, Install Command Line Tool… in the View menu puts ",
+								"Install Command Line Tool… in the View menu puts ",
 								h.code("bark"),
-								" on your path (on Windows and Linux it ships inside Bark's install folder). Every request is then a tool that answers in a line of text, not a wall of JSON.",
+								" on your path. Every request is then a tool that answers in a line of text, not a wall of JSON.",
 							),
 						),
 					h.article
@@ -400,11 +357,7 @@ const FEATURES: ReadonlyArray<readonly [Glyph, string, string]> = [
 		"Boosts",
 		"Change a site for yourself: its font, your own CSS and JavaScript. Zap what you never want to see.",
 	],
-	[
-		"search",
-		"Command palette",
-		"⌘T (Ctrl+T on Windows and Linux) finds open tabs, pages you visited and every action in the browser.",
-	],
+	["search", "Command palette", "⌘T finds open tabs, pages you visited and every action in the browser."],
 	[
 		"moon",
 		"Sleeping tabs",
@@ -465,80 +418,35 @@ const Browser = <M>(h: Html.H<M>) =>
 			),
 		)
 
-/** The platforms, one of them chosen: found on its own, and any can be picked. */
-const PlatformPicker = PageDef.fragment((h, platform: Platform, detected: Platform | null) =>
-	h.div
-		.class("platforms")
-		.attrs({ role: "group", "aria-label": "Platform" })
-		.children(
-			PLATFORMS.map((each) =>
-				h.button
-					.key(each)
-					.class("platform", each === platform && "chosen")
-					.attrs({ type: "button", "aria-pressed": each === platform ? "true" : "false" })
-					.on("click", PageMessage.ClickedPlatform({ platform: each }))
-					.children(
-						Icon(h, glyphOf(each)),
-						each,
-						each === detected ? h.span.class("yours").children("Yours") : null,
-					),
-			),
-		),
-)
-
-const Get = PageDef.fragment((h, platform: Platform, detected: Platform | null) => {
-	const downloads = downloadsOf(platform)
-	return h.section
+const Get = <M>(h: Html.H<M>) =>
+	h.section
 		.class("stage-panel", "get")
 		.attr("id", "download")
 		.children(
 			Ribbon(h),
-			h.div.class("wrap").children(
-				h.span.class("app-icon").children(Mark(h)),
-				h.h2("Get Bark."),
-				PlatformPicker(h, platform, detected),
-				h.p.class("lead").children(downloads.install),
-				h.div.class("actions").children(DownloadButton(h, platform)),
-				downloads.others.length === 0
-					? null
-					: h.ul
-							.class("other-files")
-							.attr("aria-label", `Other downloads for ${platform}`)
-							.children(
-								downloads.others.map((other) =>
-									h.li
-										.key(other.label)
-										.children(h.a.attr("href", other.href).children(other.label)),
-								),
-							),
-				h.p.class("fine").children(`${downloads.primary.label} · ${requirementsOf(platform)}`),
-				h.p
-					.class("fine")
-					.children(
-						"Bark is new. It has no Safe Browsing yet, so it does not warn about malware or phishing sites, and no password manager or sync of its own: bring your password manager's extension.",
-					),
-			),
+			h.div
+				.class("wrap")
+				.children(
+					h.span.class("app-icon").children(Mark(h)),
+					h.h2("Get Bark."),
+					h.p.class("lead").children(DOWNLOADS.install),
+					h.div.class("actions").children(DownloadButton(h)),
+					h.p.class("fine").children(`${DOWNLOADS.primary.label} · ${REQUIREMENTS}`),
+					h.p
+						.class("fine")
+						.children(
+							"Bark is new. It has no Safe Browsing yet, so it does not warn about malware or phishing sites, and no built-in password manager: bring your password manager's extension.",
+						),
+				),
 		)
-})
 
 const PageNoDeps = PageDef.make({
 	init: () => ({
 		theme: "bark" as const,
 		copy: "Idle" as const,
-		platform: "Mac" as const,
-		detected: null,
-		checked: false,
-		picked: false,
 	}),
 	update: {
 		ClickedTheme: ($, { theme }) => $.evolve({ theme }),
-		ClickedPlatform: ($, { platform }) => $.evolve({ platform, picked: true }),
-		DetectedPlatform: ($, { platform }) =>
-			$.evolve({
-				detected: platform,
-				checked: true,
-				platform: platform === null || $.model.picked ? $.model.platform : platform,
-			}),
 		ClickedCopy: ($) => $.run(CopyText.make({ text: CONNECT_COMMAND })),
 		SucceededCopyText: ($) => $.evolve({ copy: "Copied" }).run(WaitBeforeReset.make({})),
 		FailedCopyText: ($) => $.evolve({ copy: "Failed" }).run(WaitBeforeReset.make({})),
@@ -575,32 +483,12 @@ const PageNoDeps = PageDef.make({
 			media: "(prefers-color-scheme: dark)",
 		}),
 	],
-	// Once, in the browser: a Subscription never runs on the server, so the built page offers the Mac, for
-	// Apple silicon, until the visitor's computer says otherwise.
-	subscriptions: ({ model }) => [
-		!model.checked &&
-			Subscription.make(
-				"detect-platform",
-				Stream.fromEffect(
-					Effect.sync(() =>
-						PageMessage.DetectedPlatform({
-							platform: detectPlatform(navigator.userAgent, platformHint()),
-						}),
-					),
-				),
-			),
-	],
 	view: (h, model) =>
 		h.div
 			.class("site")
 			.children(
-				Nav(h, model.platform),
-				h.main.children(
-					Hero(h, model.theme, model.copy, model.platform),
-					Agents(h, model.copy),
-					Browser(h),
-					Get(h, model.platform, model.detected),
-				),
+				Nav(h),
+				h.main.children(Hero(h, model.theme, model.copy), Agents(h, model.copy), Browser(h), Get(h)),
 				Footer(h, "#top"),
 			),
 })

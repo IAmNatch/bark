@@ -174,6 +174,9 @@ export const FavoriteTile = (h: H, tab: Tab, index: number, count: number, pane:
 	)
 }
 
+/** A Favorite or Pinned bookmark's icon, kept across navigations while the page loads or wakes. */
+const pinnedFavicon = (tab: Tab) => tab.pin?.favicon ?? tab.favicon
+
 /** Another profile's Favorite shared into the Favorites grid. */
 export const SharedFavoriteTile = (
 	h: H,
@@ -193,7 +196,7 @@ export const SharedFavoriteTile = (
 			shared: true,
 			title: titleOf(tab),
 			label: `${titleOf(tab)} — Shared from ${owner}`,
-			favicon: tab.favicon,
+			favicon: pinnedFavicon(tab),
 			tint: tab.tint,
 			active: local !== undefined && local.id === pane.activeTabId,
 			current: local !== undefined && local.id === pane.shownTabId,
@@ -224,7 +227,7 @@ const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, dropEdge: Dro
 			shared: false,
 			title: titleOf(tab),
 			label: titleOf(tab),
-			favicon: tab.favicon,
+			favicon: pinnedFavicon(tab),
 			tint: tab.tint,
 			active: tab.id === pane.activeTabId,
 			current: tab.id === pane.shownTabId,
@@ -279,7 +282,7 @@ const TabRowOf = (h: H, tab: Tab, pane: Pane, dropState: DropState, onto?: DropS
 			zone: tab.zone === "Pinned" ? "Pinned" : "Today",
 			title: titleOf(tab),
 			url: tab.url,
-			favicon: tab.favicon,
+			favicon: tab.away ? tab.favicon : pinnedFavicon(tab),
 			active: tab.id === pane.activeTabId,
 			current,
 			picked: pane.picks.includes(tab.id),

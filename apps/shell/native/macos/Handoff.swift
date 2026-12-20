@@ -720,12 +720,20 @@ public func handoffCheck() -> Int32 {
   guard initial.animation(forKey: "appear") != nil, initial.bounds == status.bounds,
     rotation.beginTime > 0, initial.sublayers?.last?.animation(forKey: "spin")?.beginTime == rotation.beginTime
   else { return 15 }
+  // Keep the transaction open across the assertion: on a worker thread with no run loop, committing
+  // `opening`'s standalone transaction flushes immediately and drops the transition from a detached layer.
+  CATransaction.begin()
   cover.opening(reducedMotion: false)
-  guard let label = status.sublayers?.first as? CATextLayer,
-    (label.string as? NSAttributedString)?.string == "Opening Bark…",
-    label.animation(forKey: kCATransition) != nil,
-    status.sublayers?.last?.animation(forKey: "spin")?.beginTime == rotation.beginTime
-  else { return 16 }
+  let openingOk: Bool = {
+    guard let label = status.sublayers?.first as? CATextLayer,
+      (label.string as? NSAttributedString)?.string == "Opening Bark…",
+      label.animation(forKey: kCATransition) != nil,
+      status.sublayers?.last?.animation(forKey: "spin")?.beginTime == rotation.beginTime
+    else { return false }
+    return true
+  }()
+  CATransaction.commit()
+  guard openingOk else { return 16 }
   let still = updateStatus(reducedMotion: true, scale: 2, entering: true)
   guard still.animationKeys() == nil, still.sublayers?.count == 1,
     still.sublayers?.first is CATextLayer else { return 14 }

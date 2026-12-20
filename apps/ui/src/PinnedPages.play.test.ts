@@ -442,3 +442,66 @@ it("counts a Pinned tab restored at launch as unseen until it is shown, then by 
 				}),
 		},
 	))
+
+it("keeps a Favorite's and Pinned tab's bookmark icon across reloads and navigations", () =>
+	withBrowserPlay(({ app, memory }, browser) =>
+		Effect.gen(function* () {
+			const favId = browser.openTab(PIN, true, "Favorite")
+			const pinnedId = browser.openTab("https://docs.example/", false, "Pinned")
+			const todayId = browser.openTab("https://today.example/", false, "Today")
+			yield* publish
+
+			const favPage = browser.contentsOf(favId)!
+			const pinnedPage = browser.contentsOf(pinnedId)!
+			const todayPage = browser.contentsOf(todayId)!
+			const favIcon = "https://pin.example/icon.png"
+			const pinnedIcon = "https://docs.example/icon.png"
+			const todayIcon = "https://today.example/icon.png"
+			const awayIcon = "https://away.example/icon.png"
+
+			memory.emit({ _tag: "Favicon", id: favPage.id, icon: favIcon })
+			memory.emit({ _tag: "Favicon", id: pinnedPage.id, icon: pinnedIcon })
+			memory.emit({ _tag: "Favicon", id: todayPage.id, icon: todayIcon })
+			yield* publishUntil(
+				"initial favicons",
+				() => browser.state().tabs.find((each) => each.id === favId)?.pin?.favicon !== null,
+			)
+
+			const favState = () => browser.state().tabs.find((each) => each.id === favId)!
+			const pinnedState = () => browser.state().tabs.find((each) => each.id === pinnedId)!
+			const favTile = Locator.attr("data-tab", favId)
+			const pinnedRow = Locator.attr("data-tab", pinnedId)
+			const todayRow = Locator.attr("data-tab", todayId)
+			const imgIn = (parent: ReturnType<typeof Locator.attr>) =>
+				Locator.inside(parent, Locator.attr("class", "favicon"))
+			const placeholderIn = (parent: ReturnType<typeof Locator.attr>) =>
+				Locator.inside(parent, Locator.attr("class", "favicon placeholder"))
+
+			const originalFavSrc = favState().pin!.favicon!
+			const originalPinnedSrc = pinnedState().pin!.favicon!
+			yield* app.expect(imgIn(favTile)).toHaveAttribute("src", originalFavSrc)
+			yield* app.expect(imgIn(pinnedRow)).toHaveAttribute("src", originalPinnedSrc)
+
+			memory.emit({ _tag: "Favicon", id: favPage.id, icon: "" })
+			memory.emit({ _tag: "Favicon", id: pinnedPage.id, icon: "" })
+			yield* publish
+
+			yield* app.expect(placeholderIn(favTile)).toBeAbsent()
+			yield* app.expect(imgIn(favTile)).toHaveAttribute("src", originalFavSrc)
+			yield* app.expect(placeholderIn(pinnedRow)).toBeAbsent()
+			yield* app.expect(imgIn(pinnedRow)).toHaveAttribute("src", originalPinnedSrc)
+
+			yield* favPage.loadAndWait(AWAY)
+			memory.emit({ _tag: "Favicon", id: favPage.id, icon: awayIcon })
+			yield* publishUntil(
+				"away favicon on Favorite",
+				() =>
+					favState().url === AWAY &&
+					favState().favicon !== null &&
+					favState().favicon !== originalFavSrc,
+			)
+			const originalTodaySrc = browser.state().tabs.find((each) => each.id === todayId)!.favicon!
+			yield* app.expect(imgIn(favTile)).toHaveAttribute("src", originalFavSrc)
+			yield* app.expect(imgIn(todayRow)).toHaveAttribute("src", originalTodaySrc)
+		}),
+	))

@@ -292,6 +292,9 @@ const compile = async (entry: string, name: string, trial: boolean) => {
 			// The version an installed Bark says it is (`Desktop.version`); a run from the workspace says "dev".
 			"process.env.BARK_VERSION": JSON.stringify(shell.version),
 			"process.env.BARK_BETA": JSON.stringify(String(shell.beta)),
+			"process.env.BARK_CHROMIUM_VERSION": JSON.stringify(
+				((await Bun.file("../../chromium/cef-build.json").json()) as { chromium: string }).chromium,
+			),
 		},
 	})
 	if (!built.success) throw new AggregateError(built.logs)

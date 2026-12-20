@@ -243,6 +243,40 @@ const littleMove = Schema.decodeUnknownOption(LittleMoveCard.props)
 const littleArc = Schema.decodeUnknownOption(LittleArcChrome.props)
 const folderPreview = Schema.decodeUnknownOption(FolderPreviewOverlay.props)
 
+/** A menu's label, columns and rows as drawn, leaving out which row is highlighted. */
+const menuRowsKey = (label: string, columns: ReadonlyArray<typeof BarkMenuColumnData.Type>) =>
+	JSON.stringify([
+		label,
+		columns.map((col) => [
+			col.level,
+			col.left,
+			col.top,
+			col.height,
+			col.rows.map((row) => ("highlighted" in row ? { ...row, highlighted: false } : row)),
+		]),
+	])
+
+/** The New menu's rows as drawn, leaving out which row is highlighted. */
+const newMenuRowsKey = (groups: ReadonlyArray<ReadonlyArray<typeof NewMenuRowData.Type>>) =>
+	JSON.stringify(groups.map((group) => group.map((row) => ({ ...row, highlighted: false }))))
+
+/** The Little Arc space picker's rows as drawn, leaving out which row is highlighted. */
+const littleMoveRowsKey = (rows: ReadonlyArray<typeof LittleMoveRowData.Type>) =>
+	JSON.stringify(rows.map((row) => ({ ...row, highlighted: false })))
+
+/** A folder preview's list state as drawn, leaving out which row is highlighted. */
+const folderPreviewRowsKey = (
+	name: string,
+	hasQuery: boolean,
+	rows: ReadonlyArray<{
+		readonly id: string
+		readonly title: string
+		readonly url: string
+		readonly favicon: string | null
+		readonly letter: string
+	}>,
+) => JSON.stringify([name, rows.length === 0 ? hasQuery : rows])
+
 const clearChildren = <N>(kit: Kit<N>, list: Array<N>) => {
 	for (const each of list) kit.remove(each)
 	list.length = 0
@@ -371,7 +405,18 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 				let backdrop: typeof node | undefined
 				const columns: Array<typeof node> = []
 				const rowNodes = new Map<string, typeof node>()
+				/** The menu's rows and places, highlight aside: while they hold, the rows keep their nodes. */
+				let drawnRows = ""
 				let lastRevealRev = -1
+				const reveal = (at: { level: number; index: number; rev: number } | null) => {
+					if (at === null || at.rev === lastRevealRev) return
+					lastRevealRev = at.rev
+					const target = rowNodes.get(`${at.level}:${at.index}`)
+					if (target !== undefined)
+						kit.later(() => kit.html.scrollIntoView(kit.element(target), { block: "nearest" }))
+				}
+				const rowClass = (highlighted: boolean) =>
+					highlighted ? `${NativeClass.barkMenuRow} highlighted` : NativeClass.barkMenuRow
 				return {
 					node,
 					set: (args) => {
@@ -386,6 +431,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							}
 							clearChildren(kit, columns)
 							rowNodes.clear()
+							drawnRows = ""
 							return
 						}
 						kit.attr(
@@ -407,6 +453,27 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							)
 							kit.append(node, backdrop)
 						}
+						// A row that only gains or loses the highlight keeps its node. Made anew, it would be a
+						// new part under a pointer that has not moved: Rune hears the pointer leave the old row and
+						// enter the new one, which moves the highlight and makes the rows anew again, and a press
+						// on a row is let go on a part that is no longer there, which is no click.
+						const next = menuRowsKey(v.label, v.columns)
+						if (next === drawnRows) {
+							for (const col of v.columns)
+								for (const [index, row] of col.rows.entries()) {
+									const btn = rowNodes.get(`${col.level}:${index}`)
+									if (
+										btn === undefined ||
+										(row._tag !== "Action" && row._tag !== "Submenu")
+									)
+										continue
+									kit.attr(btn, "class", rowClass(row.highlighted))
+									if (row._tag === "Submenu")
+										kit.attr(btn, "aria-expanded", ariaFlag(row.highlighted))
+								}
+							return reveal(v.reveal)
+						}
+						drawnRows = next
 						clearChildren(kit, columns)
 						rowNodes.clear()
 						for (const col of v.columns) {
@@ -437,9 +504,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 									const submenu = row._tag === "Submenu"
 									const btn = kit.el("button", {
 										type: "button",
-										class: row.highlighted
-											? `${NativeClass.barkMenuRow} highlighted`
-											: NativeClass.barkMenuRow,
+										class: rowClass(row.highlighted),
 										role: checked === null ? "menuitem" : "menuitemradio",
 										tabindex: "-1",
 										"aria-checked": checked === null ? undefined : ariaFlag(checked),
@@ -483,14 +548,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							columns.push(colNode)
 							kit.append(node, colNode)
 						}
-						if (v.reveal !== null && v.reveal.rev !== lastRevealRev) {
-							lastRevealRev = v.reveal.rev
-							const target = rowNodes.get(`${v.reveal.level}:${v.reveal.index}`)
-							if (target !== undefined)
-								kit.later(() =>
-									kit.html.scrollIntoView(kit.element(target), { block: "nearest" }),
-								)
-						}
+						reveal(v.reveal)
 					},
 				}
 			},
@@ -504,6 +562,10 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 				let backdrop: typeof node | undefined
 				let card: typeof node | undefined
 				const rows: Array<typeof node> = []
+				const rowNodes = new Map<number, typeof node>()
+				let drawnRows = ""
+				const rowClass = (highlighted: boolean) =>
+					highlighted ? `${NativeClass.newMenuRow} highlighted` : NativeClass.newMenuRow
 				return {
 					node,
 					set: (args) => {
@@ -521,6 +583,8 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								card = undefined
 							}
 							rows.length = 0
+							rowNodes.clear()
+							drawnRows = ""
 							return
 						}
 						kit.attr(
@@ -546,7 +610,18 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							kit.append(node, card)
 						}
 						kit.attr(card, "inert", v.leaving ? "" : undefined)
+						const next = newMenuRowsKey(v.groups)
+						if (next === drawnRows) {
+							for (const group of v.groups)
+								for (const row of group) {
+									const btn = rowNodes.get(row.index)
+									if (btn !== undefined) kit.attr(btn, "class", rowClass(row.highlighted))
+								}
+							return
+						}
+						drawnRows = next
 						clearChildren(kit, rows)
+						rowNodes.clear()
 						for (const [groupIndex, group] of v.groups.entries()) {
 							if (groupIndex > 0) {
 								const rule = kit.el("hr", { class: "new-menu-rule", role: "separator" })
@@ -556,9 +631,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							for (const row of group) {
 								const btn = kit.el("button", {
 									type: "button",
-									class: row.highlighted
-										? `${NativeClass.newMenuRow} highlighted`
-										: NativeClass.newMenuRow,
+									class: rowClass(row.highlighted),
 									role: "menuitem",
 									tabindex: "-1",
 									disabled: row.enabled ? undefined : "",
@@ -589,6 +662,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 									pointerleave: () => fire("leaveRow", {}),
 								})
 								rows.push(btn)
+								rowNodes.set(row.index, btn)
 								kit.append(card, btn)
 							}
 						}
@@ -637,7 +711,11 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 				kit.append(searchWrap, input)
 				kit.append(node, searchWrap)
 				let body: typeof node | undefined
+				let rowNodes: Array<typeof node> = []
+				let drawnRows = ""
 				let lastFocusRev = 0
+				const rowClass = (highlighted: boolean) =>
+					highlighted ? "little-move-row highlighted" : "little-move-row"
 				return {
 					node,
 					set: (args) => {
@@ -649,7 +727,17 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							lastFocusRev = v.focusRev
 							kit.later(() => kit.html.focus(kit.element(input), { preventScroll: false }))
 						}
+						const next = littleMoveRowsKey(v.rows)
+						if (next === drawnRows) {
+							for (const [index, row] of v.rows.entries()) {
+								const btn = rowNodes[index]
+								if (btn !== undefined) kit.attr(btn, "class", rowClass(row.highlighted))
+							}
+							return
+						}
+						drawnRows = next
 						if (body !== undefined) kit.remove(body)
+						rowNodes = []
 						if (v.rows.length === 0) {
 							body = kit.el("div", { class: "little-move-empty" })
 							kit.append(body, kit.text("No results"))
@@ -659,9 +747,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								const btn = kit.el("button", {
 									type: "button",
 									role: "menuitem",
-									class: row.highlighted
-										? "little-move-row highlighted"
-										: "little-move-row",
+									class: rowClass(row.highlighted),
 								})
 								const tile = kit.el("span", {
 									class: "little-move-tile",
@@ -677,6 +763,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 									click: (_payload, onMessage) =>
 										fire("clickRow", { id: row.id }, onMessage),
 								})
+								rowNodes.push(btn)
 								kit.append(body, btn)
 							}
 						}
@@ -924,9 +1011,18 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 				let input: typeof node | undefined
 				let listArea: typeof node | undefined
 				let rowNodes: Array<typeof node> = []
+				let drawnRows = ""
 				let lastFocusRev = 0
 				let lastRevealRev = -1
 				const PREVIEW_KEYS = new Set(["ArrowDown", "ArrowUp", "Enter", "Escape"])
+				const reveal = (at: { index: number; rev: number } | null) => {
+					if (at === null || at.rev === lastRevealRev) return
+					lastRevealRev = at.rev
+					const target = rowNodes[at.index]
+					if (target !== undefined)
+						kit.later(() => kit.html.scrollIntoView(kit.element(target), { block: "nearest" }))
+				}
+				const rowClass = (lit: boolean) => (lit ? "fp-row highlighted" : "fp-row")
 				return {
 					node,
 					set: (args) => {
@@ -950,6 +1046,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							input = undefined
 							listArea = undefined
 							rowNodes = []
+							drawnRows = ""
 							return
 						}
 						kit.attr(node, "class", v.leaving ? NativeClass.leaving : undefined)
@@ -1047,6 +1144,16 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								kit.later(() => kit.html.focus(kit.element(target), { preventScroll: false }))
 							}
 						}
+						const next = folderPreviewRowsKey(v.name, v.query !== "", v.rows)
+						if (next === drawnRows) {
+							for (const [at, btn] of rowNodes.entries()) {
+								const lit = at === v.highlighted
+								kit.attr(btn, "class", rowClass(lit))
+								kit.attr(btn, "aria-selected", ariaFlag(lit))
+							}
+							return reveal(v.reveal)
+						}
+						drawnRows = next
 						if (listArea !== undefined) {
 							kit.remove(listArea)
 							listArea = undefined
@@ -1069,7 +1176,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								const lit = at === v.highlighted
 								const btn = kit.el("button", {
 									type: "button",
-									class: lit ? "fp-row highlighted" : "fp-row",
+									class: rowClass(lit),
 									id: `fp-row-${at}`,
 									role: "option",
 									"aria-selected": ariaFlag(lit),
@@ -1113,14 +1220,7 @@ export const overlayExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							}
 							kit.append(card, listArea)
 						}
-						if (v.reveal !== null && v.reveal.rev !== lastRevealRev) {
-							lastRevealRev = v.reveal.rev
-							const target = rowNodes[v.reveal.index]
-							if (target !== undefined)
-								kit.later(() =>
-									kit.html.scrollIntoView(kit.element(target), { block: "nearest" }),
-								)
-						}
+						reveal(v.reveal)
 					},
 				}
 			},

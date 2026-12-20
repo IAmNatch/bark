@@ -84,10 +84,16 @@ interface ChromiumState {
  * What Chromium is as an engine of a portable host: whether it plays Widevine's protected media now,
  * and Chrome's extensions, run by Chrome's own extension system in each profile (`extensions.ts`).
  */
+const chromiumVersion = (): Readonly<Record<string, string>> => {
+	const baked = process.env.BARK_CHROMIUM_VERSION
+	return baked !== undefined && baked !== "" ? { chromium: baked } : {}
+}
+
 const chromiumHooks = (state: ChromiumState): EngineHooks => ({
 	get widevine() {
 		return state.widevine
 	},
+	runtimeVersions: chromiumVersion(),
 	// Its resource request handler cancels what the rules block and says so (`bark-chromium`'s `blocking.rs`).
 	countsBlocked: true,
 	// The domain-only projection would lose paths and widen type-specific exceptions.

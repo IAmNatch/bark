@@ -138,7 +138,15 @@ describe("handle", () => {
 			event(
 				"$identify",
 				{},
-				{ set: { version: "0.1.16", platform: "darwin" }, set_once: { first_version: "0.1.14" } },
+				{
+					set: {
+						version: "0.1.62",
+						platform: "darwin",
+						chromium: "158.0.8127.108",
+						webkit: "620.1",
+					},
+					set_once: { first_version: "0.1.14" },
+				},
 			),
 			event("command_used", { command: "OpenPalette", mode: "Search", query: "my secret" }),
 			event("command_used", { command: "SetSearchEngine", engine: "Kagi" }),

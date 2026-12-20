@@ -24,7 +24,7 @@ const DESCRIPTION =
 	"What Bark keeps on your computer, the anonymous usage it sends only if you let it, and where that goes."
 
 /** When the policy last changed: what it says changed with the code that day. */
-const UPDATED = "6 December 2026"
+const UPDATED = "20 December 2026"
 
 const PrivacyDef = Html.component({ name: "Privacy", model: Schema.Struct({}), message: Schema.Never })
 
@@ -115,8 +115,7 @@ const Policy = <M>(h: Html.H<M>) =>
 				"Your profiles are folders on your computer: history, tabs, cookies and sign-ins, extensions, themes, downloads and settings. Bark has no account and no server of its own that stores them, and nothing in them is sent anywhere by Bark. What you import from Arc is read and decrypted on your computer and stays there.",
 			),
 			h.p(
-				"Agent control listens on a socket in your profile folder that only programs running as you on this computer can open (on Windows, a named pipe). It opens nothing on the network, and everything agents ask Bark to do is logged in your profile.",
-				// TODO(owner): confirm the Windows named pipe refuses clients from other machines, then drop this comment.
+				"Agent control listens on a socket in your profile folder that only programs running as you on this computer can open. It opens nothing on the network, and everything agents ask Bark to do is logged in your profile.",
 			),
 		),
 		Section(
@@ -147,7 +146,7 @@ const Policy = <M>(h: Html.H<M>) =>
 				"Each install makes a random id the first time it opens, and everything below is sent under it. It is not tied to you, your computer or any account; it only lets the events from one install be read together.",
 			),
 			h.p(
-				"What the install runs on, replaced at each launch: Bark's version and the first version it ran, the platform (macOS, Windows or Linux), the chip's architecture (arm64 or x64), the system's version number, and the Electron and Chromium versions inside Bark.",
+				"What the install runs on, replaced at each launch: Bark's version and the first version it ran, the platform (macOS), the chip's architecture (arm64), the system's version number, and the Chromium and WebKit versions inside Bark.",
 			),
 			h.p("Which features are used, as these events:"),
 			Events(h),
@@ -195,7 +194,6 @@ const Policy = <M>(h: Html.H<M>) =>
 				"These are not about you, but they do reach other services, as any browser's would. Bark checks ",
 				External(h, RELEASES_URL, "its releases on GitHub"),
 				" for an update a little after it opens and every four hours. Extensions come from the Chrome Web Store. Widevine's content decryption module downloads from Google so DRM video plays. Searches typed into the address bar go to whichever search engine you chose in Settings (Google by default). Live folders read GitHub with your own sign-in. And the websites you visit see what any browser shows them.",
-				// TODO(owner): list any connection Electron or Chromium makes on their own (spell-check dictionaries on Windows and Linux, component updates), or confirm there are none.
 			),
 		),
 		Section(

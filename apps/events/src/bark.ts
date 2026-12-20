@@ -87,7 +87,7 @@ const Identify = Schema.Struct({
 	...base,
 	name: Schema.Literal("$identify"),
 	attributes: attributes([]),
-	set: attributes(["version", "platform", "arch", "os_version", "electron", "chromium"]),
+	set: attributes(["version", "platform", "arch", "os_version", "electron", "chromium", "webkit"]),
 	set_once: Schema.optionalKey(attributes(["first_version"])),
 })
 
