@@ -429,3 +429,63 @@ it("submits a proxy sign-in only when Enter finishes outside text composition", 
 			])
 		}),
 	))
+
+it("locks update choices during a manual check and allows retry after failure", () =>
+	run(
+		Effect.gen(function* () {
+			const { shell, play } = yield* mount
+			const about = { ...testBrowser, overlay: { _tag: "Settings", section: "About" } as const }
+			const check = button("Check now")
+			const beta = HtmlLocator.role("switch", { name: "Beta updates" })
+			yield* shell.state(about)
+			yield* play.click(check)
+			for (const _tag of ["Checking", "Downloading"] as const) {
+				yield* shell.state({ ...about, update: { ...about.update, manual: true, status: { _tag } } })
+				yield* play.expect(check).toBeDisabled()
+				yield* play.expect(beta).toBeDisabled()
+			}
+			const message = "Could not reach the update server."
+			yield* shell.state({
+				...about,
+				update: { ...about.update, manual: true, status: { _tag: "Failed", message } },
+			})
+			yield* play.expect(Locator.text(message)).toExist()
+			yield* play.click(check)
+			yield* shell.state({
+				...about,
+				update: { ...about.update, manual: true, status: { _tag: "UpToDate" } },
+			})
+			yield* play.expect(Locator.text(message)).toBeAbsent()
+			yield* play.expect(Locator.text("Bark is up to date.")).toExist()
+			yield* play.click(beta)
+			expect(shell.sent).toEqual([
+				{ _tag: "RunAction", id: "CheckForUpdates" },
+				{ _tag: "RunAction", id: "CheckForUpdates" },
+				{ _tag: "SetBetaUpdates", enabled: true },
+			])
+		}),
+	))
+
+it("keeps a downloaded update available in About after changing channels", () =>
+	run(
+		Effect.gen(function* () {
+			const { shell, play } = yield* mount
+			const ready = {
+				...testBrowser,
+				overlay: { _tag: "Settings", section: "About" } as const,
+				update: { ...testBrowser.update, status: { _tag: "Ready", version: "2.0.0" } as const },
+			}
+			yield* shell.state(ready)
+			yield* play.expect(button("Check now")).toBeAbsent()
+			yield* play
+				.expect(Locator.text("Bark 2.0.0 is ready, and installs when Bark restarts."))
+				.toExist()
+			yield* play.click(HtmlLocator.role("switch", { name: "Beta updates" }))
+			yield* shell.state({ ...ready, betaUpdates: true })
+			yield* play.click(button("Restart to update"))
+			expect(shell.sent).toEqual([
+				{ _tag: "SetBetaUpdates", enabled: true },
+				{ _tag: "RunAction", id: "RestartToUpdate" },
+			])
+		}),
+	))
