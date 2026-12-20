@@ -18,20 +18,20 @@ import {
 } from "./Controls.ts"
 
 export const settingsRoles = [
-	b.skin("settings.rootSplit", { layout: "row", align: "stretch", gap: 0, width: "full", height: "full" }),
-	b.skin("settings.nav", {
+	b.role("settings.rootSplit", { layout: "row", align: "stretch", gap: 0, width: "full", height: "full" }),
+	b.role("settings.nav", {
 		paddingEnd: 13,
 		paddingBottom: 12,
 		paddingStart: 12,
 		overflow: "scrollY",
 		scrollbar: "auto",
 	}),
-	b.skin("settings.navHeader", { layout: "row", align: "center", gap: 9, paddingX: 8 }),
-	b.skin("settings.navTitle", { fontSize: 16, weight: 640, tracking: -0.4 }),
-	b.skin("settings.panel", { layout: "column", grow: true }),
-	b.skin("settings.panelHeader", { layout: "row", align: "center", justify: "between" }),
-	b.skin("settings.panelTitle", { fontSize: 22, weight: "header", tracking: -0.55 }),
-	b.skin(
+	b.role("settings.navHeader", { layout: "row", align: "center", gap: 9, paddingX: 8 }),
+	b.role("settings.navTitle", { fontSize: 16, weight: 640, tracking: -0.4 }),
+	b.role("settings.panel", { layout: "column", grow: true }),
+	b.role("settings.panelHeader", { layout: "row", align: "center", justify: "between" }),
+	b.role("settings.panelTitle", { fontSize: 22, weight: "header", tracking: -0.55 }),
+	b.role(
 		"settings.closeButton",
 		{
 			layout: "row",
@@ -47,7 +47,7 @@ export const settingsRoles = [
 			focusVisible: { focusRing: focusRing("muted", 2, 2) },
 		},
 	),
-	b.skin("settings.page", {
+	b.role("settings.page", {
 		grow: true,
 		overflow: "scrollY",
 		scrollPadding: 8,
@@ -64,7 +64,7 @@ export const settingsRoles = [
 			split: { root: { justify: "between" } },
 		},
 	}),
-	b.skin("settings.tabRow", {
+	b.role("settings.tabRow", {
 		layout: "row",
 		justify: "between",
 		align: "center",
@@ -72,7 +72,7 @@ export const settingsRoles = [
 		wrap: true,
 		marginBottom: 14,
 	}),
-	b.skin("settings.sectionLine", {
+	b.role("settings.sectionLine", {
 		layout: "row",
 		justify: "between",
 		align: "center",
@@ -82,14 +82,14 @@ export const settingsRoles = [
 		color: "muted",
 		fontSize: 11.5,
 	}),
-	b.skin("settings.sectionHeading", {
+	b.role("settings.sectionHeading", {
 		fontSize: 12,
 		weight: "header",
 		color: "fg",
 		marginBottom: 0,
 		tracking: -0.18,
 	}),
-	b.skin("settings.companionBanner", {
+	b.role("settings.companionBanner", {
 		layout: "row",
 		justify: "between",
 		align: "center",
@@ -117,7 +117,7 @@ export const settingsRoles = [
 			subsequent: { root: { ruleTop: "divider", paddingTop: 13 } },
 		},
 	}),
-	b.skin(
+	b.role(
 		"settings.storeSearch",
 		{
 			layout: "row",
@@ -162,8 +162,8 @@ export const settingsRoles = [
 			},
 		},
 	}),
-	b.skin("settings.aboutHeader", { layout: "row", align: "center", gap: 14, marginBottom: 20 }),
-	b.skin("settings.detailHeader", { layout: "row", align: "center", gap: 14, width: "full" }),
+	b.role("settings.aboutHeader", { layout: "row", align: "center", gap: 14, marginBottom: 20 }),
+	b.role("settings.detailHeader", { layout: "row", align: "center", gap: 14, width: "full" }),
 	b.defineRecipe({
 		role: "settings.cardBody",
 		base: { root: { layout: "column", align: "stretch", gap: 10, padding: 16 } },
@@ -199,7 +199,7 @@ export const settingsRoles = [
 			subsequent: { root: { ruleTop: "divider", paddingTop: 13 } },
 		},
 	}),
-	b.skin("settings.popularCard", {
+	b.role("settings.popularCard", {
 		layout: "row",
 		align: "center",
 		gap: 10,
@@ -210,7 +210,7 @@ export const settingsRoles = [
 		borderWidth: 1,
 		shadow: [shadowLayer(0, 1, 2, lit("#00000008"))],
 	}),
-	b.skin(
+	b.role(
 		"settings.themeDelete",
 		{
 			pin: pinAnchor("topEnd", { offsetX: 4, offsetY: 4 }),
@@ -239,7 +239,7 @@ export const settingsRoles = [
 			inSection: { root: { marginTop: -4, marginBottom: 12 } },
 		},
 	}),
-	b.skin("settings.appIconHero", { size: 64, marginY: -4 }),
+	b.role("settings.appIconHero", { size: 64, marginY: -4 }),
 ]
 
 /** Surface 4: Settings sheet & pages — clean `replaceRecipe` for every Settings control (ZERO `delete a[...]`!). */

@@ -18,12 +18,12 @@
 		],
 		"catalogs": {
 			"effect": {
-				"effect": "4.2.0",
-				"@effect/platform-node": "4.2.0"
+				"effect": "4.2.1",
+				"@effect/platform-node": "4.2.1"
 			},
 			"ui": {
 				"@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
-				"@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/3c20717821c1bcec2d3808a815bc7ff1b1c22afd"
+				"@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/01853bd14d17475dad19f0f394caf1589e7efbfd"
 			},
 			"tooling": {
 				"typescript": "^7.0.2"

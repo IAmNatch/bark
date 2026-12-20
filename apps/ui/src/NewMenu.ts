@@ -20,7 +20,7 @@ import {
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
 import type { Glyph } from "./Icon.ts"
 import { isMac, shortcutKeys } from "./keys.ts"

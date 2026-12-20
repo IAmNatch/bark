@@ -14,7 +14,7 @@
 import { BrowserState, hasOverlay, type Overlay, ShellCommand } from "@bark/protocol"
 import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
+import { TesseraCommand, TextField, Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Schema, Stream } from "effect"
 import { findCount } from "./find-text.ts"
 import { closeOverlay, FIND_EXIT_MS, finishExit, silent, WaitForExit, waitForExit } from "./overlay-exit.ts"

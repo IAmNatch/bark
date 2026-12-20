@@ -3,7 +3,7 @@
  * Draws the `ob-*` surface over the intro's paper, preserving `rune/Welcome.ts` and every ARIA / keyboard
  * contract while `Onboarding.ts` is `UI.core`.
  */
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { NativeClass } from "../native-contract.ts"

@@ -11,7 +11,7 @@ import {
 	type Profile,
 } from "@bark/protocol"
 import type { View } from "@effect/ui"
-import { type IconName, UI } from "@mapletechlabs/tessera"
+import { type IconName, Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { shortcutText } from "../keys.ts"
 import { capsOf } from "../tessera/primitives.ts"
 

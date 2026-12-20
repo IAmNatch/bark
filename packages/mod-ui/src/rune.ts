@@ -2,7 +2,7 @@
 import { MOD_STATE_LIMIT } from "@bark/protocol/mod-state"
 import { Command, Component, Mount, Renderer, Subscription, UiSchema, View } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
-import { UI as Tessera } from "@mapletechlabs/tessera"
+import { Legacy as Tessera } from "@mapletechlabs/tessera/ui"
 import { Context, Effect, Layer, Option, Result, Schema, Stream, SubscriptionRef } from "effect"
 import { kit, type WidgetData } from "./kit.ts"
 import {
@@ -72,7 +72,8 @@ const host: Renderer.Host<Part> = {
 	runsMounts: false,
 	controlled: new Set(["value"]),
 	createElement: (tag, props) => {
-		if (tag.startsWith("ts:")) Tessera.resolvePresentation(tag, props[Tessera.ANNOTATIONS_PROP], false)
+		if (tag.startsWith("ts:"))
+			Result.getOrThrow(Tessera.resolvePresentationResult(tag, props[Tessera.ANNOTATIONS_PROP], false))
 		return new Part(tag)
 	},
 	createText: (text) => new Part("#text", text),
@@ -82,7 +83,7 @@ const host: Renderer.Host<Part> = {
 	setAttr: prop,
 	setProp: (node, name, value) => {
 		if (node.tag.startsWith("ts:") && name === Tessera.ANNOTATIONS_PROP) {
-			Tessera.resolvePresentation(node.tag, value, false)
+			Result.getOrThrow(Tessera.resolvePresentationResult(node.tag, value, false))
 			return
 		}
 		prop(node, name, value)

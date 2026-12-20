@@ -4,7 +4,7 @@
  * Views pass pure domain state; all HTML elements, Rune classes, drag handles, and ARIA stay here.
  */
 import type { View } from "@effect/ui"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { DECLARED, DRAG_HANDLE, NativeClass, nativeAttributes } from "../native-contract.ts"

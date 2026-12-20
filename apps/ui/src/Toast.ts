@@ -13,7 +13,7 @@
  */
 import { BrowserState, type ScreenshotResult, type Toast as ToastState } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { UI } from "@mapletechlabs/tessera"
+import { Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Match, Schema, Stream } from "effect"
 import type { Glyph } from "./Icon.ts"
 import { TOAST_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"

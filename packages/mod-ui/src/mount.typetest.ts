@@ -1,5 +1,5 @@
 /** Compile the author-facing forms without evaluating the widget shim outside a frame. */
-import { UI as Tessera } from "@mapletechlabs/tessera"
+import { Legacy as Tessera } from "@mapletechlabs/tessera/ui"
 import type { Layer as EffectLayer } from "effect"
 import { expectTypeOf } from "vitest"
 import { Html, Mod, Schema, UI, UiSchema, type Host, type MissingView } from "./index.ts"

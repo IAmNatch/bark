@@ -14,7 +14,7 @@ import {
 	ThemeMode,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { type IconName, UI } from "@mapletechlabs/tessera"
+import { type IconName, Legacy as UI } from "@mapletechlabs/tessera/ui"
 import { Match, Schema } from "effect"
 import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"

@@ -49,7 +49,7 @@ import {
 import { Command, Component, Subscription } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
 import { TesseraCommand } from "@mapletechlabs/tessera"
-import { Effect, Layer, Match, Option, Schema, Stream } from "effect"
+import { Effect, Layer, Match, Result, Schema, Stream } from "effect"
 import { CHECK_MS } from "./motion.ts"
 import { silent } from "./overlay-exit.ts"
 import {
@@ -1085,10 +1085,10 @@ const Sidebar = (h: H, model: AppModel) => {
 }
 
 /** A measured element's box, as the shell takes an anchor: `null` when there was none to measure. */
-const anchorOf = (rect: Option.Option<Rect>): Rect | null =>
-	Option.match(rect, {
-		onNone: () => null,
-		onSome: ({ x, y, width, height }) => ({ x, y, width, height }),
+const anchorOf = (rect: TesseraCommand.CommandResult<Rect>): Rect | null =>
+	Result.match(rect, {
+		onFailure: () => null,
+		onSuccess: ({ x, y, width, height }) => ({ x, y, width, height }),
 	})
 
 /** Where the bucket is, for the downloads' card and its stand-in in the overlay's view. */

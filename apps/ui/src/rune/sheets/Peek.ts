@@ -4,7 +4,7 @@ import { b } from "./Tokens.ts"
 import { paletteButton } from "./Controls.ts"
 
 export const peekLittleRoles = [
-	b.skin("littleArc.toolbar", {
+	b.role("littleArc.toolbar", {
 		layout: "row",
 		align: "center",
 		gap: 2,
@@ -13,18 +13,18 @@ export const peekLittleRoles = [
 		paddingEnd: 8,
 		host: { rune: { windowDrag: "drag" } },
 	}),
-	b.skin("littleArc.site", { layout: "row", align: "center", grow: true, paddingX: 8, overflow: "clip" }),
-	b.skin("littleArc.page", { layout: "row", align: "center", gap: 8, grow: true }),
-	b.skin("littleArc.said", {
+	b.role("littleArc.site", { layout: "row", align: "center", grow: true, paddingX: 8, overflow: "clip" }),
+	b.role("littleArc.page", { layout: "row", align: "center", gap: 8, grow: true }),
+	b.role("littleArc.said", {
 		layout: "row",
 		align: "center",
 		justify: "center",
 		grow: true,
 		pointerEvents: "none",
 	}),
-	b.skin("littleArc.title", { weight: "semibold", overflow: "clip", host: { rune: { givesWay: true } } }),
-	b.skin("littleArc.address", { color: "muted", shrink: true }),
-	b.skin(
+	b.role("littleArc.title", { weight: "semibold", overflow: "clip", host: { rune: { givesWay: true } } }),
+	b.role("littleArc.address", { color: "muted", shrink: true }),
+	b.role(
 		"littleArc.open",
 		{
 			layout: "row",
@@ -41,8 +41,8 @@ export const peekLittleRoles = [
 		},
 		{ hover: { background: "hover" }, pressed: { background: "pressed" } },
 	),
-	b.skin("littleArc.keys", { layout: "row", align: "center", gap: 2 }),
-	b.skin("littleArc.toast", {
+	b.role("littleArc.keys", { layout: "row", align: "center", gap: 2 }),
+	b.role("littleArc.toast", {
 		layout: "row",
 		align: "center",
 		gap: 6,
@@ -55,7 +55,7 @@ export const peekLittleRoles = [
 		ring: ring("line", 0.5),
 		shrink: true,
 	}),
-	b.skin("peek.header", {
+	b.role("peek.header", {
 		layout: "row",
 		align: "center",
 		gap: 6,
@@ -63,14 +63,14 @@ export const peekLittleRoles = [
 		paddingStart: 14,
 		paddingEnd: 6,
 	}),
-	b.skin("peek.heading", { layout: "row", align: "center", gap: 8, grow: true, overflow: "clip" }),
+	b.role("peek.heading", { layout: "row", align: "center", gap: 8, grow: true, overflow: "clip" }),
 	b.defineRecipe({
 		role: "peek.title",
 		base: { root: { weight: "semibold", overflow: "clip", shrink: true } },
 		states: { loading: { root: { opacity: 0.6 } } },
 	}),
-	b.skin("peek.address", { color: "muted" }),
-	b.skin(
+	b.role("peek.address", { color: "muted" }),
+	b.role(
 		"peek.open",
 		{
 			layout: "row",
@@ -85,7 +85,7 @@ export const peekLittleRoles = [
 		},
 		{ hover: { background: "hover" }, pressed: { background: "pressed" } },
 	),
-	b.skin(
+	b.role(
 		"peek.close",
 		{
 			layout: "row",
