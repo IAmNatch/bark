@@ -24,6 +24,21 @@ export const styles = `
 	--ts-color-toggle-edge: var(--line);
 }
 :where(button[data-ts], [data-ts] button) { border: 0; padding: 0; background: transparent }
+[data-ts=stack][data-pinned] { position: sticky; bottom: 0; z-index: 1; padding-bottom: max(var(--ts-space-2), env(safe-area-inset-bottom)) }
+[data-ts=progress] > [data-ts-part=track] { position: relative; overflow: hidden }
+[data-ts=progress] [data-ts-part=fill] { position: absolute; inset-block: 0; inset-inline-start: 0 }
+[data-ts=progress]:not([data-indeterminate]) [data-ts-part=fill] { transition: width var(--ts-duration-normal) var(--ts-ease-linear) }
+[data-ts=badge][data-truncate] { max-width: calc(var(--ts-space-16) * 2) }
+[data-ts=badge] > img { object-fit: contain }
+[data-ts=badge][data-size=large][data-style=outline] { box-shadow: none; border: 1px solid var(--ts-color-border) }
+[data-ts=badge] [data-bars] { display: flex; align-items: flex-end; gap: 1.5px; width: var(--ts-space-3); height: var(--ts-space-3) }
+[data-bars] > span { width: 3px; border-radius: var(--ts-radius-xs); background: var(--ts-color-severity-off) }
+[data-bars] > :first-child { height: var(--ts-space-1) }
+[data-bars] > :nth-child(2) { height: 7px }
+[data-bars] > :last-child { height: var(--ts-space-2_5) }
+[data-severity=low] [data-bars] > :first-child { background: var(--ts-color-severity-low) }
+[data-severity=medium] [data-bars] > :nth-child(-n+2) { background: var(--ts-color-severity-medium) }
+[data-severity=high] [data-bars] > span { background: var(--ts-color-severity-high) }
 body { margin: 0; padding: 4px 6px 6px; font: 13px/1.35 system-ui, sans-serif; color: var(--text); overflow-wrap: anywhere }
 button, input { font: inherit; color: inherit }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }

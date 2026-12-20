@@ -3,10 +3,11 @@ import { MOD_STATE_LIMIT } from "@bark/protocol/mod-state"
 import { Command, Component, Mount, Renderer, Subscription, UiSchema, View } from "@effect/ui"
 import { BrowserHost, Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Context, Effect, Layer, Option, Result, Schema, Stream, SubscriptionRef } from "effect"
-import { kit, type WidgetData } from "./kit.ts"
+import { kit } from "./kit.ts"
 import {
 	Host,
 	hostLayer,
+	widgetData,
 	Route,
 	route,
 	routes,
@@ -112,17 +113,6 @@ const Mod = {
 	run,
 }
 
-// Pre-existing bundles use the decoded, untyped snapshot and callback registration.
-const legacyData = (data: Snapshot): WidgetData => ({
-	...data,
-	shared: data.shared === null ? null : JSON.parse(data.shared),
-})
-const watchData = <Msg>(message: (data: WidgetData) => Msg) =>
-	Subscription.make(
-		"Bark.widgetData",
-		SubscriptionRef.changes(ref).pipe(Stream.map((data) => message(legacyData(data)))),
-	)
-
 const render = <Name extends string, Model, Msg, Events, V extends View.Elements, L>(
 	component: Root<Name, {}, Model, Msg, Events, Html.Host, V, L>,
 ) => run(view(component))
@@ -178,8 +168,7 @@ export const api = {
 	kit: <Msg>(h: Html.H<Msg>) => kit(h, (percent) => h.div.style({ width: percent + "%" })),
 	root,
 	render,
-	data: () => legacyData(SubscriptionRef.getUnsafe(ref)),
-	watchData,
+	...widgetData(ref),
 }
 Object.assign(globalThis, { Bark: api })
 interface Update {

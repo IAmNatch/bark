@@ -651,11 +651,15 @@ Rune controls by ID. They do not measure display timing or verify macOS event de
 
 #### Tessera styles and motion on Rune
 
-Bark imports the `Legacy` catalog from `@mapletechlabs/tessera/ui` to keep control tags such as
-`ts:sheet` and `ts:list` on the wire. The [Rune host](../apps/ui/src/tessera/host.ts) builds their
-parts and handles presentation and focus. The default `UI` catalog expands controls into shared
-primitives before the host sees them. The [mod web host](../packages/mod-ui/src/tessera.ts) supplies
-its own controls and icons through Effect layers.
+Bark screens use [barkScreen](../apps/ui/src/tessera/screen.ts). It composes Tessera boxes,
+text, images and pressables before Play or Rune sees the tree. Put layout, accessibility names and
+style hooks there. The [host](../apps/ui/src/tessera/host.ts) handles focus, placement and events.
+[Native extensions](../apps/ui/src/tessera/controls.ts) keep state across patches for editing,
+list navigation, selection and overlay motion. Their arguments come from Tessera's control schemas.
+
+Widget authors use the same eight builders on both platforms. The [widget vocabulary](../packages/mod-ui/src/controls.ts)
+builds one tree of primitive parts for the frame and the native helper. Both hosts apply Hazel recipes.
+The native helper sends icon names and the host supplies the artwork.
 
 Use `TesseraCommand.scrollTo` for list navigation. Rune reports bounds on input events, so the host
 cannot confirm a row's position after scrolling. A request for verified placement (`revealRow`)

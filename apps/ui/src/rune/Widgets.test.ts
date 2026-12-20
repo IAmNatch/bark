@@ -186,17 +186,17 @@ it("keeps a toggle's state and element when the feed updates under it", () => {
 	const mod = view()
 	const toggle = (checked: boolean): Part => ({
 		id: 1,
-		tag: "ts:toggle",
-		attrs: checked ? { label: "Fahrenheit", checked: "true" } : { label: "Fahrenheit" },
-		events: ["change"],
+		tag: "ts:pressable",
+		attrs: { recipe: "toggle", label: "Fahrenheit", ...(checked && { checked: "true" }) },
+		events: ["press"],
 	})
 	const { session, last, find, press, events } = mount("sidebar", mod)
 	last().say(tree(toggle(false)))
 	const drawn = find("Fahrenheit")
 	expect(drawn?.widget?.attrs.switch).toBe("off")
 	expect(press("Fahrenheit")).toBe(true)
-	// A Tessera toggle hears `change`, never the bare press.
-	expect(JSON.parse(events()[0] ?? "")).toMatchObject({ id: 1, kind: "change" })
+	// The helper translates the press into a change with the next checked value.
+	expect(JSON.parse(events()[0] ?? "")).toMatchObject({ id: 1, kind: "click" })
 	last().say(tree(toggle(true)))
 	session?.update({ ...mod, rows: [{ text: "19", url: null }] })
 	last().say(tree(toggle(true)))
@@ -209,8 +209,8 @@ it("swallows presses on disabled and loading controls", () => {
 	last().say(
 		tree(...button(1, "Off", { attrs: { class: "bk-button", disabled: "" } }), {
 			id: 3,
-			tag: "ts:button",
-			attrs: { label: "Busy", loading: "true" },
+			tag: "ts:pressable",
+			attrs: { recipe: "button", label: "Busy", loading: "true" },
 			events: ["press"],
 		}),
 	)
@@ -222,12 +222,15 @@ it("swallows presses on disabled and loading controls", () => {
 it("raises remove from a removable button's mark and from Delete, and press from the rest of it", () => {
 	const { last, find, press, events } = mount()
 	last().say(
-		tree({
-			id: 1,
-			tag: "ts:button",
-			attrs: { label: "Urgent", variant: "tag", removable: "true" },
-			events: ["press", "remove"],
-		}),
+		tree(
+			{
+				id: 1,
+				tag: "ts:pressable",
+				attrs: { recipe: "button", label: "Urgent", variant: "tag", removable: "true" },
+				events: ["press", "remove"],
+			},
+			{ id: 2, parent: 1, tag: "ts:image", attrs: { part: "remove", glyph: "close" } },
+		),
 	)
 	const control = find("Urgent")
 	expect(press("Remove")).toBe(true)
@@ -307,7 +310,7 @@ it("cuts text, names and tooltips that are longer than the limit", () => {
 			{ id: 1, tag: "#text", text: long },
 			{ id: 2, tag: "button", attrs: { "aria-label": long, title: long } },
 			{ id: 3, tag: "input", attrs: { value: long, placeholder: long } },
-			{ id: 4, tag: "ts:badge", attrs: { label: long } },
+			{ id: 4, tag: "ts:box", attrs: { recipe: "badge", label: long } },
 		),
 	)
 	const longest = Math.max(
@@ -562,17 +565,21 @@ it("draws nothing the tree did not ask for: a part's native attributes come from
 
 it("draws a button's icon from the artwork of its name, and its label where the name has none", () => {
 	const { last, find, nodes } = mount()
-	const square = (id: number, label: string, icon: string) => ({
-		id,
-		tag: "ts:button",
-		attrs: { label, icon, iconOnly: "true" },
-		events: ["press"],
-	})
+	const square = (id: number, label: string, icon: string): Part[] => [
+		{
+			id,
+			tag: "ts:pressable",
+			attrs: { recipe: "button", label, iconOnly: "true" },
+			events: ["press"],
+		},
+		{ id: id + 10, parent: id, tag: "ts:image", attrs: { part: "icon", glyph: icon } },
+	]
 	last().say(
 		tree(
-			square(1, "Hooks", "webhook"),
-			square(2, "Reload", "refresh"),
-			square(3, "Odd", "<svg>no</svg>"),
+			...square(1, "Hooks", "webhook"),
+			...square(2, "Reload", "refresh"),
+			...square(3, "Odd", "<svg>no</svg>"),
+			{ id: 14, parent: 3, tag: "ts:text", attrs: { part: "label" }, text: "Odd" },
 		),
 	)
 	const glyphs = (name: string) => {

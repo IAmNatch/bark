@@ -9,6 +9,22 @@ export const Route = Schema.Struct({ surface: Surface, command: Schema.String })
 export type Route = typeof Route.Type
 export type Snapshot = Omit<WidgetData, "shared"> & { readonly shared: string | null }
 
+/** The public callback API reads the same snapshot as Mod.updates in both hosts. */
+export function widgetData(ref: SubscriptionRef.SubscriptionRef<Snapshot>) {
+	const read = (snapshot: Snapshot): WidgetData => ({
+		...snapshot,
+		shared: snapshot.shared === null ? null : JSON.parse(snapshot.shared),
+	})
+	return {
+		data: () => read(SubscriptionRef.getUnsafe(ref)),
+		watchData: <Msg>(message: (data: WidgetData) => Msg) =>
+			Subscription.make(
+				"Bark.widgetData",
+				SubscriptionRef.changes(ref).pipe(Stream.map((data) => message(read(data)))),
+			),
+	}
+}
+
 export class StateError extends Schema.TaggedError<StateError, { readonly brand: unique symbol }>()(
 	"StateError",
 	{

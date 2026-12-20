@@ -1,5 +1,17 @@
 import { Schema } from "effect"
 
+/** Hazel recipes available to both widget hosts. */
+export const widgetRecipes = [
+	"badge",
+	"progress",
+	"text",
+	"button",
+	"toggle",
+	"divider",
+	"spacer",
+	"stack",
+] as const
+
 // Logical units. Keep theme roles symbolic until a host paints them.
 const Color = Schema.Literals([
 	"text",
