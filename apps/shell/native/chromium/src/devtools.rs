@@ -157,9 +157,24 @@ pub(crate) fn forget_dark_origins(profile: &str) {
     });
 }
 
+/// Runtime stays enabled for bindings and execution context identity. When no agent is listening,
+/// these events would be discarded by on_dev_tools_event. Recognize only the canonical event prefix.
+/// Other encodings and method results must still reach CEF's normal dispatch.
+pub(crate) fn unused_runtime_event(bytes: &[u8]) -> bool {
+    bytes.starts_with(br#"{"method":"Runtime.consoleAPICalled","#)
+        || bytes.starts_with(br#"{"method":"Runtime.exceptionThrown","#)
+        || bytes.starts_with(br#"{"method":"Runtime.exceptionRevoked","#)
+}
+
 /// Fast byte check for `on_dev_tools_message` when no agent drives the page: skips `serde_json`
 /// deserialization on console logs, binding calls, and page events that `frame_event` ignores.
 pub(crate) fn is_frame_target_message(bytes: &[u8]) -> bool {
+    // A binding payload can be large. Skip the payload for the usual
+    // method-first events, falling back to the full search for other layouts.
+    if bytes.starts_with(br#"{"method":""#) {
+        return bytes.starts_with(br#"{"method":"Target.attachedToTarget""#)
+            || bytes.starts_with(br#"{"method":"Target.detachedFromTarget""#);
+    }
     fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         haystack.windows(needle.len()).any(|window| window == needle)
     }

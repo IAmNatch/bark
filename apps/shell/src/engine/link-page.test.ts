@@ -79,13 +79,21 @@ const frame = ({ sub = false }: { readonly sub?: boolean } = {}) => {
 			this.href = { baseVal: href }
 		}
 	}
+	let now = 0
+	const timers = new Map<number, () => void>()
 	const context = {
+		performance: { now: () => now },
 		HTMLElement,
 		HTMLAnchorElement,
 		HTMLAreaElement,
 		SVGAElement,
 		URL,
 		window: {
+			setTimeout: (callback: () => void, delay: number) => {
+				timers.set(now + delay, callback)
+				return now + delay
+			},
+			clearTimeout: (id: number) => timers.delete(id),
 			addEventListener: on("window"),
 			// An iframe's window has the page's above it; the top frame's is its own.
 			get top(): object {
@@ -129,6 +137,15 @@ const frame = ({ sub = false }: { readonly sub?: boolean } = {}) => {
 			fire("window", "keydown", { ...mouse(null), key, isTrusted, repeat }),
 		submit: () => fire("window", "submit", {}),
 		leave: () => fire("document", "mouseout", { relatedTarget: null }),
+		scroll: () => fire("window", "scroll", {}),
+		tick: (ms: number) => {
+			now += ms
+			for (const [at, fn] of timers) {
+				if (at > now) continue
+				timers.delete(at)
+				fn()
+			}
+		},
 		blur: () => fire("window", "blur", {}),
 		/** A mouse's click on `target`, pressed there a moment before as it is held, unless `press` says. */
 		click: (target: Node | null, held: Held = {}, more: FakeEvent = {}, press: Press = {}) => {
@@ -165,6 +182,53 @@ const frame = ({ sub = false }: { readonly sub?: boolean } = {}) => {
 const none = { shift: false, alt: false, meta: false, ctrl: false }
 
 describe("installLinks", () => {
+	it("clears the old preview once during scrolling and shows only the final link after it stops", () => {
+		const page = frame()
+		page.over(page.link("https://example.com/start"))
+		for (let i = 0; i < 60; i++) {
+			page.scroll()
+			page.over(page.link("https://example.com/" + i))
+			page.move(null)
+			page.tick(16)
+		}
+		expect(page.payloads().map((p) => p.url)).toEqual(["https://example.com/start", ""])
+		page.tick(100)
+		expect(page.payloads().at(-1)?.url).toBe("https://example.com/59")
+		expect(page.posts).toHaveLength(3)
+	})
+
+	it("shows a stationary link even if another pane keeps scrolling", () => {
+		const page = frame()
+		page.scroll()
+		page.over(page.link("https://example.com/still"))
+		for (let i = 0; i < 10; i++) {
+			page.scroll()
+			page.tick(16)
+		}
+		expect(page.payloads().map((p) => p.url)).toEqual(["https://example.com/still"])
+	})
+
+	it("flushes a pending link on a press or modifier and drops it on blur or frame exit", () => {
+		const page = frame()
+		const link = page.link("https://example.com/a")
+		page.scroll()
+		page.over(link)
+		page.click(link)
+		expect(page.payloads().at(-1)?.url).toBe(link.href)
+		page.over(page.link("https://example.com/b"))
+		page.key({ shiftKey: true })
+		expect(page.payloads().at(-1)).toMatchObject({ url: "https://example.com/b", keys: { shift: true } })
+		page.keyUp({})
+		for (const leave of [page.blur, page.leave]) {
+			page.scroll()
+			page.over(page.link("https://example.com/c"))
+			leave()
+			page.tick(100)
+			expect(page.payloads().at(-1)?.url).toBe("")
+		}
+		expect(page.payloads().some((p) => p.url.endsWith("/c"))).toBe(false)
+	})
+
 	it("says once that a person typed or sent a form, never for a script's key or a modifier held", () => {
 		const page = frame()
 		page.typed("a", false)

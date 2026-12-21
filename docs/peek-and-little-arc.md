@@ -129,6 +129,10 @@ over the page (the command bar, Peek, a menu), while a toast is in the overlay's
 is shown. A ⇧, ⌥ or ⌥⌘ click in Peek, a Little Arc or a side panel opens a tab, as their links that open
 tabs do. A click a tab off screen reports is ignored: the pointer cannot be over it.
 
+When scrolling moves links past the pointer, Bark clears the previous preview and waits until the same
+link has been under the pointer for 80 ms. A mouse press or a change of modifier keys shows the current
+link immediately.
+
 The keys follow the frame with the keyboard, and every move of the pointer: with the pointer still over a
 link in another split pane or in an iframe, a key pressed shows on the capsule at the next move.
 

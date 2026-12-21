@@ -226,14 +226,11 @@ const installDark = () => (post: Post) => {
 		return opacity < 1 ? { r: result.r, g: result.g, b: result.b, a: result.a * opacity } : result
 	}
 
-	const prefersDark = () =>
-		typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches
+	// A single live query also tells us when Chromium starts or stops emulating dark mode.
+	const media = window.matchMedia?.("(prefers-color-scheme: dark)")
+	let prefersDark = media?.matches
 
-	const resolvesDarkScheme = (scheme: string, darkPreferred: boolean) => {
-		const tokens = scheme.toLowerCase().split(/\s+/)
-		if (!tokens.includes("dark")) return false
-		return darkPreferred || !tokens.includes("light")
-	}
+	const resolvesDarkScheme = (scheme: string) => scheme.toLowerCase().split(/\s+/).includes("dark")
 
 	const metaColorScheme = () => {
 		const metas = document.querySelectorAll?.('meta[name="color-scheme"]')
@@ -357,17 +354,12 @@ const installDark = () => (post: Post) => {
 		const body = document.body
 		if (!html || !body || document.readyState === "loading" || document.hidden) return null
 
-		const darkPreferred = prefersDark()
-		// Chromium's auto dark mode always emulates `prefers-color-scheme: dark` first (`devtools.rs`).
-		// When dark is not preferred, auto dark mode is inactive on this page, so skip layout probes.
-		if (!darkPreferred) return null
-
 		const htmlStyle = getComputedStyle(html) as StyleLike
 		const bodyStyle = getComputedStyle(body) as StyleLike
 		const rawHtmlCS = htmlStyle.colorScheme || ""
 		const effectiveHtmlCS = rawHtmlCS === "" || rawHtmlCS === "normal" ? metaColorScheme() : rawHtmlCS
-		const htmlSchemeDark = resolvesDarkScheme(effectiveHtmlCS, darkPreferred)
-		const bodySchemeDark = resolvesDarkScheme(bodyStyle.colorScheme || "", darkPreferred)
+		const htmlSchemeDark = resolvesDarkScheme(effectiveHtmlCS)
+		const bodySchemeDark = resolvesDarkScheme(bodyStyle.colorScheme || "")
 		const schemeDark = htmlSchemeDark || bodySchemeDark
 
 		const base = htmlSchemeDark ? DARK_CANVAS : WHITE
@@ -511,6 +503,11 @@ const installDark = () => (post: Post) => {
 
 	const check = () => {
 		cancelScheduled()
+		if (!media?.matches) return
+		if (document.hidden) {
+			dirty = true
+			return
+		}
 		dirty = false
 		try {
 			attachObservers()
@@ -542,7 +539,17 @@ const installDark = () => (post: Post) => {
 		}
 	}
 
+	// Move the deadline instead of cancelling and creating a timer on every mutation.
+	const QUIET_MS = 450
+	let quietAt = 0
+	const afterChanges = () => {
+		const remaining = quietAt - performance.now()
+		if (remaining > 0) timer = setTimeout(afterChanges, Math.ceil(remaining))
+		else runWhenIdle()
+	}
+
 	const schedule = (fast = false) => {
+		if (!prefersDark || document.readyState === "loading") return
 		if (document.hidden) {
 			dirty = true
 			return
@@ -555,10 +562,10 @@ const installDark = () => (post: Post) => {
 			timer = setTimeout(check, 32)
 			return
 		}
-		// Trailing-edge debounce + idle callback for post-load mutations so rapid CSS-in-JS or
-		// class churn coalesces into a single off-frame check.
+		quietAt = performance.now() + QUIET_MS
+		if (timer !== undefined) return
 		cancelScheduled()
-		timer = setTimeout(runWhenIdle, 450)
+		timer = setTimeout(afterChanges, QUIET_MS)
 	}
 
 	const observer =
@@ -602,10 +609,13 @@ const installDark = () => (post: Post) => {
 		}
 	}
 
-	attachObservers()
-
+	// There is nothing to sample during parsing. Check the first usable document immediately,
+	// then give late stylesheets one idle check after load.
 	document.addEventListener("DOMContentLoaded", check)
-	window.addEventListener("load", check)
+	window.addEventListener("load", () => {
+		if (reported === undefined || timer !== undefined) check()
+		else if (media?.matches && idleId === undefined) runWhenIdle()
+	})
 	window.addEventListener("resize", () => {
 		if (!sampledViewport && window.innerWidth > 0 && window.innerHeight > 0) schedule(true)
 	})
@@ -614,14 +624,18 @@ const installDark = () => (post: Post) => {
 	})
 	window.addEventListener("pageshow", (event: PageTransitionEvent) => {
 		if (event?.persisted) {
+			prefersDark = media?.matches
 			reported = undefined
 			schedule(true)
 		}
 	})
-	if (typeof window.matchMedia === "function") {
-		const media = window.matchMedia("(prefers-color-scheme: dark)")
-		media.addEventListener?.("change", () => schedule(true))
-	}
+	media?.addEventListener?.("change", () => {
+		prefersDark = media.matches
+		if (prefersDark) return schedule(true)
+		cancelScheduled()
+		observer?.disconnect()
+		htmlObserved = bodyObserved = headObserved = appRootObserved = null
+	})
 
 	if (document.readyState !== "loading") check()
 }
