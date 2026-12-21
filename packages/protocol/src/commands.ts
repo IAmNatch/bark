@@ -417,6 +417,11 @@ export const ShellCommand = Schema.TaggedUnion({
 	SplitWithTab: { id: TabId, side: SplitSide },
 	/** Opens the typed address or search in a new tab at the right of the active tab's split, or a new split. */
 	SplitWithNewTab: { input: Schema.String },
+	/**
+	 * Opens each of the links pasted at once (`linksIn`) as a Pinned tab, asleep, in a new folder at the end
+	 * of the profile's Pinned, shows the first and edits the folder's name.
+	 */
+	OpenLinksInFolder: { urls: Schema.Array(Schema.String) },
 	/** Gives the split's panes these shares of its width; the shell scales them to add up to 1. */
 	ResizeSplit: { id: SplitId, sizes: Schema.Array(Schema.Finite) },
 	/** One of the window's buttons the sidebar draws in full screen was pressed. */

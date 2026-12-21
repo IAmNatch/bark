@@ -12,6 +12,13 @@ it (or, once a `/` is typed, the page), counting each page's visits in the histo
 Enter goes there, Tab or → at the end takes the completion to keep typing, and deleting turns it off until
 the next character. The completion is the first result, with what was typed alone below it.
 
+Paste several links at once, one a line or with anything between them, and the palette offers **Open N
+Links in New Folder**: Enter pins them, in their order and each once, in a new folder at the end of Pinned,
+shows the first and selects the folder's name to type over. The rest stay asleep until they are clicked.
+Only whole `http:` and `https:` addresses count (`linksIn` in `packages/protocol/src/address.ts`), the
+punctuation prose wraps them in taken off, and at most 50 of them. A single link goes to its address as
+before, and beside the page (Split View) the links are not gathered.
+
 ### Narrowing the palette
 
 As in Arc's command bar, Tab narrows the palette to one kind of result and puts a pill before the field

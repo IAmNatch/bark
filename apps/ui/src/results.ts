@@ -21,6 +21,7 @@ import {
 	EMPTY_PALETTE_MEMORY,
 	keywordShortcut,
 	LEARNED_PICK_BOOST,
+	linksIn,
 	learnedFor,
 	type PaletteMemory,
 	paletteModeOf,
@@ -48,6 +49,8 @@ import { titleOf } from "./tabs.ts"
 export type PaletteItem = Data.TaggedEnum<{
 	/** The typed text is an address: `url` is where it leads. */
 	Go: { readonly input: string; readonly url: string }
+	/** Several links pasted at once (`linksIn`): they open together, in a new Pinned folder. */
+	OpenLinks: { readonly urls: ReadonlyArray<string> }
 	/** The typed text is not an address, so it is searched for. */
 	Search: { readonly input: string }
 	/** The typed text is a keyword of the user's that stands for an address (no `%s`), which Enter opens. */
@@ -434,6 +437,9 @@ export const paletteSections = (
 	if (text === current?.url) {
 		return [{ title: "Go to", items: [PaletteItem.Go({ input: text, url: text })] }, ...suggestions]
 	}
+	// Several links pasted at once open together in a folder, as in Arc; beside the page, one at a time.
+	const links = splitting ? [] : linksIn(text)
+	if (links.length > 1) return [{ title: "Links", items: [PaletteItem.OpenLinks({ urls: links })] }]
 	const url = resolveInput(text, browser.searchEngine)
 	const lately = (at: number | undefined) => recencyBoost(ageOf(context.now, at))
 	const lifted = (score: number | null, at: number | undefined) =>

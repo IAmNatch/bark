@@ -146,3 +146,49 @@ export const resolveInput = (input: string, engine: SearchEngine): string => {
  */
 export const resolvesToAddress = (input: string, engine: SearchEngine) =>
 	resolveInput(input, engine) !== searchUrl(engine, input.trim())
+
+/** The most links one paste opens: past this, the rest of the text is left. */
+export const MAX_PASTED_LINKS = 50
+
+/** An `http:` or `https:` address with a host: dotted labels, `localhost` or an IPv4 address, and a port. */
+const WEB_LINK =
+	/^https?:\/\/(?:[^\s/?#@]*@)?(?:localhost|(?:[a-z0-9\u00a1-\uffff-]+\.)+[a-z\u00a1-\uffff][a-z0-9\u00a1-\uffff-]*|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?(?:[/?#]\S*)?$/i
+/** What a link copied out of prose often starts with that is not part of it. */
+const LEADING = /^[('"“‘[{<]+/
+/** What a link copied out of prose often ends with that is not part of it. */
+const TRAILING = /[,.;:!?'"”’>]$/
+/** Closing brackets, which end a link only when it opened them (`…/Foo_(bar)`). */
+const CLOSERS = new Map([
+	[")", "("],
+	["]", "["],
+	["}", "{"],
+])
+
+const count = (text: string, char: string) => text.split(char).length - 1
+
+/** The word without the punctuation around it that a link in prose is wrapped in. */
+const unwrapped = (word: string) => {
+	let bare = word.replace(LEADING, "")
+	for (;;) {
+		const last = bare.at(-1) ?? ""
+		const opener = CLOSERS.get(last)
+		if (TRAILING.test(last) || (opener !== undefined && count(bare, last) > count(bare, opener)))
+			bare = bare.slice(0, -1)
+		else return bare
+	}
+}
+
+/**
+ * The web links in pasted text, in order and each once: words (split on whitespace) that are whole
+ * `http:` or `https:` addresses, with the punctuation prose wraps them in taken off. Anything else, a bare
+ * `example.com` too, is not counted, so a sentence that names a site is never taken for a list of links.
+ */
+export const linksIn = (text: string): ReadonlyArray<string> => {
+	const links = new Set<string>()
+	for (const word of text.split(/\s+/)) {
+		if (links.size === MAX_PASTED_LINKS) break
+		const bare = unwrapped(word)
+		if (WEB_LINK.test(bare)) links.add(bare)
+	}
+	return [...links]
+}

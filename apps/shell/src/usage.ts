@@ -154,6 +154,7 @@ const COUNTED = {
 	DropTabOnPage: true,
 	SplitWithTab: true,
 	SplitWithNewTab: true,
+	OpenLinksInFolder: true,
 	ResizeSplit: false,
 	PressWindowButton: false,
 	ShowAppMenu: true,
