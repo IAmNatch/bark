@@ -4,8 +4,8 @@ import { steppedChoice } from "./SheetControls.ts"
 
 describe("sheet radio groups", () => {
 	it("wraps around the archive times in both directions", () => {
-		expect(steppedChoice(ARCHIVE_AFTER, "30Days", "ArrowRight")).toBe("12Hours")
-		expect(steppedChoice(ARCHIVE_AFTER, "12Hours", "ArrowLeft")).toBe("30Days")
+		expect(steppedChoice(ARCHIVE_AFTER, "Never", "ArrowRight")).toBe("12Hours")
+		expect(steppedChoice(ARCHIVE_AFTER, "12Hours", "ArrowLeft")).toBe("Never")
 	})
 
 	it("follows the displayed app icon order and leaves other keys to the sheet", () => {

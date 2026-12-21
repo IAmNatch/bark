@@ -33,7 +33,12 @@ describe("archivable", () => {
 		expect(archivable(idle, "12Hours", 12 * HOUR - 1)).toBe(false)
 		expect(archivable(idle, "12Hours", 12 * HOUR)).toBe(true)
 		expect(archivable(idle, "7Days", 12 * HOUR)).toBe(false)
-		expect(archivable(idle, "30Days", archiveAfterMs("30Days"))).toBe(true)
+		expect(archivable(idle, "30Days", archiveAfterMs("30Days") ?? 0)).toBe(true)
+	})
+
+	it("never auto-archives a Today tab when the profile sets Never", () => {
+		expect(archivable(idle, "Never", 365 * 24 * HOUR)).toBe(false)
+		expect(archivable(idle, "Never", Number.MAX_SAFE_INTEGER)).toBe(false)
 	})
 
 	it("spares what the sleep timer spares, and Favorites and Pinned tabs", () => {
@@ -161,6 +166,9 @@ describe("savedArchive", () => {
 			tabs: [entry("a", "https://a.example")],
 		} as const
 		expect(savedArchive.read(savedArchive.write(archive))).toEqual(archive)
+		const never = { after: "Never", littleAfter: "6Hours", tabs: [] } as const
+		expect(savedArchive.readable(savedArchive.write(never))).toBe("Whole")
+		expect(savedArchive.read(savedArchive.write(never))).toEqual(never)
 	})
 })
 
