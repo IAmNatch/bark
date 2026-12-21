@@ -104,20 +104,33 @@ const pageHelpers = () => {
 	}
 
 	/** Runs `work` once the document has its elements, and again as the page adds more. */
-	const onElements = (work: () => void) => {
+	const onElements = (work: () => void, batchBursts = false) => {
 		const run = () => {
 			try {
 				work()
 			} catch {}
 		}
+		// During continuous updates, batch procedural scans for at most three 50 ms
+		// intervals. Keep the first scan synchronous and scriptlet timing unchanged.
 		let queued = false
+		let changedAgain = false
+		const scan = (remaining: number) => {
+			if (changedAgain && remaining > 0) {
+				changedAgain = false
+				nativeTimeout(() => scan(remaining - 1), 50)
+				return
+			}
+			queued = false
+			run()
+		}
 		const observer = new MutationObserver(() => {
-			if (queued) return
+			if (queued) {
+				changedAgain = true
+				return
+			}
 			queued = true
-			nativeTimeout(() => {
-				queued = false
-				run()
-			}, 50)
+			changedAgain = false
+			nativeTimeout(() => scan(batchBursts ? 2 : 0), 50)
 		})
 		const start = () => {
 			run()
@@ -434,18 +447,25 @@ const installHiding = () => (helpers: PageHelpers, table: HidingTable) => {
 	// bucket and forces O(elements × selectors) style recalc), while an unknown selector still drops only
 	// its own rule.
 	const shown = new Set(sites.flatMap((rule) => rule.x ?? []))
-	const generic =
-		sites.some((rule) => rule.n === 1) || table.g + table.c + table.w === ""
-			? []
-			: `${table.g}\n${helpers.engine === "webkit" ? table.w : table.c}`.split("\n")
-	const selectors = [...generic, ...sites.flatMap((rule) => rule.h ?? [])].filter(
-		(selector) => selector !== "" && !shown.has(selector),
-	)
-	if (selectors.length > 0) {
-		const css = selectors.map((selector) => `${selector}{display:none!important}`)
+	// Most sites have no exceptions. Expand the newline-delimited lists directly, without
+	// allocating an array of thousands of selectors and a second one of CSS rules in every frame.
+	const groups = sites.some((rule) => rule.n === 1)
+		? []
+		: [table.g, helpers.engine === "webkit" ? table.w : table.c]
+	for (const site of sites) if (site.h) groups.push(site.h.join("\n"))
+	const joined = groups.filter(Boolean).join("\n")
+	const selectors =
+		shown.size === 0 || !joined
+			? joined
+			: joined
+					.split("\n")
+					.filter((selector) => !shown.has(selector))
+					.join("\n")
+	if (selectors) {
+		const hide = "{display:none!important}"
 		const sheet = new CSSStyleSheet()
 		try {
-			sheet.replaceSync(css.join("\n"))
+			sheet.replaceSync(selectors.replaceAll("\n", hide + "\n") + hide)
 		} catch {}
 		const adopt = () => {
 			if (!document.adoptedStyleSheets.includes(sheet))
@@ -619,19 +639,24 @@ const installHiding = () => (helpers: PageHelpers, table: HidingTable) => {
 	const rules = procedural.flatMap((text) => {
 		const compiled = compile(text)
 		// Each rule keeps what it did, so two rules on one element (two `:style`s) both apply.
-		return compiled === null ? [] : [{ ...compiled, hidden: new WeakSet<Element>() }]
+		if (compiled === null) return []
+		const action = compiled.steps.at(-1)
+		const steps =
+			action?.[0] === "remove" || action?.[0] === "style" ? compiled.steps.slice(0, -1) : compiled.steps
+		return [{ base: compiled.base, steps, action, hidden: new WeakSet<Element>() }]
 	})
 	onElements(() => {
-		for (const { base, steps, hidden } of rules) {
+		for (const { base, steps, action, hidden } of rules) {
 			let elements: ReadonlyArray<Element>
 			try {
 				elements = [...document.querySelectorAll(base)]
 			} catch {
 				continue
 			}
-			const action = steps.at(-1)
-			const narrowing = action?.[0] === "remove" || action?.[0] === "style" ? steps.slice(0, -1) : steps
-			for (const step of narrowing) elements = select(elements, step)
+			for (const step of steps) {
+				if (elements.length === 0) break
+				elements = select(elements, step)
+			}
 			for (const element of elements) {
 				if (action?.[0] === "remove") element.remove()
 				else if (hidden.has(element) || !(element instanceof HTMLElement)) continue
@@ -645,7 +670,7 @@ const installHiding = () => (helpers: PageHelpers, table: HidingTable) => {
 				}
 			}
 		}
-	})
+	}, true)
 }
 
 /**
@@ -709,10 +734,10 @@ export const blockingScripts = (list: FilterList): BlockingScripts => {
 	// What every site keeps (`#@#`, under `*`) is hidden nowhere, by a rule for every site or for one.
 	const keptEverywhere = (engine: string) =>
 		new Set([...(list.shownOn.get("*") ?? []), ...(list.shownOn.get(`${engine}*`) ?? [])])
-	const generic = (selectors: ReadonlyArray<string>, engine = "") =>
-		selectors
-			.filter((selector) => safeSelector(selector) && !keptEverywhere(engine).has(selector))
-			.join("\n")
+	const generic = (selectors: ReadonlyArray<string>, engine = "") => {
+		const kept = keptEverywhere(engine)
+		return selectors.filter((selector) => safeSelector(selector) && !kept.has(selector)).join("\n")
+	}
 	const hiding = new Map<string, SiteRules>()
 	const entry = (site: string) => hiding.get(site) ?? {}
 	for (const [site, selectors] of list.hiddenOn) {

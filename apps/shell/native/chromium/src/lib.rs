@@ -1194,8 +1194,32 @@ mod agent_tests {
     }
 
     #[test]
+    fn only_unused_runtime_events_bypass_cef_dispatch() {
+        use super::unused_runtime_event;
+        for method in ["consoleAPICalled", "exceptionThrown", "exceptionRevoked"] {
+            let event = format!(r#"{{"method":"Runtime.{method}","params":{{}}}}"#);
+            assert!(unused_runtime_event(event.as_bytes()));
+        }
+        for message in [
+            r#"{"method":"Runtime.bindingCalled","params":{}}"#,
+            r#"{"method":"Runtime.executionContextCreated","params":{}}"#,
+            r#"{"method":"Page.frameNavigated","params":{}}"#,
+            r#"{"id":7,"result":{"method":"Runtime.consoleAPICalled","params":{}}}"#,
+            r#"{"sessionId":"S","method":"Runtime.consoleAPICalled","params":{}}"#,
+        ] {
+            assert!(!unused_runtime_event(message.as_bytes()));
+        }
+    }
+
+    #[test]
     fn frame_target_filter_skips_non_target_protocol_chatter() {
         use super::is_frame_target_message;
+        assert!(is_frame_target_message(
+            br#"{"sessionId":"S","method":"Target.attachedToTarget","params":{}}"#
+        ));
+        assert!(!is_frame_target_message(
+            br#"{"method":"Runtime.bindingCalled","params":{"payload":"Target.attachedToTarget"}}"#
+        ));
         assert!(is_frame_target_message(
             br#"{"method":"Target.attachedToTarget","params":{"sessionId":"S"}}"#
         ));

@@ -1385,6 +1385,9 @@ wrap_dev_tools_message_observer! {
             let Some(id) = page_of(browser) else { return 0 };
             let driven = driven(id);
             if !driven {
+                if message.is_some_and(unused_runtime_event) {
+                    return 1;
+                }
                 if !hears_frames(id) {
                     return 0;
                 }

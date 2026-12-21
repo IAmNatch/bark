@@ -95,7 +95,8 @@ export const installMedia = () => (post: Post) => {
 		const say = () => post("frameMedia", { frame, lasting: wasLasting, pictureInPicture: floating })
 		const tell = () => {
 			// Each is weighed, so every one heard is marked so (`lasting`), not only those up to the first.
-			const lastingNow = [...played].map(lasting).includes(true)
+			let lastingNow = false
+			for (const element of played) if (lasting(element)) lastingNow = true
 			const floatingNow = inPictureInPicture()
 			if (lastingNow === wasLasting && floatingNow === floating) return
 			wasLasting = lastingNow
@@ -177,13 +178,12 @@ export const installMedia = () => (post: Post) => {
 		return known.findLast(sounding) ?? known.at(-1)
 	}
 	const finite = (value: number) => (Number.isFinite(value) && value > 0 ? value : null)
-	const timing = () => {
+	const timing = (element: HTMLMediaElement | undefined) => {
 		if (positionState !== null) {
 			const { position, duration, rate, at } = positionState
 			const moved = session.playbackState === "paused" ? 0 : ((performance.now() - at) / 1000) * rate
 			return { position: Math.max(0, position + moved), duration: finite(duration), rate }
 		}
-		const element = current()
 		if (element === undefined) return { position: 0, duration: null, rate: 1 }
 		const time = Number.isFinite(element.currentTime) ? element.currentTime : 0
 		return { position: time, duration: finite(element.duration), rate: element.playbackRate || 1 }
@@ -191,18 +191,27 @@ export const installMedia = () => (post: Post) => {
 
 	const read = () => {
 		const metadata = session.metadata
-		const known = [...elements]
+		// One pass finds the last playing element and marks every lasting one, even if a
+		// different element is currently shown in the player.
+		let last: HTMLMediaElement | undefined
+		let playing: HTMLMediaElement | undefined
+		let hasLasting = metadata != null
+		for (const element of elements) {
+			last = element
+			if (sounding(element)) playing = element
+			if (lasting(element)) hasLasting = true
+		}
+		const shown = playing ?? last
 		return {
-			...timing(),
-			video: current() instanceof HTMLVideoElement,
-			// Each is weighed, so every one heard is marked so (`lasting`), not only those up to the first.
-			lasting: known.map(lasting).includes(true) || metadata != null,
+			...timing(shown),
+			video: shown instanceof HTMLVideoElement,
+			lasting: hasLasting,
 			pictureInPicture: inPictureInPicture(),
 			title: metadata?.title ?? "",
 			artist: metadata?.artist ?? "",
 			album: metadata?.album ?? "",
 			artwork: metadata ? largest(metadata.artwork) : null,
-			playing: known.length > 0 ? known.some(sounding) : session.playbackState === "playing",
+			playing: last !== undefined ? playing !== undefined : session.playbackState === "playing",
 			canPlay: handlers.has("play"),
 			canPause: handlers.has("pause"),
 			canPrevious: handlers.has("previoustrack"),
