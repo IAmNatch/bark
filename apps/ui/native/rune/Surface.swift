@@ -646,7 +646,8 @@ extension SurfaceView {
             ? nil : FrameTiming(phase, hz: window?.screen?.maximumFramesPerSecond ?? 0)
         }
         intro.phase(
-          phase, on: metal, replay: cmd["replay"] as? Bool == true, screen: window?.screen,
+          phase, on: metal, replay: cmd["replay"] as? Bool == true,
+          onboarding: cmd["onboarding"] as? Bool == true, window: window,
           duration: cmd["duration"] as? Double ?? 0.8)
         return
       }

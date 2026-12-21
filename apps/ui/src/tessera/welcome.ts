@@ -123,6 +123,7 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: NativeClass.obLayer })
+				kit.append(node, kit.el("div", { class: NativeClass.obWindow, "aria-hidden": "true" }))
 				let obBox: typeof node | undefined
 				let stepNode: typeof node | undefined
 				let lastStepKey = ""
@@ -230,6 +231,10 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								"aria-labelledby": "ob-title",
 								tabindex: "-1",
 							})
+							kit.append(
+								obBox,
+								kit.el("div", { class: NativeClass.obLogo, "aria-hidden": "true" }),
+							)
 							kit.append(node, obBox)
 						}
 						const obClasses = [NativeClass.ob, `ob-${v.step.toLowerCase()}`]
@@ -248,6 +253,7 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 						kit.append(stepNode, h1)
 						kit.append(stepNode, detail)
 
+						let privacy: typeof node | undefined
 						for (const block of v.blocks) {
 							if (block._tag === "Skeleton") {
 								const skel = kit.el("div", {
@@ -331,9 +337,19 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 									}
 									kit.append(parts, btn)
 								}
-								kit.append(stepNode, parts)
+								if (block.extraClass === "ob-usage") {
+									privacy = kit.el("div", { class: NativeClass.obPrivacy })
+									kit.append(privacy, parts)
+									kit.append(stepNode, privacy)
+								} else kit.append(stepNode, parts)
 							} else if (block._tag === "Note") {
-								kit.append(stepNode, renderNote(block.note))
+								if (block.note._tag === "Privacy" && privacy) {
+									kit.append(
+										privacy,
+										kit.el("div", { class: "ob-divider", "aria-hidden": "true" }),
+									)
+									kit.append(privacy, renderNote(block.note))
+								} else kit.append(stepNode, renderNote(block.note))
 							} else if (block._tag === "Progress") {
 								const prog = kit.el("div", { class: "ob-progress" })
 								const bar = kit.el("div", {
@@ -367,32 +383,8 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								}
 								kit.append(stepNode, ul)
 							} else if (block._tag === "ThemePreview") {
-								const win = kit.el("div", {
-									class: NativeClass.obWindow,
-									"aria-hidden": "true",
-								})
-								const side = kit.el("span", { class: "ob-window-side" })
-								kit.append(side, kit.el("span", { class: "ob-window-lights" }))
-								kit.append(side, kit.el("span", { class: "ob-window-field" }))
-								const favs = kit.el("span", { class: "ob-window-favorites" })
-								kit.append(favs, kit.el("span"))
-								kit.append(favs, kit.el("span"))
-								kit.append(favs, kit.el("span"))
-								kit.append(side, favs)
-								kit.append(side, kit.el("span", { class: "ob-window-row" }))
-								kit.append(side, kit.el("span", { class: "ob-window-row selected" }))
-								kit.append(side, kit.el("span", { class: "ob-window-row short" }))
-								const page = kit.el("span", { class: "ob-window-page" })
-								kit.append(page, kit.el("span", { class: "wide" }))
-								kit.append(page, kit.el("span"))
-								kit.append(page, kit.el("span", { class: "short" }))
-								kit.append(win, side)
-								kit.append(win, page)
-								kit.append(stepNode, win)
-
 								const nameP = kit.el("p", { class: "ob-theme-name", "aria-live": "polite" })
 								kit.append(nameP, kit.text(block.themeName))
-								kit.append(stepNode, nameP)
 
 								const swatches = kit.el("div", {
 									class: "ob-swatches",
@@ -415,6 +407,7 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 									kit.append(swatches, btn)
 								}
 								kit.append(stepNode, swatches)
+								kit.append(stepNode, nameP)
 							}
 						}
 
@@ -425,6 +418,7 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								kit.append(aside, kit.text(v.footer.aside))
 								kit.append(foot, aside)
 							}
+							let secondary: typeof foot | undefined
 							if (v.footer.showNotNow) {
 								const notNow = kit.el("button", {
 									type: "button",
@@ -444,7 +438,7 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 									},
 									{ keydown: { preventDefault: true } },
 								)
-								kit.append(foot, notNow)
+								secondary = notNow
 							}
 							const primary = kit.el("button", {
 								type: "button",
@@ -461,6 +455,7 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								click: (_payload, onMessage) => fire("primary", {}, onMessage),
 							})
 							kit.append(foot, primary)
+							if (secondary) kit.append(foot, secondary)
 							kit.append(stepNode, foot)
 						}
 

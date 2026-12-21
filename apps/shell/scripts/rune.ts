@@ -122,6 +122,7 @@ if (!mac) {
 	const helper = process.platform === "win32" ? "desktop.ps1" : "desktop.py"
 	await Bun.write(join("dist/rune", helper), Bun.file(join("native/desktop", helper)))
 }
+await put("dist/rune/welcome.mp3", Bun.file("../ui/public/welcome.mp3"))
 await put("dist/rune/intro.mp3", Bun.file("../ui/public/intro.mp3"))
 for (const n of [1, 2, 3]) {
 	const file = "intro-specks-" + n + ".png"

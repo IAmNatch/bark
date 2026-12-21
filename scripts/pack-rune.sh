@@ -199,7 +199,7 @@ for helper in $HELPERS; do
 	hplist "Add :LSEnvironment:MallocNanoZone string 0"
 	plutil -lint -s $H/Info.plist
 done
-cp $DIST/{bark-shell,widget.js,shot-stage.js,widget,haptics,intro.mp3,intro-specks-1.png,intro-specks-2.png,intro-specks-3.png} $C/Resources/app/
+cp $DIST/{bark-shell,widget.js,shot-stage.js,widget,haptics,intro.mp3,welcome.mp3,intro-specks-1.png,intro-specks-2.png,intro-specks-3.png} $C/Resources/app/
 cp $SECURITY_KEY $C/Resources/app/bark-security-key
 cp -R $DIST/dock-icons $C/Resources/dock-icons
 cp $WORK/cli/bark $C/Resources/bark

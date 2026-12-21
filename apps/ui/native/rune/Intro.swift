@@ -26,12 +26,13 @@ final class IntroEffects {
   // AVAudioPlayer can synchronously start the output device or seek the MP3.
   // Keep the entire player lifecycle off AppKit and order skips behind playback.
   private let audio = DispatchQueue(label: "bark.intro.audio", qos: .userInitiated)
-  func sound(_ action: String) {
+  func sound(_ action: String, onboarding: Bool = false) {
     audio.async { [self] in
       switch action {
       case "prepare":
-        if player == nil {
-          player = try? AVAudioPlayer(contentsOf: assets.appendingPathComponent("intro.mp3"))
+        let url = assets.appendingPathComponent(onboarding ? "welcome.mp3" : "intro.mp3")
+        if player?.url != url {
+          player = try? AVAudioPlayer(contentsOf: url)
         }
         if let player {
           if player.isPlaying { player.stop() }
@@ -51,8 +52,37 @@ final class IntroEffects {
     }
   }
 
-  func phase(_ phase: String, on layer: CALayer, replay: Bool, screen: NSScreen?, duration: Double)
-  {
+  // A temporary screen-sized cover avoids creating a Space and preserves an existing fullscreen window.
+  private var restore: DispatchWorkItem?
+  private func coverScreen(_ window: NSWindow?, active: Bool) {
+    guard active else {
+      restore?.perform()
+      return
+    }
+    guard !headless, !smoke, restore == nil, let window, let screen = window.screen,
+      !window.styleMask.contains(.fullScreen)
+    else { return }
+    let frame = window.frame
+    let level = window.level
+    let reset = DispatchWorkItem { [weak self, weak window] in
+      self?.restore?.cancel()
+      self?.restore = nil
+      window?.level = level
+      window?.setFrame(frame, display: true)
+    }
+    restore = reset
+    // Restore even if the shell disconnects before the invitation.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: reset)
+    window.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+    window.setFrame(screen.frame, display: true)
+  }
+
+  func phase(
+    _ phase: String, on layer: CALayer, replay: Bool, onboarding: Bool, window: NSWindow?,
+    duration: Double
+  ) {
+    coverScreen(window, active: onboarding && (phase == "Covering" || phase == "Building"))
+    let screen = window?.screen
     self.screen = screen
     self.duration = duration
     opening = phase == "Opening"
@@ -75,7 +105,7 @@ final class IntroEffects {
         cover.matchDisplay(screen)
         layer.add(cover, forKey: "introCover")
       }
-      sound("prepare")
+      sound("prepare", onboarding: onboarding)
       if specks.isEmpty {
         specks = (1...3).compactMap {
           NSImage(contentsOf: assets.appendingPathComponent("intro-specks-\($0).png"))?

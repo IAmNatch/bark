@@ -403,7 +403,7 @@ const viewProps = (model: OnboardingModel) => {
 				...base,
 				stepKey: "Welcome",
 				title: "Welcome to Bark",
-				detail: "Your tabs down the side, your pages front and centre. A few things to set up first, and it only takes a minute.",
+				detail: "Set up your sidebar and choose a theme.",
 				blocks: [
 					{
 						_tag: "Parts" as const,
@@ -421,7 +421,7 @@ const viewProps = (model: OnboardingModel) => {
 								swatchGlyph: "sparkle",
 								swatchLetter: null,
 								title: "Share anonymous usage",
-								meta: "Which features you use, how many tabs and profiles you have, your system's version and chip, and errors with paths and addresses taken out. Under a random id, with no account.",
+								meta: "Bark shares feature usage, tab and profile counts, system version, chip type and errors stripped of paths and addresses. A random ID is used without an account.",
 								tiles: null,
 							},
 						],
@@ -430,7 +430,7 @@ const viewProps = (model: OnboardingModel) => {
 						_tag: "Note" as const,
 						note: {
 							_tag: "Privacy" as const,
-							text: "Never the pages you visit, their addresses or titles, or anything you type. Your profiles stay on this computer. Off, Bark only counts itself as open once a day, under a new random id. Change it any time in Settings › Privacy. ",
+							text: "Never the pages you visit, their addresses or titles, or anything you type. Your profiles stay on this computer. Even when off, Bark sends a daily count with a new random ID. Change this in Settings › Privacy.\n",
 							linkLabel: "What Bark shares",
 							linkTitle: PRIVACY_URL,
 						},
@@ -734,7 +734,7 @@ const viewProps = (model: OnboardingModel) => {
 				...base,
 				stepKey: "Theme",
 				title: "Make it yours",
-				detail: "The colour around your pages. Change it whenever you like.",
+				detail: "Choose a colour for your browser. You can change it anytime.",
 				blocks: [
 					{
 						_tag: "ThemePreview" as const,

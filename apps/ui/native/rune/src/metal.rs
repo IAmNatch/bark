@@ -2,7 +2,8 @@
 //! rounded tube of metal that reflects a conic sweep of that colour turning once every six
 //! seconds. Its two glints bloom, spilling light past the band onto the tile and the sidebar.
 //! The band is an effect slot (`pseudo.rs`, the `metal` attribute) this compositor paints with
-//! its own shader. Frames without rings or material layers use Rune's default drawing path.
+//! its own shader. The first-run ribbon uses the same effect slots and clipping. Frames without
+//! effects or material layers use Rune's default drawing path.
 //!
 //! The sweep turns once in six seconds, 2° a frame at `PACE`, so the slot asks for frames at that
 //! pace (`turn`) rather than the display's: a 120 Hz window otherwise never rests while a
@@ -64,6 +65,7 @@ fn take_captures() -> Vec<(usize, CaptureCallback)> {
 }
 
 /// The slot's `El::effect` mark.
+pub const RIBBON: u32 = 0x7269626e;
 pub const RING: u32 = 0x6d65_7461;
 /// `animation: favorite-sheen 6s linear infinite`.
 const TURN: f64 = 6.;
@@ -77,7 +79,10 @@ pub const BLOOM: f32 = 6.;
 const SIZE: u64 = 112;
 const STRIDE: u64 = 256;
 
-const SHADER: &str = r"
+const SHADER: &str = concat!(
+    include_str!("welcome.wgsl"),
+    "\n",
+    r"
 struct U { rect: vec4f, clip: vec4f, fade: vec4<u32>, frame: vec4f, color: vec4f, shape: vec4f, light: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
 struct V { @builtin(position) pos: vec4f }
@@ -147,6 +152,7 @@ fn glint(t: f32) -> f32 {
 
 @fragment fn fs(v: V) -> @location(0) vec4f {
     let p = v.pos.xy + u.frame.xy;
+    if (u.light.y > 0.5) { return welcome(p); }
     let half = u.rect.zw * 0.5;
     let q = p - u.rect.xy - half;
     let radius = u.shape.x;
@@ -205,7 +211,8 @@ fn glint(t: f32) -> f32 {
     // bright, so it lightens what is under it more than it covers it.
     return vec4f(lit * a + halo * b * (1.0 - a), a + b * 0.5 * (1.0 - a));
 }
-";
+"
+);
 
 /// What the compositor made on one device.
 struct Gpu {
@@ -403,7 +410,7 @@ impl Compositor<crate::Tree> for Metal {
             };
             let mut next = 0u64;
             let mut draw_ring = |pass: &mut wgpu::RenderPass<'_>, site: &EffectSite<'_>| {
-                if site.mark != RING || next >= rings {
+                if !matches!(site.mark, RING | RIBBON) || next >= rings {
                     return;
                 }
                 let at = gpu.pipeline(device, site.format);
@@ -431,7 +438,11 @@ impl Compositor<crate::Tree> for Metal {
                         phase,
                         if site.srgb_blend { 1. } else { 0. },
                     ],
-                    [BLOOM * site.scale, 0., 0., 0.],
+                    if site.mark == RIBBON {
+                        [0., 1., site.data[0], site.data[1]]
+                    } else {
+                        [BLOOM * site.scale, 0., 0., 0.]
+                    },
                 ];
                 let bytes: Vec<u8> = words
                     .iter()
@@ -527,7 +538,7 @@ impl Metal {
                 &view,
                 clear,
                 &mut |pass, site: &EffectSite<'_>| {
-                    if site.mark != RING || next >= rings {
+                    if !matches!(site.mark, RING | RIBBON) || next >= rings {
                         return;
                     }
                     let at = gpu.pipeline(f.device, site.format);
@@ -613,7 +624,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ring_shader_is_valid_wgsl() {
+    fn the_ring_and_welcome_shader_is_valid_wgsl() {
         let source = format!("{}\n{}", super::CLIP_WGSL, super::SHADER);
         let module = wgpu::naga::front::wgsl::parse_str(&source).expect("the ring's WGSL parses");
         wgpu::naga::valid::Validator::new(

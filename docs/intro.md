@@ -1,23 +1,26 @@
 # The intro
 
-On first launch, Bark plays a sound as the dog pops up on grainy paper, opens its eye, crouches
-and hops. The ear and hind leg appear as it springs up.
-Colour floods in behind it and the window opens through its eye onto the browser. Its paper and ink are light
-or dark as the window is. A click or any key skips it, and **Help > Replay Intro** (or Replay Intro in the
-command palette) shows it again. It is drawn in the overlay view (`Intro.ts`), and `intro.json` in the
-profile directory records that it has played.
+On first launch a warm ribbon of light opens around the full Bark mark. On macOS the
+cover fills the screen until the mark fades, then the window returns to its previous size.
+Click the arrow under **A browser for you.** or press Return or Space to begin setup.
+A click or key during the animation skips directly to the first step.
 
-## The onboarding
+**Help > Welcome to Bark…** plays the entire welcome again. **Help > Replay Intro** keeps
+the shorter ink animation and its own music. Bark records first launch in the profile's
+`intro.json`.
 
-On that first launch the window does not open straight away. As Arc's did, the intro goes on into a few
-steps on the same paper: the dog steps up out of the way and each step shows under it, one thing to decide
-at a time, with Return for its main button and **Not Now** to pass it by.
+![The full Bark mark above the warm ribbon](images/welcome-mark.webp)
 
-- **Welcome to Bark**, which also asks whether to share anonymous usage (see [Usage data](privacy-and-telemetry.md)): it says
-  what is sent and what never is (including the daily anonymous count when sharing is off), in a row with
-  a tick like the Arc step's, ticked until it is pressed, and **What Bark shares**, a link in the note under
-  it, which opens the privacy policy (`barkbrowser.com/privacy`) in a Little Arc over the steps. The tick,
-  as it stands, is the answer once the user goes on from the step; nothing is sent before then.
+## Setup
+
+Each step has a primary action you can take with Return. Optional steps also have **Not Now**.
+The browser preview shows the selected theme and gives the form the full width in narrow windows.
+
+![The privacy step beside a live theme preview](images/welcome-setup.webp)
+
+- **Welcome to Bark** asks whether to [share anonymous usage](privacy-and-telemetry.md).
+  The switch is on initially. Bark applies your choice when you continue. The card explains the daily
+  count when sharing is off. **What Bark shares** opens the privacy policy in a Little Arc.
 - **Bring Arc with you**, on a computer that has Arc with something in it (macOS and Windows): its tabs
   (Favorites and every space's pinned tabs), its sign-ins (macOS) and its extensions, each to tick or leave.
   It is the import sheet's import in three ticks, and File → Import from Arc… still has every space and
@@ -29,15 +32,9 @@ at a time, with Return for its main button and **Not Now** to pass it by.
 - **Open links in Bark**, unless Bark is the default browser already: Make Bark the Default Browser,
   which macOS asks to confirm. On Windows it says first that Settings is where Bark is chosen.
 
-After the last step the dog comes back to the middle, and the window opens through its eye as it does
-after the intro alone. Nothing is asked twice: like the intro, the onboarding is marked seen as it
-starts, and every step is a thing the browser also has a menu item for. **Help > Welcome to Bark…** (or
-the command palette) shows it again; **Replay Intro** plays the intro without it.
-
-The shell says the intro has steps after it (`Overlay.Intro.onboarding`) and reads Arc and looks for
-Chrome while the dog is built, into the same `BrowserState.arcImport` and `BrowserState.chromiumImport`
-the sheets show. The shared Effect UI program owns the phases, skip behavior and step decisions.
-[Onboarding](../apps/ui/src/Onboarding.ts) reads the same browser state on both renderers.
+After setup the browser opens through the dog's eye. Bark looks for Arc and Chromium profiles
+while the intro plays. The [intro](../apps/ui/src/Intro.ts) handles timing and skipping, and
+[onboarding](../apps/ui/src/Onboarding.ts) reads the same browser state as the import sheets.
 
 ## Rune on macOS
 
@@ -45,10 +42,9 @@ the sheets show. The shared Effect UI program owns the phases, skip behavior and
 textures. [Welcome](../apps/ui/src/rune/Welcome.ts) lays out the controls and live theme preview.
 The build waits for the first cover frame. On macOS 14 and later, a Metal display link supplies
 a drawable and the target presentation time for each frame. All tracks sample that same time.
-Rune prepares the mark and bloom textures while the paper is still and rests between steps.
-The silhouette grows from just below its centre. It pivots at the paws during the hop and
-crossfades to the [full mark](../assets/brand/mark-color.svg). During the reveal only the
-dog enlarges, with its eye fixed over the opening.
+The [ribbon shader](../apps/ui/native/rune/src/welcome.wgsl) runs in one pass. The gradient
+changes only the paint of the [brand mark](../assets/brand/mark-color.svg), so the eye, ear
+and leg remain transparent. Reduce Motion holds the ribbon still and fades the mark in.
 [Core Animation](../apps/ui/native/rune/Intro.swift) opens a grainy mask through the eye over
 the live browser. Reduce Motion replaces the hop and reveal with fades.
 A serial audio queue prepares, plays and fades the startup sound off the main thread.
@@ -59,13 +55,18 @@ it also reports frame intervals from Metal presentation timestamps. Rune stops d
 clear part of the mask covers it. The compositor finishes the reveal. Rune wakes once, when the mask
 has cleared the window, to draw an empty frame, so that no cover is left under the mask when it comes off.
 
-## Electron
+## Sound and photographs
 
-The web renderer rehearses the build, opening and steps under the still cover to warm its shaders.
-It waits for even frames for up to four seconds before starting the first beat.
+The welcome uses a 7.34-second mix of [glass low smooth](https://freesound.org/people/platomica/sounds/787900/)
+by platomica (CC0), layered at three pitches. The higher note arrives as the invitation appears.
+Skipping or continuing early fades the sound over 300 ms.
 
-## Sound
+Replay Intro uses [Startup sound computer](https://freesound.org/people/xkeril/sounds/827123/)
+by xkeril (CC0). Both timelines use [the same beat definitions](../apps/ui/src/introBeats.ts).
 
-The sound is `apps/ui/public/intro.mp3`: ["Startup sound computer"](https://freesound.org/people/xkeril/sounds/827123/)
-by xkeril, from Freesound, which its author put in the public domain (CC0). The animation is timed to its
-notes: the beats (`INTRO_BEATS` in `introBeats.ts`) are defined once, and both renderers follow them.
+The gallery in `apps/ui/public/onboarding` uses five photos from Unsplash.
+The left column shows a [lagoon](https://images.unsplash.com/photo-1519451241324-20b4ea2c4220)
+and a [desert road](https://images.unsplash.com/photo-1500530855697-b586d89ba3ee).
+The right column shows [waves](https://images.unsplash.com/photo-1518837695005-2083093ee35b),
+a [pool](https://images.unsplash.com/photo-1613490493576-7fde63acd811) and a
+[beach](https://images.unsplash.com/photo-1507525428034-b723cf961d3e).

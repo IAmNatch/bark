@@ -35,6 +35,7 @@ try {
 	writeFileSync(join(app, "installed"), version)
 	for (const name of [
 		"intro.mp3",
+		"welcome.mp3",
 		"intro-specks-1.png",
 		"intro-specks-2.png",
 		"intro-specks-3.png",

@@ -70,7 +70,6 @@ fn main() {
     ] {
         println!("cargo:rerun-if-changed={file}.swift");
     }
-    println!("cargo:rerun-if-changed=body.svg");
     println!("cargo:rerun-if-changed=../../../../assets/brand/mark-color.svg");
     // The Swift half is built for the arch the Rust half is, and for the oldest macOS Bark runs on
     // (`MACOSX_DEPLOYMENT_TARGET`, as `scripts/rune.ts` sets it), not only the Mac that builds it.

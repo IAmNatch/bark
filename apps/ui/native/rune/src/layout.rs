@@ -211,7 +211,16 @@ impl Tree {
         } else if let Some(image) = &item.gradient
             && (class(cls::OB_WINDOW) || class(cls::OB_SWATCH))
         {
-            col().pixels(image.at(1.))
+            // Clip only the image. The selected swatch's outline sits outside its bounds.
+            col().child(
+                col()
+                    .absolute(0., 0.)
+                    .w_full()
+                    .h_full()
+                    .clip_rounded(number("radius").unwrap_or(0.))
+                    .pixels(image.at(1.))
+                    .inert(),
+            )
         } else if attr("select").is_some() {
             self.select(id, item, env)
         } else if class(cls::PROFILE_TRACK)

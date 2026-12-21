@@ -91,14 +91,10 @@ it.each(["onboarding", "reveal"])("clears the intro when the palette interrupts 
 	}
 })
 
-it("hangs a step under the mark by the stylesheet's own sums", () => {
-	expect(welcomeGeometry(1440, 900)).toEqual({ content: 480, lift: 196, top: 312, room: 528 })
-	// A short window lifts the mark less far, and at 560 and under it is drawn smaller too.
-	const tight = welcomeGeometry(700, 500)
-	expect(tight.lift).toBe(186)
-	expect(tight.top).toBeCloseTo(250 - 186 + (144 * 0.36) / 2 + 22)
-	expect(welcomeGeometry(700, 561).top).toBeCloseTo(280.5 - 196 + 36 + 22)
-	expect(welcomeGeometry(400, 900).content).toBe(352)
+it("keeps the form centred within its panel and gives narrow windows the full width", () => {
+	expect(welcomeGeometry(1440, 900)).toEqual({ panel: 720, logo: 56, content: 416, room: 740 })
+	expect(welcomeGeometry(800, 600).panel).toBe(414)
+	expect(welcomeGeometry(400, 500)).toEqual({ panel: 400, logo: 36, content: 352, room: 400 })
 })
 
 it("drains a row that is left behind, and presses the main button for Return on it", async () => {
@@ -142,7 +138,7 @@ it("drains a row that is left behind, and presses the main button for Return on 
 	}
 })
 
-it("sets a step's words, link, buttons and swatches as the stylesheet does", async () => {
+it("lays out the privacy link, full-width actions and theme choices", async () => {
 	const { doc, commands, patches } = documentFixture("view=overlay", onboarding)
 	const all = () => [...projected(patches).values()]
 	const classed = (name: string) => all().find((item) => item.attrs.class?.split(" ").includes(name))
@@ -152,11 +148,11 @@ it("sets a step's words, link, buttons and swatches as the stylesheet does", asy
 		doc.input({ kind: "keydown", value: "Escape", id: 0 })
 		await waitFor(() => expect(doc.find("Get Started")).toBeDefined())
 		// Each part of a step comes in after the one before. `rise` is the main window's, for a margin.
-		expect(classed("ob-title")?.attrs).toMatchObject({ stagger: "0", family: "rounded" })
+		expect(classed("ob-title")?.attrs).toMatchObject({ stagger: "0", width: "416" })
 		expect(classed("ob-detail")?.attrs.stagger).toBe("1")
 		expect(all().some((item) => item.attrs.rise !== undefined)).toBe(false)
 		// `text-wrap: balance` on the title, `pretty` on the line under it.
-		expect(textOf("ob-title")?.balance).toBe("480")
+		expect(textOf("ob-title")?.balance).toBe("416")
 		expect(textOf("ob-detail")?.pretty).toBe("wrap")
 		// The note is one paragraph, and the link among its words presses the link's own part.
 		const link = doc.find("What Bark shares")!
@@ -176,15 +172,15 @@ it("sets a step's words, link, buttons and swatches as the stylesheet does", asy
 		doc.input({ kind: "click", id: doc.find("Not Now")! })
 		// The swatches wrap as the web's flex row does, and one grows under the pointer.
 		await waitFor(() =>
-			expect(classed("ob-swatches")?.attrs).toMatchObject({ flexWrap: "1", maxWidth: "370" }),
+			expect(classed("ob-swatches")?.attrs).toMatchObject({ flexWrap: "1", width: "416" }),
 		)
-		expect(classed("ob-swatch")?.attrs.hoverScale).toBe("1.1")
+		expect(classed("ob-swatch")?.attrs.hoverScale).toBe("1.045")
 	} finally {
 		doc.dispose()
 	}
 })
 
-it("gives the picture of the browser's room to the swatches in a short window", async () => {
+it("hides the preview on narrow screens while preserving the privacy note and theme name", async () => {
 	const { doc, patches } = documentFixture("view=overlay", {
 		...onboarding,
 		chromiumImport: { _tag: "Ready", profiles: [] },
@@ -202,15 +198,17 @@ it("gives the picture of the browser's room to the swatches in a short window", 
 		doc.resize({ width: 700, height: 500 })
 		await waitFor(() => expect(shown("ob-title")?.size).toBe("24"))
 		expect(shown("ob-note")?.hidden).toBeUndefined()
+		expect(shown("ob-window")?.hidden).toBe("1")
+		expect(shown("ob-tick")?.usageSwitch).toBe("1")
 		doc.resize({ width: 1440, height: 900 })
 		doc.input({ kind: "click", id: doc.find("Get Started")! })
-		await waitFor(() => expect(shown("ob-window")).toMatchObject({ width: "272", height: "156" }))
+		await waitFor(() => expect(shown("ob-window")).toMatchObject({ left: "828", height: "720" }))
 		expect(shown("ob-window")?.hidden).toBeUndefined()
-		expect(shown("ob-swatches")?.["margin-top"]).toBe("12")
+		await waitFor(() => expect(shown("ob-swatches")?.["margin-top"]).toBe("28"))
 		doc.resize({ width: 1000, height: 720 })
-		await waitFor(() => expect(shown("ob-window")?.hidden).toBe("1"))
-		expect(shown("ob-theme-name")?.hidden).toBe("1")
-		expect(shown("ob-swatches")?.["margin-top"]).toBe("24")
+		await waitFor(() => expect(shown("ob-window")?.left).toBe("575"))
+		expect(shown("ob-theme-name")?.hidden).toBeUndefined()
+		expect(shown("ob-swatches")?.["margin-top"]).toBe("16")
 	} finally {
 		doc.dispose()
 	}
@@ -253,6 +251,36 @@ it("stays silent when the build is skipped before its first beat", async () => {
 		await waitFor(() => expect(doc.find("Get Started")).toBeDefined())
 		await vi.advanceTimersByTimeAsync(450)
 		expect(sounds(controls)).not.toContain("play")
+	} finally {
+		doc.dispose()
+		vi.useRealTimers()
+	}
+})
+
+it.each(["click", "Enter", " "])("waits at the invitation and opens setup with %s", async (input) => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+	const { doc, controls, commands } = documentFixture("view=overlay", onboarding)
+	try {
+		await waitFor(() => expect(doc.introPhase()).toBe("Covering"))
+		doc.coverDrawn()
+		await waitFor(() => expect(doc.introPhase()).toBe("Building"))
+		await vi.advanceTimersByTimeAsync(INTRO_BEATS.invitation * 1000)
+		await waitFor(() => expect(doc.introPhase()).toBe("Invitation"))
+		expect(
+			controls
+				.map((line) => JSON.parse(line))
+				.filter((c) => c.action === "introPhase")
+				.at(-1),
+		).toMatchObject({ data: "Invitation", onboarding: true })
+		await vi.advanceTimersByTimeAsync(5000)
+		expect(doc.find("Get Started")).toBeUndefined()
+		const arrow = doc.find("Continue to setup")
+		expect(arrow).toBeDefined()
+		if (input === "click") doc.input({ kind: "click", id: arrow! })
+		else doc.input({ kind: "keydown", value: input, id: 0 })
+		await waitFor(() => expect(doc.find("Get Started")).toBeDefined())
+		expect(sounds(controls)).toEqual(["play", "fade"])
+		expect(commands.some((c) => c._tag === "SetUsageSharing")).toBe(false)
 	} finally {
 		doc.dispose()
 		vi.useRealTimers()
