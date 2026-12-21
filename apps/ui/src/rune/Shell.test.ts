@@ -3,6 +3,7 @@ import {
 	backdropOf,
 	type BrowserState,
 	FolderId,
+	PageProblem,
 	ProfileId,
 	SPLIT_GAP,
 	SplitDropTarget,
@@ -388,6 +389,42 @@ it("commits profile swipes and resizes only the adjoining panes of a split", () 
 			id: split.id,
 			sizes: [0.3, expect.closeTo(0.35), expect.closeTo(0.35)],
 		})
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
+it("uses Bark’s full mark in the failed tab illustration, including in a split", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		yield* mountShell((patch) => Queue.offerUnsafe(patches, patch))
+		yield* Queue.take(patches)
+		const state = sidebar(2)
+		const problem = PageProblem.cases.LoadFailed.make({
+			code: -102,
+			description: "ERR_CONNECTION_REFUSED",
+		})
+		const tabs = [{ ...state.tabs[0]!, problem }, state.tabs[1]!]
+		const failed = withSelection({ ...state, tabs }, tabs[0]!.id)
+		const split = {
+			id: SplitId.make("s"),
+			tabs: tabs.map((tab) => tab.id),
+			sizes: [0.5, 0.5],
+			orientation: "Vertical" as const,
+		}
+		for (const compact of [false, true]) {
+			yield* shell.state({ ...failed, splits: compact ? [split] : [] })
+			const { put } = yield* Queue.take(patches)
+			const art = put.find((item) => item.attrs.class?.startsWith("page-problem-art"))!
+			expect(art.attrs.aria).toBe("hidden")
+			const layers = art.children.map((id) => put.find((item) => item.id === id)?.attrs)
+			expect(layers.map((layer) => layer?.glyph)).toEqual([
+				"icon-unplugged-sky",
+				"icon-unplugged-hills",
+				"icon-unplugged-cable",
+				"mark-full",
+			])
+			const size = compact ? "70" : "112"
+			expect(layers.at(-1)).toMatchObject({ width: size, height: size, color: "ink-accent" })
+		}
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
 
 it("stacks a vertical split's panes and resizes them along its height", () =>
