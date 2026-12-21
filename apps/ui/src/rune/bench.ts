@@ -1,4 +1,5 @@
 /** State delivery through Effect UI, the pipe and Rune's on_frame_drawn acknowledgment. */
+import { helperProcess } from "./HelperProcess.ts"
 import { encodeLine } from "./Wire.ts"
 import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -54,7 +55,7 @@ await Effect.runPromise(reorder)
 const scene = Effect.gen(function* () {
 	const shell = yield* TestShell
 	const patches = yield* Queue.unbounded<Patch>()
-	yield* mountShell((p) => Queue.offerUnsafe(patches, p), "apps/shell/dist/rune")
+	yield* mountShell((p) => Queue.offerUnsafe(patches, p), helperProcess("apps/shell/dist/rune"))
 	const state = sidebar(1000)
 	const base = {
 		...state,

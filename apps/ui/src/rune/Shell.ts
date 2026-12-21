@@ -9,11 +9,11 @@ import { ShellBridge } from "../ShellBridge.ts"
 import { runeHost, type Input, type Patch } from "./Host.ts"
 import type { Launch } from "./Widgets.ts"
 
-export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | Launch) =>
+export const mountShell = (write: (patch: Patch) => void, launchWidget?: Launch) =>
 	Effect.gen(function* () {
 		const bridge = yield* ShellBridge
 		let browser: () => BrowserState | null = () => null
-		const host = runeHost(() => browser(), write, bridge.sendNow, undefined, widgetDir)
+		const host = runeHost(() => browser(), write, bridge.sendNow, undefined, launchWidget)
 		yield* Effect.addFinalizer(() => Effect.sync(host.dispose))
 		const root = yield* Renderer.mount(App, {}, host.root).pipe(Effect.provide(host.layer))
 		browser = () => root.model()?.browser ?? null

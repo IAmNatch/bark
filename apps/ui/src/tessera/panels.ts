@@ -117,7 +117,7 @@ const SiteBoostData = Schema.Union([
 const SiteCodeEditorData = Schema.Struct({
 	host: Schema.String,
 	css: Schema.String,
-	js: Schema.String,
+	js: Schema.NullOr(Schema.String),
 	changed: Schema.Boolean,
 })
 
@@ -636,11 +636,11 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							if (
 								codeMode &&
 								cssArea !== undefined &&
-								jsArea !== undefined &&
+								(jsArea !== undefined) === (v.code.js !== null) &&
 								saveBtn !== undefined
 							) {
 								kit.prop(cssArea, "value", v.code.css)
-								kit.prop(jsArea, "value", v.code.js)
+								if (jsArea) kit.prop(jsArea, "value", v.code.js)
 								kit.attr(saveBtn, "disabled", v.code.changed ? undefined : "")
 								return
 							}
@@ -685,35 +685,36 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							kit.append(cssLabel, cssArea)
 							kit.append(editor, cssLabel)
 
-							const jsLabel = kit.el("label", { class: "boost-code-label" })
-							kit.append(jsLabel, kit.text("JavaScript"))
-							jsArea = kit.el("textarea", {
-								class: "boost-code-field",
-								spellcheck: "false",
-								autocomplete: "off",
-								placeholder: "document.title = …",
-							})
-							kit.prop(jsArea, "value", v.code.js)
-							kit.on(jsArea, {
-								input: (payload, onMessage) => {
-									const iv = decodeValue(payload)
-									return iv._tag === "Some"
-										? fire("updateJs", { value: iv.value.value }, onMessage)
-										: false
-								},
-							})
-							kit.append(jsLabel, jsArea)
-							kit.append(editor, jsLabel)
+							if (v.code.js !== null) {
+								const jsLabel = kit.el("label", { class: "boost-code-label" })
+								kit.append(jsLabel, kit.text("JavaScript"))
+								jsArea = kit.el("textarea", {
+									class: "boost-code-field",
+									spellcheck: "false",
+									autocomplete: "off",
+									placeholder: "document.title = …",
+								})
+								kit.prop(jsArea, "value", v.code.js)
+								kit.on(jsArea, {
+									input: (payload, onMessage) => {
+										const iv = decodeValue(payload)
+										return iv._tag === "Some"
+											? fire("updateJs", { value: iv.value.value }, onMessage)
+											: false
+									},
+								})
+								kit.append(jsLabel, jsArea)
+								kit.append(editor, jsLabel)
 
-							const note = kit.el("p", { class: "boost-code-note" })
-							kit.append(
-								note,
-								kit.text(
-									"The JavaScript runs in the site's own pages as they load, in every frame of the site. Saving a change to it reloads the page.",
-								),
-							)
-							kit.append(editor, note)
-
+								const note = kit.el("p", { class: "boost-code-note" })
+								kit.append(
+									note,
+									kit.text(
+										"The JavaScript runs in the site's own pages as they load, in every frame of the site. Saving a change to it reloads the page.",
+									),
+								)
+								kit.append(editor, note)
+							}
 							const buttons = kit.el("div", { class: "boost-code-buttons" })
 							const delBtn = kit.el("button", {
 								type: "button",

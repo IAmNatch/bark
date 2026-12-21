@@ -157,6 +157,11 @@ impl Item {
                 el = el.animated_changes();
             }
         }
+        // The title gives up space for Close immediately. Let the agent move across
+        // that space in either direction, including inside the tab list's growth rows.
+        if class(cls::TAB_AGENT) && !reduced {
+            return el.animated_changes().animate_layout().motion(m::TAB_AGENT);
+        }
         // A switch (`glidingSwitch`) glides its knob from end to end in 200ms, inside a sheet whose other
         // changes land at once, and not at all under Reduce Motion. A switch that arrives with its
         // section is there at once: only a flip moves.
@@ -1522,6 +1527,49 @@ mod tests {
             }
             advance(&mut rt, frames(200.) - 6);
             assert!((knob(&rt) - off - 21.).abs() < 0.3, "{} at 200ms", knob(&rt) - off);
+        }
+    }
+
+    #[test]
+    fn tab_agent_glides_as_the_close_button_takes_and_releases_room() {
+        let row = &[("class", "tab"), ("axis", "row"), ("hot", "1"), ("width", "240"), ("height", "38")];
+        let select = &[("class", "tab-select"), ("axis", "row"), ("grow", "1"), ("height", "38")];
+        let agent = &[("class", "tab-agent"), ("width", "16"), ("height", "16")];
+        let close = &[
+            ("collapse", "4"), ("reveal", "1"), ("width", "24"), ("height", "24"), ("margin-right", "6"),
+        ];
+        for reduced in [false, true] {
+            let mut rt = scene(
+                vec![
+                    item(0, &[], &[1]),
+                    item(1, row, &[2, 5]),
+                    item(2, select, &[3, 4]),
+                    item(3, &[("grow", "1")], &[]),
+                    item(4, agent, &[]),
+                    item(5, close, &[]),
+                ],
+                reduced,
+            );
+            let orb = |rt: &Runtime<Tree>| shown(rt, "4").unwrap().rect[0];
+            let rest = orb(&rt);
+            for (over, x) in [(true, 50.), (false, 300.)] {
+                rt.pointer_move(x, 15.);
+                advance(&mut rt, 1);
+                let width = shown(&rt, "5").unwrap().rect[2].round();
+                assert_eq!(width, if over { 24. } else { 0. });
+                advance(&mut rt, 4);
+                let during = orb(&rt);
+                advance(&mut rt, frames(200.) - 5);
+                let end = orb(&rt);
+                // Close takes 24 + 6 points in place of its collapsed margin of 4.
+                let expected = if over { rest - 26. } else { rest };
+                assert!((end - expected).abs() < 0.3, "from {rest} to {end}");
+                if reduced {
+                    assert_eq!(during, end);
+                } else {
+                    assert!(during > rest - 25. && during < rest - 1., "through {during} to {end}");
+                }
+            }
         }
     }
 

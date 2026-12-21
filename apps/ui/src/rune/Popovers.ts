@@ -438,6 +438,7 @@ export function popoverStyle(
 			}),
 		)
 	}
+	if (has("site-actions")) a.columns = String(n.children.length)
 	if (n.tag === "button" && !has("site-row") && inPopover(n) && a.focusRing === undefined)
 		a.focusRing = numberRow("focusRing", [2, 2], "focus")
 

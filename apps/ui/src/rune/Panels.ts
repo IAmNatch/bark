@@ -32,6 +32,8 @@ const TESSERA_THEMES: ReadonlySet<string> = new Set([
 type Size = { width: number; height: number }
 export type { SurfaceControlAction }
 export interface Surface {
+	/** Disjoint node IDs when the shell and overlay share a single canvas. */
+	rootId?: number
 	size: () => Size
 	control: (action: SurfaceControlAction, data: string) => void
 	view?: () => string | undefined

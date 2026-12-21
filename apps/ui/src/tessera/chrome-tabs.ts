@@ -486,7 +486,7 @@ const tabLabel = <N>(kit: Kit<N>, button: N) => {
 		lastIcon = src
 		if (v.driven && agent === undefined) {
 			agent = kit.el("span", {
-				class: "tab-agent",
+				class: NativeClass.tabAgent,
 				role: "img",
 				title: "An agent is acting on this tab",
 				"aria-label": "An agent is acting on this tab",
@@ -1209,7 +1209,7 @@ export const chromeTabExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							kit.append(btn, titleEl)
 							if (m.driven) {
 								const agent = kit.el("span", {
-									class: "tab-agent",
+									class: NativeClass.tabAgent,
 									role: "img",
 									title: "An agent is acting on this tab",
 									"aria-label": "An agent is acting on this tab",

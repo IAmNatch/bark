@@ -272,7 +272,7 @@ export const runeHost = (
 	write: (patch: Patch) => void,
 	send: (command: ShellCommand) => void,
 	surface?: Surface,
-	widgetDir?: string | Launch,
+	launchWidget?: Launch,
 ) => {
 	let environment = styleEnvironment(null)
 	let compute = compileStyles(environment)
@@ -281,7 +281,7 @@ export const runeHost = (
 	let syncedDerived = derivedPaletteSize()
 	/** The sidebar out over the page, last drawn (`Styles.ts`, `.sidebar.floating`). */
 	let floating: Node | undefined
-	let serial = 0
+	let serial = surface?.rootId ?? 0
 	const root = new Node(serial++, "root")
 	let ghost: Node | undefined
 	let overPage = false
@@ -572,7 +572,7 @@ export const runeHost = (
 			// A select is named for its setting and says its choice as its value, whatever its
 			// recipe draws from: the name a reader hears is this module's to give.
 			if (node.tag === "select" || node.tag === "option") Object.assign(item.attrs, node.said)
-			if (widgetDir && node.has("mod-widget") && !widgets.has(node)) widgets.set(node, undefined)
+			if (launchWidget && node.has("mod-widget") && !widgets.has(node)) widgets.set(node, undefined)
 			if (node.item && same(node.item, item)) return
 			// A surface's parts take colour and type from their parent as drawn (`panelStyle`): when what it
 			// hands down changes, they are drawn again, as a completion shown in the field's type after its
@@ -608,7 +608,7 @@ export const runeHost = (
 			whole = false
 			write({ put, drop, snapshot: true })
 		} else if (put.length || drop.length) write({ put, drop })
-		if (widgetDir && state)
+		if (launchWidget && state)
 			for (const [owner, session] of widgets) {
 				const mod = state.mods.find((m) => m.manifest.id === owner.attrs.get("data-mod"))
 				if (session) {
@@ -623,7 +623,7 @@ export const runeHost = (
 				} else if (mod?.enabled)
 					widgets.set(
 						owner,
-						attachWidget(widgetDir, owner, state, {
+						attachWidget(launchWidget, owner, state, {
 							create: (tag) => new Node(serial++, tag),
 							remove,
 							mark: (node) => dirty.add(node),
@@ -766,12 +766,16 @@ export const runeHost = (
 			prevented = true
 		}
 		const group = listeners.get("keydown")
-		const hear = (capture: boolean) =>
-			group?.forEach((captures, listener) => {
-				if (captures === capture) listener({ ...payload, defaultPrevented: prevented }, cancel)
-			})
+		// Dismissing a menu can subscribe the panel underneath it to Escape
+		// synchronously. A new listener must not receive the same keystroke.
+		const pending = group ? Array.from(group) : []
+		const hear = (capture: boolean) => {
+			for (const [listener, captures] of pending)
+				if (captures === capture && group?.has(listener))
+					listener({ ...payload, defaultPrevented: prevented }, cancel)
+		}
 		hear(true)
-		let heard = !!group?.size
+		let heard = pending.length > 0
 		for (let n: Node | undefined = target; n; n = n.parent) {
 			const handler = n.events?.handlers.keydown
 			if (!n.events || handler === undefined) continue

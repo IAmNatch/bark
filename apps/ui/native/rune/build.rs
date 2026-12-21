@@ -50,6 +50,9 @@ fn main() {
     }
     source.push_str("_=>None}}");
     std::fs::write(format!("{dir}/app_icons.rs"), source).unwrap();
+    if env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "wasm32" {
+        return;
+    }
     match env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
         "macos" => (),
         "linux" => {

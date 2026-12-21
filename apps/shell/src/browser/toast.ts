@@ -4,13 +4,14 @@
  * over the page (`fitToast` in `browser.ts`), and stays fitted while it animates away. Its state is in
  * cells, so showing and hiding it sends the UI the state.
  */
-import type { Toast, ToastKind } from "@bark/protocol"
+import { TOAST_MS, type Toast, type ToastKind } from "@bark/protocol"
 import { Effect } from "effect"
 import type { Timer } from "../timers.ts"
 import type { Cell } from "./cell.ts"
 
-/** How long a toast shows, and how long its exit has before its view goes. */
-export const TOAST_MS = 2000
+export { TOAST_MS }
+
+/** How long the exit has before the toast view goes. */
 const TOAST_EXIT_MS = 200
 
 export interface ToastOptions {

@@ -99,7 +99,7 @@ impl Tree {
             event["alt"] = json!(mods.alt);
             event["ctrl"] = json!(mods.ctrl);
         }
-        // While the sidebar is hidden, a leave says where the pointer went too (`edge-window`).
+        // Listbox hover and the sidebar edge use the pointer in window coordinates.
         if kind == "pointerenter" || kind == "pointerleave" {
             event["x"] = json!(self.pointer[0]);
             event["y"] = json!(self.pointer[1]);
@@ -144,7 +144,7 @@ pub(crate) fn unhandled_key(tree: &mut Tree, e: &rune::KeyEvent, tx: &mut rune::
     if let Some(name) = fields::document_key(e) {
         // A shortcut names the key as printed on it, as a page's key code does: Shift+Ctrl+2 is
         // ⇧⌘2 (Ctrl standing for ⌘ here), not the ⇧⌘@ the layout types.
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
         {
             let base = e.mods.shift.then(|| tx.key_base()).flatten().map(String::from);
             let key = base.as_deref().unwrap_or(name);
@@ -152,7 +152,7 @@ pub(crate) fn unhandled_key(tree: &mut Tree, e: &rune::KeyEvent, tx: &mut rune::
                 return true;
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
         let _ = tx;
         tree.key(0, name, e.mods);
     }

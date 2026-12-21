@@ -7,6 +7,9 @@
 	"type": "module",
 	"exports": {
 		"./package.json": "./package.json",
+		"./boosts": "./src/boosts.ts",
+		"./floating-sidebar": "./src/floating-sidebar.ts",
+		"./layout": "./src/layout.ts",
 		"./profiles": "./src/profiles.ts",
 		"./saved": "./src/saved.ts"
 	},

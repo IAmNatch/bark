@@ -121,7 +121,7 @@ export {
 } from "./chromium.ts"
 export { Channel } from "./channels.ts"
 export { MenuEntry, MenuId, OpenMenu } from "./menu.ts"
-export { Toast, ToastKind, ScreenshotResult } from "./toast.ts"
+export { Toast, ToastKind, ScreenshotResult, TOAST_MS } from "./toast.ts"
 export {
 	actionOnKeys,
 	boundShortcuts,
@@ -355,6 +355,7 @@ export {
 	SignInPrompt,
 	Site,
 	SiteDarkMode,
+	nextSiteDarkMode,
 	SITE_PERMISSIONS,
 	SitePermission,
 	SitePermissions,

@@ -57,7 +57,7 @@ export function runeDocument(
 	write: (line: string) => void,
 	send: (...message: Outgoing) => void,
 	observe?: (patch: Patch) => void,
-	widgetDir?: string | Launch,
+	launchWidget?: Launch,
 	pictures?: PictureStream,
 	// BOUNDARY: whatever the document died with.
 	failed?: (view: string, error: unknown) => void,
@@ -157,7 +157,7 @@ export function runeDocument(
 		patch,
 		bridge.sendNow,
 		{ size: () => size, control, view: () => currentView },
-		widgetDir,
+		launchWidget,
 	)
 	/**
 	 * The document's own scope, closed as it is disposed: its mount runs in it, one at a time, and a new

@@ -15,11 +15,10 @@ import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 // The profile's name at the top of its pane, not its button in the bottom bar.
 const header = Locator.inside(Locator.attr("class", "profile-pane active"), button("Personal"))
-// A click folds Pinned once no second click has made it a double-click.
+// Check the first published update without waiting out the double-click interval.
 const clickHeader = (app: { readonly click: (at: typeof header) => Effect.Effect<void, unknown> }) =>
 	Effect.gen(function* () {
 		yield* app.click(header)
-		yield* TestClock.adjust("500 millis")
 		yield* publish
 	})
 const collapsedOf = (browser: {
@@ -75,21 +74,19 @@ it("opens the name and icon editor from a double-click on the profile's name", (
 		}),
 	))
 
-it("renames on a double-click without folding Pinned on the way", () =>
+it("folds and reopens a large Pinned section on consecutive updates", () =>
 	withBrowserPlay(({ app }, browser) =>
 		Effect.gen(function* () {
-			// A double-click is two clicks, then the double-click: neither click folds Pinned.
-			browser.openTab("https://docs.example/", true, "Pinned")
+			for (let i = 0; i < 67; i++) browser.openTab(`https://pin-${i}.example/`, false, "Pinned")
 			yield* publish
-			yield* app.click(header)
-			yield* publish
-			expect(collapsedOf(browser)).toBe(false)
-			yield* app.click(header)
-			yield* app.fire(header, "dblclick", { x: 40, y: 90 })
-			yield* TestClock.adjust("1 second")
-			yield* publish
-			expect(browser.state().overlay?._tag).toBe("EditProfile")
-			expect(collapsedOf(browser)).toBe(false)
+			const last = button("pin-66.example")
+			yield* app.expect(last).toExist()
+			yield* clickHeader(app)
+			yield* app.expect(header).toHaveAttribute("aria-expanded", "false")
+			yield* app.expect(last).toBeAbsent()
+			yield* clickHeader(app)
+			yield* app.expect(header).toHaveAttribute("aria-expanded", "true")
+			yield* app.expect(last).toExist()
 		}),
 	))
 
@@ -256,24 +253,26 @@ it("keeps the open pinned tab's split whole under a collapsed name", () =>
 		}),
 	))
 
-it("renames on a slow double-click, the second click 350 ms after the first, without folding Pinned", () =>
-	withBrowserPlay(({ app }, browser) =>
-		Effect.gen(function* () {
-			browser.openTab("https://docs.example/", true, "Pinned")
-			yield* publish
-			// Rune pairs clicks up to half a second apart, as macOS does.
-			yield* app.click(header)
-			yield* TestClock.adjust("350 millis")
-			yield* publish
-			expect(collapsedOf(browser)).toBe(false)
-			yield* app.click(header)
-			yield* app.fire(header, "dblclick", { x: 40, y: 90 })
-			yield* TestClock.adjust("1 second")
-			yield* publish
-			expect(browser.state().overlay?._tag).toBe("EditProfile")
-			expect(collapsedOf(browser)).toBe(false)
-		}),
-	))
+for (const collapsed of [false, true]) {
+	it(`restores the ${collapsed ? "collapsed" : "expanded"} section when double-clicking to rename`, () =>
+		withBrowserPlay(({ app }, browser) =>
+			Effect.gen(function* () {
+				browser.openTab("https://docs.example/", true, "Pinned")
+				if (collapsed)
+					browser.run({ _tag: "TogglePinnedCollapsed", id: browser.state().profiles[0]!.id })
+				yield* publish
+				// Rune sends both clicks before dblclick, even when they are several frames apart.
+				yield* clickHeader(app)
+				expect(collapsedOf(browser)).toBe(!collapsed)
+				yield* TestClock.adjust("350 millis")
+				yield* app.click(header)
+				yield* app.fire(header, "dblclick", { x: 40, y: 90 })
+				yield* publish
+				expect(browser.state().overlay?._tag).toBe("EditProfile")
+				expect(collapsedOf(browser)).toBe(collapsed)
+			}),
+		))
+}
 
 it("folds nothing under the editor on a triple-click", () =>
 	withBrowserPlay(({ app }, browser) =>
@@ -287,24 +286,6 @@ it("folds nothing under the editor on a triple-click", () =>
 			yield* TestClock.adjust("1 second")
 			yield* publish
 			expect(browser.state().overlay?._tag).toBe("EditProfile")
-			expect(collapsedOf(browser)).toBe(false)
-		}),
-	))
-
-it("lets go of clicks for a half-second after the last one, not the first", () =>
-	withBrowserPlay(({ app }, browser) =>
-		Effect.gen(function* () {
-			browser.openTab("https://docs.example/", true, "Pinned")
-			yield* publish
-			// Two clicks with no double-click between them (the host paired neither), then a third
-			// 400 ms after the second: still within its half-second, so it is let go too.
-			yield* app.click(header)
-			yield* TestClock.adjust("400 millis")
-			yield* app.click(header)
-			yield* TestClock.adjust("400 millis")
-			yield* app.click(header)
-			yield* TestClock.adjust("2 seconds")
-			yield* publish
 			expect(collapsedOf(browser)).toBe(false)
 		}),
 	))

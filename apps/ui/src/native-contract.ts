@@ -93,6 +93,7 @@ export const NativeClass = {
 	splitPanes: "split-panes",
 	splitPart: "split-part",
 	tab: "tab",
+	tabAgent: "tab-agent",
 	tabGroupHeader: "tab-group-header",
 	tabScroll: "tab-scroll",
 	tabSelect: "tab-select",
