@@ -161,17 +161,21 @@ pub(super) fn frame(rt: &rune::Runtime<Tree>) {
     }
 }
 
-fn document(id: i32) -> Document {
-    let parent = bark_desktop::container();
-    bark_desktop::register(id.into(), parent);
-    let mut spec = AppSpec::new("Bark", (1., 1.), Tree::default, |tree, cx| {
-        // Child surfaces are opaque even without a compositing window manager.
-        let root = view(tree, cx);
-        match (tree.tint("sheet"), tree.tint("sheet-end")) {
-            (Some(start), Some(end)) => root.gradient(start, end),
-            _ => root,
-        }
-    });
+fn shaped(role: Option<&str>) -> bool {
+    cfg!(target_os = "linux") && matches!(role, Some("overlay" | "littleMenu" | "littlePrompt"))
+}
+
+fn document_spec(overlay: bool) -> AppSpec<Tree> {
+    let mut spec = AppSpec::new("Bark", (1., 1.), Tree::default, view);
+    if !overlay {
+        spec.view = |tree, cx| {
+            let root = view(tree, cx);
+            match (tree.tint("sheet"), tree.tint("sheet-end")) {
+                (Some(start), Some(end)) => root.gradient(start, end),
+                _ => root,
+            }
+        };
+    }
     spec.families = FAMILIES;
     spec.on_key = Some(unhandled_key);
     spec.poll = Some(|tree, now, tx| {
@@ -191,7 +195,17 @@ fn document(id: i32) -> Document {
         tree.images = Some(ImageCache::new(wake));
         tree.grain = Some(backdrop::grain());
     });
+    spec
+}
+
+fn document(id: i32, role: Option<&str>) -> Document {
+    let parent = bark_desktop::container();
+    bark_desktop::register(id.into(), parent);
+    let overlay = shaped(role);
+    let spec = document_spec(overlay);
     let mut cover = false;
+    #[cfg(target_os = "linux")]
+    let mut shape = Vec::new();
     let app = App::new(spec)
         .args(Vec::new())
         .init(move || Tree {
@@ -206,6 +220,14 @@ fn document(id: i32) -> Document {
             }
         })
         .on_frame_drawn(move |rt| {
+            #[cfg(target_os = "linux")]
+            if overlay {
+                let boxes = desktop_overlay::shape(rt);
+                if shape != boxes {
+                    bark_desktop::shape_overlay(parent, &boxes);
+                    shape = boxes;
+                }
+            }
             let shown = rt
                 .state
                 .intro
@@ -217,6 +239,16 @@ fn document(id: i32) -> Document {
             cover = shown;
         });
     let handle = app.handle();
+    #[cfg(target_os = "linux")]
+    if overlay {
+        let app = handle.clone();
+        bark_desktop::overlay(parent, move |x, y, secondary| {
+            app.update_if(move |tree, _| {
+                desktop_overlay::outside_press(tree, x, y, secondary);
+                false
+            });
+        });
+    }
     let spec = WindowSpec::from_app(format!("surface-{id}"), app)
         .options(WindowOptions {
             borderless: true,
@@ -294,7 +326,8 @@ pub(super) fn command(line: &std::ffi::CStr, tx: &mut rune::Tx) {
             }
         }
         "surface" => DOCUMENTS.with_borrow_mut(|docs| {
-            docs.entry(id).or_insert_with(|| document(id));
+            docs.entry(id)
+                .or_insert_with(|| document(id, cmd["role"].as_str()));
         }),
         "dispose" => DOCUMENTS.with_borrow_mut(|docs| {
             if let Some(doc) = docs.remove(&id) {
@@ -375,5 +408,78 @@ pub(super) fn command(line: &std::ffi::CStr, tx: &mut rune::Tx) {
 pub(super) fn activate_main() {
     if let Some(id) = MAIN.get() {
         bark_desktop::activate(id.into())
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    fn overlay(patch: Value, scale: f32) -> Runtime<Tree> {
+        let mut tree = Tree {
+            surface: 1,
+            ..Tree::default()
+        };
+        tree.apply(serde_json::from_value(patch).unwrap());
+        let spec = document_spec(shaped(Some("overlay")));
+        let mut rt = Runtime::new(tree, spec.view, (320., 240.), Env::new(false, scale));
+        rt.frame(1. / 60.);
+        rt
+    }
+
+    #[test]
+    fn a_menu_over_a_sheet_leaves_the_browser_visible_and_dismisses_first() {
+        let backdrop = |id, fill| {
+            json!({"id":id,"tag":"div","children":[],"attrs":{
+                "absolute":"1","width":"100%","height":"100%","events":"pointerdown","fill":fill
+            }})
+        };
+        let panel = |id, left, children: &[i32]| {
+            json!({"id":id,"tag":"div","children":children,"attrs":{
+                "absolute":"1","left":left,"top":"40","width":"100","height":"80",
+                "fill":"#ffffff","radius":"10","shadow":"site"
+            }})
+        };
+        let patch = json!({"put":[
+            {"id":0,"tag":"root","children":[1,2,3,4],"attrs":{
+                "class":"overlay","sheet":"#ffffff","sheet-end":"#eeeeee"
+            }},
+            backdrop(1, "#00000066"), panel(2, "20", &[]),
+            backdrop(3, "#00000000"), panel(4, "160", &[5]), backdrop(5, "#00000000")
+        ],"drop":[]});
+        let rt = overlay(patch, 2.);
+        let boxes = desktop_overlay::shape(&rt);
+        let covered = |px, py| {
+            boxes
+                .iter()
+                .any(|&[x, y, w, h]| x <= px && px < x + w && y <= py && py < y + h)
+        };
+        assert!(covered(100, 160) && covered(400, 160));
+        assert!(!covered(280, 160) && !covered(600, 400));
+        assert!(
+            !covered(40, 80),
+            "the rounded corner should reveal the page"
+        );
+        desktop_overlay::outside_press(&rt.state, 600., 400., false);
+        assert_eq!(*rt.state.sent.borrow(), ["pointerdown 3"]);
+    }
+
+    #[test]
+    fn a_press_outside_an_open_select_closes_just_its_list() {
+        let patch = json!({"put":[
+            {"id":0,"tag":"root","attrs":{},"children":[1,2]},
+            {"id":1,"tag":"div","children":[],"attrs":{
+                "absolute":"1","width":"100%","height":"100%","events":"pointerdown"
+            }},
+            {"id":2,"tag":"select","children":[3],"attrs":{
+                "select":"12 20 6","expanded":"1","width":"100","height":"24"
+            }},
+            {"id":3,"tag":"option","children":[],"attrs":{"option":"1","height":"24"}}
+        ],"drop":[]});
+        let rt = overlay(patch, 1.);
+        desktop_overlay::outside_press(&rt.state, 300., 200., false);
+        assert_eq!(*rt.state.values.borrow(), ["keydown 2 Escape"]);
+        assert!(rt.state.sent.borrow().is_empty());
     }
 }

@@ -9,6 +9,7 @@ use rune::{
     Cursor, Cx, El, GrowthSpec, Key, Live, Phase, Pixels, ScrollSpec, TextStyle, col, row, text,
 };
 use serde_json::json;
+use std::cell::RefCell;
 
 // The web renderer sets `system-ui` with `-webkit-font-smoothing: antialiased`. Draw the same
 // face without the smoothing dilation, keeping Inter where the system font is missing.
@@ -72,17 +73,20 @@ impl Tree {
                 .get("ink-text")
                 .map_or("#222222", String::as_str)
         };
-        let target = if self.dragging && item.drop_value().is_some() {
+        let track = |targets: &RefCell<Vec<(Id, crate::Rect)>>| {
             let bounds = self
                 .anchors
                 .get(&id)
                 .cloned()
                 .unwrap_or_else(|| Live::new([0.; 4]));
-            self.targets.borrow_mut().push((id, bounds.clone()));
-            Some(bounds)
-        } else {
-            None
+            targets.borrow_mut().push((id, bounds.clone()));
+            bounds
         };
+        let target = (self.dragging && item.drop_value().is_some()).then(|| track(&self.targets));
+        #[cfg(target_os = "linux")]
+        let target = target.or_else(|| {
+            (self.surface != 0 && fields::backdrop(item)).then(|| track(&self.backdrops))
+        });
         if class(cls::INTRO)
             && let Some(scene) = &self.intro
         {
@@ -767,12 +771,7 @@ impl Tree {
         }
         if handles("contextmenu") {
             el = el.on_secondary_press(move |s: &mut Tree, p, tx| {
-                #[cfg(test)]
-                s.sent.borrow_mut().push(format!("contextmenu {id}"));
-                write_line(&format!(
-                    "event {}",
-                    json!({"surface":s.surface,"id":id,"kind":"contextmenu","x":p.x,"y":p.y})
-                ));
+                s.context_menu(id, p.x, p.y);
                 tx.live_only()
             })
         }
@@ -1200,10 +1199,10 @@ pub(crate) fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
     if let Some((_, line)) = caret {
         tree.caret.set(line);
     }
-    tree.caret_of.set(fields::Caret {
-        field: caret.map(|(id, _)| id),
-        scale: cx.env().scale,
-    });
+    tree.caret_of.set(caret.map(|(id, _)| id));
+    tree.scale.set(cx.env().scale);
+    #[cfg(target_os = "linux")]
+    tree.backdrops.borrow_mut().clear();
     #[cfg(feature = "settings-player")]
     tree.settings.borrow_mut().sample(tree, cx);
     tree.targets.borrow_mut().clear();

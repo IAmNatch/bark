@@ -184,6 +184,7 @@ it("draws a Little Arc's permission prompt as the main window's card, centred at
 		doc.resize({ width: 960, height: 700 })
 		await waitFor(() => expect(doc.find("prompt-popover")).toBeDefined())
 		const drawn = (name: string) => projected(patches).get(doc.find(name)!)!.attrs
+		expect(drawn("prompt-layer")).toMatchObject({ width: "100%", height: "100%" })
 		expect(drawn("prompt-popover")).toMatchObject({
 			width: "320",
 			left: String((960 - 320) / 2),

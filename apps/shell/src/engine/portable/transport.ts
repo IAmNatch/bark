@@ -55,7 +55,7 @@ const extensionPackage: Schema.Codec<ExtensionPackage> = Schema.Struct({
 	path: Schema.String,
 })
 const pageMenuContext: Schema.Codec<PageMenuContext> = Schema.Literals(["page", "link", "selection", "image"])
-const uiRole: Schema.Codec<UiRole> = Schema.Literals([
+export const uiRole: Schema.Codec<UiRole> = Schema.Literals([
 	"main",
 	"overlay",
 	"little",
