@@ -56,9 +56,13 @@ pub mod cls {
     pub const OB_BAR: &str = "ob-bar";
     pub const OB_BUTTON: &str = "ob-button";
     pub const OB_DOTS: &str = "ob-dots";
+    pub const OB_INVITATION: &str = "ob-invitation";
     pub const OB_LAYER: &str = "ob-layer";
+    pub const OB_LOGO: &str = "ob-logo";
+    pub const OB_NEXT: &str = "ob-next";
     pub const OB_PART: &str = "ob-part";
     pub const OB_PART_USAGE: &str = "ob-part-usage";
+    pub const OB_PRIVACY: &str = "ob-privacy";
     pub const OB_STEP: &str = "ob-step";
     pub const OB_SWATCH: &str = "ob-swatch";
     pub const OB_WINDOW: &str = "ob-window";

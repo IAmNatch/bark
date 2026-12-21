@@ -7,3 +7,6 @@ colours with `+` and `−`, and pick a theme below. Edits to a preset save a cop
 Arc's `StorableSidebar.json` (where it is, see [Importing from Arc](importing.md)) and adds each Arc space's theme, named after the
 space; without Arc on the computer, pick that file copied from another one. Themes are saved to `themes.json` in
 the profile.
+
+Ten presets follow the system appearance. Honey, Poppy, Lilac and Mint stay light. Lagoon, Midnight,
+Orchid and Ember stay dark. You can switch any of them to Auto in the theme editor.

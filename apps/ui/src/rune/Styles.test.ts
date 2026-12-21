@@ -189,7 +189,9 @@ it("paints the shell's own roles, elevations and exact type beside the portable 
 			for (const role of ["scrim", "sheet", "sheet-end", "tile", "tile-hover", "well", "well-hover"])
 				expect(paint[role]).toMatch(/^#[0-9a-f]{8}$/)
 			// `--key` is a dark wash on a light theme and a white one on a dark theme.
-			expect(paint["ink-key"]).toMatch(scheme === "Light" ? /12$/ : /^#ffffff1a$/)
+			expect(paint["ink-key"]).toMatch(
+				backdropOf(theme, scheme).scheme === "Light" ? /12$/ : /^#ffffff1a$/,
+			)
 		}
 })
 

@@ -209,9 +209,17 @@ impl Tree {
         } else if attr("line").is_some() {
             self.line(item, env)
         } else if let Some(image) = &item.gradient
-            && (class(cls::OB_WINDOW) || class(cls::OB_SWATCH))
+            && class(cls::OB_WINDOW)
         {
-            col().pixels(image.at(1.))
+            col().child(
+                col()
+                    .absolute(0., 0.)
+                    .w_full()
+                    .h_full()
+                    .clip_rounded(number("radius").unwrap_or(0.))
+                    .pixels(image.at(1.))
+                    .inert(),
+            )
         } else if attr("select").is_some() {
             self.select(id, item, env)
         } else if class(cls::PROFILE_TRACK)

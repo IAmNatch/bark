@@ -2,11 +2,10 @@ import { UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
 
 /**
- * `Starting` until the shell first says whether the intro plays. `Covering` while only the cover shows:
- * at launch while the window comes up, and before any onboarding while its steps are rehearsed unseen. `Building` while the dog is put together, `Built` once it is and the
- * shell was asked to close the overlay, and `Opening` while the window opens through it, whether the build
- * finished or was cut short. A first launch goes from `Building` to `Onboarding` instead, for as long as
- * its steps take, and then to `Returning` while the dog comes back to the middle to be opened through.
+ * Covering waits for Rune's first frame. Building runs the welcome or the shorter replay.
+ * A completed welcome waits at Invitation. A skip goes directly to Onboarding.
+ * Returning brings the mark back to the middle before Opening reveals the browser.
+ * Replay goes straight from Built to Opening.
  */
 export const IntroPhase = Schema.Literals([
 	"Starting",
@@ -14,6 +13,7 @@ export const IntroPhase = Schema.Literals([
 	"Covering",
 	"Building",
 	"Built",
+	"Invitation",
 	"Onboarding",
 	"Returning",
 	"Opening",
