@@ -41,6 +41,11 @@ public func pressKeys(_ keys: NSEvent.ModifierFlags) -> Object {
   ]
 }
 
+/// A renderer surface may have the keyboard without editing text.
+public protocol TextEditingSurface: NSView {
+  var hasField: Bool { get }
+}
+
 public protocol FileDragView: NSView {
   func pressTaken(at point: NSPoint)
 }

@@ -35,6 +35,7 @@ export interface PinnedFoldersOptions {
 	/** The profile on screen. */
 	readonly profile: () => Profile
 	readonly profiles: ReadonlyArray<Profile>
+	readonly trackMove: (owner: Profile, ids: ReadonlyArray<TabId>, run: () => void) => void
 	readonly tabs: ReadonlyMap<TabId, OpenTab>
 	readonly placeOf: (id: TabId) => { readonly zone: TabZone } | undefined
 	readonly splitWith: (id: TabId) => Split | undefined
@@ -107,7 +108,7 @@ export const makePinnedFolders = (options: PinnedFoldersOptions) => {
 			if (folder !== null && findFolder(target.pinnedTree, folder) === undefined) return
 			return options.moveAcross(chosen, target, (moved) => pinInto(target, moved, folder, index), true)
 		}
-		pinInto(owner, chosen, folder, index)
+		options.trackMove(owner, chosen, () => pinInto(owner, chosen, folder, index))
 	}
 
 	/** Starts editing the folder's name in the sidebar, which takes the keyboard for it. */
@@ -210,6 +211,7 @@ export const makePinnedFolders = (options: PinnedFoldersOptions) => {
 		renaming: renaming.get,
 		ownerOf,
 		moveTab,
+		pinInto,
 		renameLater,
 		create,
 		/** A new empty folder at the top of the profile on screen's Pinned tabs. */

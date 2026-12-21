@@ -259,7 +259,13 @@ private final class DesktopHost {
       emit("Keys", id, ["key": binding])
       return true
     }
-    guard pageHasKeys(event.window) else { return run(binding, window: id) }
+    guard pageHasKeys(event.window) else {
+      // Keep Undo on the responder chain for Rune fields and native text editors.
+      if binding == "⌘Z", let target = event.window?.firstResponder,
+        (target as? TextEditingSurface)?.hasField ?? (target is NSTextInputClient)
+      { return false }
+      return run(binding, window: id)
+    }
     if systemKeys.contains(binding) { return NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false }
     guard let keys = shortcuts[id], keys.all.contains(binding) else { return false }
     if keys.pageFirst.contains(binding) { return false }
@@ -283,6 +289,8 @@ private final class DesktopHost {
     guard let id = id(of: event.window), let binding = binding(event), !recording.contains(id),
       let keys = shortcuts[id], keys.all.contains(binding)
     else { return AppMenu.shared.editKey(event) }
+    // A page can leave the key to its engine's native Undo command.
+    if binding == "⌘Z" && AppMenu.shared.editKey(event) { return true }
     if keys.useBoth.contains(binding) { offered[id] = nil }
     return run(binding, window: id)
   }

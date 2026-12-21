@@ -53,6 +53,7 @@ export interface ShortcutsOptions {
 	/** The Little Arcs' and the mods' windows. */
 	readonly littleWindows: () => Iterable<HostWindow>
 	readonly modWindows: () => Iterable<HostWindow>
+	readonly undoSidebar?: () => void
 	/** ⌘1 to ⌘9: the tab at that place, the last for ⌘9. */
 	readonly selectTabAt: (index: number) => void
 	/** ⌃1 to ⌃9: the profile at that place. */
@@ -152,6 +153,7 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 			if (splitKeysBound)
 				for (let n = 1; n <= MAX_SPLIT_TABS; n++)
 					bind("⌃⇧" + n, "PreferBark", () => options.focusPaneAt(n - 1))
+			if (options.undoSidebar) bind("⌘Z", "PreferWebsites", options.undoSidebar)
 			bind("⌃⌥⌘N", "PreferBark", options.openInLittleArc)
 		}
 		for (const { id, keys: key, priority } of boundShortcuts(bindings.get())) {

@@ -472,6 +472,9 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		const first = browser.state().tabs[0]?.id === id
 		shortcut(first ? "1" : "9", first ? 18 : 25)
 		yield* until(() => browser.activeTabId() === id && browser.state().tabs.length === 2)
+		browser.move(second, "Pinned", 0)
+		const secondZone = () => browser.state().tabs.find((tab) => tab.id === second)?.zone
+		yield* until(() => secondZone() === "Pinned")
 		shortcut("f", 3)
 		yield* until(() => browser.state().overlay?._tag === "Find")
 		// The find bar covers a corner of the page: a reader has its field, and still the rest.
@@ -481,7 +484,12 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			if (!now.shell.some((part) => part.role === "AXButton") || now.pages.length === 0)
 				throw new Error("The find bar hid the window from a reader")
 		})
+		typeKey("z", 6, "⌘")
+		yield* ask({ op: "testKeysHandled", id: windowId })
+		if (secondZone() !== "Pinned") return yield* Effect.die("Undo in Find moved a sidebar tab")
 		yield* dismiss()
+		shortcut("z", 6)
+		yield* until(() => secondZone() === "Today", "Undo to return the pinned tab to Today")
 		shortcut("s", 1)
 		yield* until(() => !browser.state().sidebarVisible)
 		// Reversed while it slides: once a frame of the slide has drawn, or at once with reduced motion.

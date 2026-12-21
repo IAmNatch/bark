@@ -17,6 +17,7 @@ export interface PressedChoice {
 }
 
 interface MovementOptions {
+	readonly trackMove: (owner: Profile, ids: ReadonlyArray<TabId>, run: () => void) => void
 	readonly tabs: ReadonlyMap<TabId, OpenTab>
 	readonly profiles: ReadonlyArray<Profile>
 	readonly current: () => Profile
@@ -64,6 +65,7 @@ export const makeTabMovement = ({
 	confirm,
 	clearRename,
 	rememberPress,
+	trackMove,
 	addTab,
 	openTab,
 	select,
@@ -179,7 +181,7 @@ export const makeTabMovement = ({
 				},
 				true,
 			)
-		moveWithin(owner, moving, zone, index)
+		trackMove(owner, moving, () => moveWithin(owner, moving, zone, index))
 	}
 
 	const endShared = (open: OpenTab, closeIt: (id: TabId) => void) => {

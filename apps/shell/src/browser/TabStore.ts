@@ -4,7 +4,7 @@
  * tab persistence, and profile-switching orchestration.
  */
 import { shownIdsOf } from "@bark/browser-state"
-import { findFolder, parentOf, tabsOf as pinnedTabsOf } from "@bark/browser-state/pinned"
+import { findFolder, tabsOf as pinnedTabsOf } from "@bark/browser-state/pinned"
 import { placeInZone } from "@bark/browser-state/tabs"
 import type { EngineName, Page, PageId, View } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
@@ -45,6 +45,7 @@ import { BrowserRuntime } from "./BrowserRuntime.ts"
 import { makeGroups } from "./groups.ts"
 import { makePinnedFolders } from "./pinned-folders.ts"
 import { ProfileRegistry } from "./ProfileRegistry.ts"
+import { leftPlace, type LeftPlace, makeSidebarUndo } from "./sidebar-undo.ts"
 import { makeSidebar } from "./sidebar.ts"
 import { makeSplitView } from "./split-view.ts"
 import { makeSwitcher } from "./switcher.ts"
@@ -54,13 +55,6 @@ import { WindowChrome } from "./WindowChrome.ts"
 
 const SNAPSHOT_DEADLINE_MS = 1_000
 const leavesPageFocused = Overlay.isAnyOf(["PermissionPrompt", "EnginePrompt", "SplitDrop"])
-
-interface LeftPlace {
-	readonly zone: TabZone
-	readonly index: number
-	readonly folder: FolderId | null
-	readonly inFolder: number
-}
 
 interface OpenedBehind {
 	readonly id: TabId
@@ -147,6 +141,10 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 		const { profiles, current, saveProfiles, showProfile } = profileRegistry
 
 		const tabs = new Map<TabId, OpenTab>()
+		const sidebarUndo = desktop.platform === "darwin" ? makeSidebarUndo(tabs) : undefined
+		const trackMove =
+			sidebarUndo?.trackMove ??
+			((_owner: Profile, _ids: ReadonlyArray<TabId>, run: () => void) => run())
 		const tabOfContents = new Map<PageId, TabId>()
 		const sessionTabs = new Set<TabId>()
 		const departing = new Set<TabId>()
@@ -406,6 +404,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 
 		/** Pinned tabs' folders (`browser/pinned-folders.ts`). */
 		const pinnedFolders = makePinnedFolders({
+			trackMove,
 			cell,
 			profile: current,
 			profiles,
@@ -678,14 +677,16 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			return open.id
 		}
 
-		const reopenClosedTab = () => {
+		const reopen = (focus: boolean) => {
 			const cur = current()
 			const closed = cur.closed.at(-1)
 			if (closed === undefined) return
 			const open = addTab(cur, closed.zone, closed)
 			open.history = closed.history
 			cur.dispatch({ _tag: "Reopen", id: open.id })
-			select(open.id)
+			sidebarUndo?.reopened(cur, closed, open.id)
+			if (focus || cur.activeTabId === null) select(open.id)
+			else publish()
 		}
 
 		const selectShown = (id: TabId) =>
@@ -800,7 +801,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			)
 		}
 
-		const close = (id: TabId, reopenable: boolean) => {
+		const close = (id: TabId, reopenable: boolean, batch?: number) => {
 			if (tearingDown()) return
 			const open = tabs.get(id)
 			if (open === undefined) return
@@ -810,22 +811,19 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			const owner = open.profile
 			const place = open.shared ? { zone: "Today" as const, index: 0 } : placeInZone(owner.order, id)
 			const wasActive = owner.activeTabId === id
-			owner.dispatch({
-				_tag: "Close",
-				id,
-				keep: false,
-				closed:
-					reopenable && place !== undefined
-						? {
-								...place,
-								url: urlOf(open),
-								title: titleOf(open),
-								favicon: open.favicon,
-								history: historyOf(open),
-								pin: open.shared ? null : open.pin,
-							}
-						: undefined,
-			})
+			const closed =
+				reopenable && place !== undefined
+					? {
+							...place,
+							url: urlOf(open),
+							title: titleOf(open),
+							favicon: open.favicon,
+							history: historyOf(open),
+							pin: open.shared ? null : open.pin,
+						}
+					: undefined
+			if (closed) sidebarUndo?.closed(closed, id, batch)
+			owner.dispatch({ _tag: "Close", id, keep: false, closed })
 			tabs.delete(id)
 			sessionTabs.delete(id)
 			groups.forget(id)
@@ -852,8 +850,10 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 		}
 
 		const closeAll = (ids: ReadonlyArray<TabId>, reopenable: boolean) => {
+			const batch = sidebarUndo?.batch()
 			const shown = ids.filter((id) => tabs.get(id)?.profile.activeTabId === id)
-			for (const id of [...ids.filter((id) => !shown.includes(id)), ...shown]) close(id, reopenable)
+			for (const id of [...ids.filter((id) => !shown.includes(id)), ...shown])
+				close(id, reopenable, batch)
 		}
 
 		const {
@@ -869,6 +869,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			openSharedFavorite,
 			onDispatchOrderChanged,
 		} = makeTabMovement({
+			trackMove,
 			tabs,
 			profiles,
 			current,
@@ -966,6 +967,25 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			if (next !== undefined) selectShown(next)
 		}
 
+		const undoSidebar = () => {
+			const owner = current()
+			sidebarUndo?.undo(
+				owner,
+				() => reopen(false),
+				({ id, zone, index, folder, inFolder, name, pin }) => {
+					const open = tabs.get(id)
+					if (!open) return
+					if (placeOf(id)?.zone === "Today" && zone !== "Today") {
+						open.name = name
+						open.pin = pin
+					}
+					if (zone === "Pinned" && (folder === null || findFolder(owner.pinnedTree, folder)))
+						pinnedFolders.pinInto(owner, [id], folder, inFolder)
+					else moveWithin(owner, [id], zone, index)
+				},
+			)
+		}
+
 		const toggleActiveZone = (zone: TabZone) => {
 			const cur = current()
 			const placed = cur.activeTabId === null ? undefined : placeOf(cur.activeTabId)
@@ -975,19 +995,8 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			const target = placed.zone === zone ? "Today" : zone
 			const back = leftPlaces.get(placed.id)
 			const lead = splitWith(placed.id)?.tabs[0] ?? placed.id
-			const left = placeInZone(owner.order, lead)
-			if (left !== undefined) {
-				const folder = left.zone === "Pinned" ? (parentOf(owner.pinnedTree, lead) ?? null) : null
-				const siblings =
-					folder === null
-						? owner.pinnedTree
-						: (findFolder(owner.pinnedTree, folder)?.children ?? [])
-				const inFolder = Math.max(
-					0,
-					siblings.findIndex((node) => node.id === lead),
-				)
-				leftPlaces.set(placed.id, { ...left, folder, inFolder })
-			}
+			const left = leftPlace(owner, lead)
+			if (left) leftPlaces.set(placed.id, left)
 			if (back?.zone !== target) return move(placed.id, target, Infinity)
 			if (
 				target === "Pinned" &&
@@ -1065,7 +1074,8 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			openTab,
 			openLink,
 			addSleepingTab,
-			reopenClosedTab,
+			reopenClosedTab: () => reopen(true),
+			undoSidebar: sidebarUndo && undoSidebar,
 			moveAcross,
 			move,
 			moveWithin,
