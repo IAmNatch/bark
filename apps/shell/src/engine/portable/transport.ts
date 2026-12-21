@@ -641,13 +641,15 @@ export const Event = Schema.TaggedUnion({
 	 * A download started, and waits to hear where it goes (`downloadTo`) or that it is not wanted
 	 * (`downloadCancel`); nothing of it arrives before. Its `id` is its own, apart from the pages' and
 	 * windows'. `profile` is whose store it is in, and `page` the page it came from: none for one the shell
-	 * started. `total` is its size in bytes, where the server said.
+	 * started. `total` is its size in bytes, where the server said. `original` is the address it was asked
+	 * for, when a redirect brought it from there to `url`.
 	 */
 	Download: {
 		id,
 		profile: Schema.String,
 		page: Schema.optional(Schema.Int),
 		url: Schema.String,
+		original: Schema.optional(Schema.String),
 		name: Schema.String,
 		total: Schema.optional(Schema.Finite),
 	},

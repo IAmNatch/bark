@@ -69,6 +69,8 @@ export const memoryEngine = () => {
 	const startDownload = (start: {
 		readonly profile: string
 		readonly url: string
+		/** Where it was asked for, when a redirect brought it to `url`. */
+		readonly original?: string
 		readonly page?: number
 		readonly name?: string
 		readonly content?: string
@@ -90,6 +92,7 @@ export const memoryEngine = () => {
 			profile: start.profile,
 			page: start.page,
 			url: start.url,
+			original: start.original,
 			name: start.name ?? (URL.parse(start.url)?.pathname.split("/").at(-1) || "download"),
 			total: content.length,
 		})

@@ -668,6 +668,8 @@ export interface Download {
 	/** The page it came from; none for one the session started. */
 	readonly page: Page | undefined
 	readonly url: string
+	/** The address it was asked for: `url`, unless a redirect took it there. */
+	readonly originalUrl: string
 	readonly suggestedName: string
 	readonly events: Stream.Stream<DownloadEvent>
 	readonly saveTo: (path: string) => void
@@ -722,6 +724,8 @@ interface ExtensionHandlers {
 	readonly createWindow: (urls: ReadonlyArray<string>, engine?: EngineName) => void
 	/** Whether to install an extension, asked before the Web Store's button or Settings installs one. */
 	readonly approveInstall: (request: ExtensionInstallRequest) => Effect.Effect<boolean>
+	/** The Web Store's "Add to Chrome" button asked for the extension `id` in a page of the session. */
+	readonly requestInstall: (id: string) => void
 }
 
 /** An extension about to be installed, which the person is shown first. */

@@ -1292,6 +1292,11 @@ wrap_download_handler! {
             if !shell {
                 fields["page"] = page.into();
             }
+            // Where it was asked for, when a redirect took it elsewhere: the Web Store's installer asks the
+            // store's update service, which sends it on to a file of Google's (`webStoreInstallOf`).
+            if !original.is_empty() && original != url {
+                fields["original"] = original.into();
+            }
             if item.total_bytes() > 0 {
                 fields["total"] = item.total_bytes().into();
             }
