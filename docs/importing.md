@@ -44,16 +44,15 @@ over what is ticked, in this order:
   profile has archived is kept as its own (`importable` in `apps/shell/src/archive.ts`). The sheet counts
   the archived tabs that would land that way if every space came over. The Archive is read again when the
   import starts.
-- Arc's split views come over as splits ([Split View](split-view.md)), in Pinned where Arc pinned them
-  and in the folder they were in: their tabs in Arc's pane order, at the widths Arc kept for them
-  (`itemWidthFactors`; Arc keeps only the first pane's on a split never resized, and the others share
-  what it leaves; even widths when what it kept can't be read), none under a tenth of the width
-  (`splitSizes` in `apps/shell/src/arc.ts`). Bark's splits sit side by side, so a split Arc stacked top to
-  bottom comes over side by side, and one with more than four panes keeps its first four, the rest pinned
-  after it. A page open in two panes of one split comes twice, as Arc shows it. A pane already in the
-  profile stays where it is and the rest make the split; a split left with one tab is that tab, and one Arc
-  kept with none is left out. Which pane had the focus in Arc is not kept: the import does not change the
-  tab on screen.
+- Arc's split views keep their pane order and direction in [Split View](split-view.md). A stacked
+  split (`layoutOrientation` set to `vertical`) stays stacked. A missing or unknown direction opens
+  side by side. Pinned splits stay in their folders. Bark reads pane sizes from `itemWidthFactors`.
+  If Arc saved only the first pane’s share, the others divide the remaining space evenly. Unreadable
+  sizes give equal shares, and each pane gets at least a tenth of the space. The first four panes
+  stay together and any further tabs follow the split. A page open in two panes of one split
+  comes twice. A pane already in the profile stays where it is. The remaining panes form a split,
+  a lone tab comes over on its own, and an empty split is skipped. Importing leaves the tab on
+  screen in place, regardless of which pane had focus in Arc.
 - A pinned tab comes over when it is a web page, a `file:` page or an extension's page
   (`keepsImportedAddress` in `apps/shell/src/arc.ts`), read as the URL parser reads it. Every other address
   stays behind: what went with Arc (a `blob:` or `filesystem:` address, Arc's own `arc:` pages, which open as

@@ -5,7 +5,7 @@ import { expect, it } from "vitest"
 import { ARC_SPLITS, ARC_TODAY, arcFrom } from "../../shell/src/engine/trial/arc-fixture.ts"
 import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 
-it("imports Arc's pinned split views as splits at Arc's widths, and its file and extension pages", () =>
+it("preserves the orientation and sizes of Arc's pinned splits, and its file and extension pages", () =>
 	withBrowserPlay(
 		({ app, play }, browser) =>
 			Effect.gen(function* () {
@@ -16,7 +16,8 @@ it("imports Arc's pinned split views as splits at Arc's widths, and its file and
 				const state = browser.state()
 				const urlOf = (id: string) => state.tabs.find((tab) => tab.id === id)?.url
 				expect(
-					state.splits.map(({ tabs, sizes }) => ({
+					state.splits.map(({ tabs, sizes, orientation }) => ({
+						orientation,
 						urls: tabs.map(urlOf),
 						sizes: sizes.map((size) => Number(size.toFixed(4))),
 					})),
@@ -24,6 +25,7 @@ it("imports Arc's pinned split views as splits at Arc's widths, and its file and
 					{
 						urls: ["https://example.com/docs", "https://example.com/tracker"],
 						sizes: [0.3835, 0.6165],
+						orientation: "Horizontal",
 					},
 					{
 						urls: [
@@ -32,6 +34,7 @@ it("imports Arc's pinned split views as splits at Arc's widths, and its file and
 							"https://example.com/chat",
 						],
 						sizes: [0.5, 0.25, 0.25],
+						orientation: "Vertical",
 					},
 				])
 				const pinned = state.tabs.filter((tab) => tab.zone === "Pinned").map((tab) => tab.url)

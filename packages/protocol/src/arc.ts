@@ -7,6 +7,7 @@
  * signed in, and its Web Store extensions are installed again in each.
  */
 import { Schema } from "effect"
+import { SplitOrientation } from "./split.ts"
 
 /** A folder in Arc's sidebar, which a pinned tab sits in. */
 export const ArcFolder = Schema.Struct({
@@ -19,10 +20,11 @@ export type ArcFolder = typeof ArcFolder.Type
 /**
  * A tab's place in one of Arc's split views (`splitView` in Arc's file), which comes over as a Bark split:
  * the split's Arc id, shared by its panes, which follow one another in Arc's pane order, and this pane's
- * share of the width, or `null` where Arc kept none (it keeps only the first's on a split never resized).
+ * share of the split, or `null` where Arc kept none (it keeps only the first's on a split never resized).
  */
 export const ArcSplitPane = Schema.Struct({
 	id: Schema.String,
+	orientation: SplitOrientation,
 	share: Schema.NullOr(Schema.Finite),
 })
 export type ArcSplitPane = typeof ArcSplitPane.Type

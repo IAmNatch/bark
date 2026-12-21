@@ -397,11 +397,27 @@ describe("Arc's split views", () => {
 		expect(
 			pinned.map(({ url, split, folders }) => [url, split, folders.map(({ name }) => name)]),
 		).toEqual([
-			["https://example.com/docs", { id: "work-split", share: 0.3835 }, []],
-			["https://example.com/tracker", { id: "work-split", share: 0.6165 }, []],
-			["https://example.com/board", { id: "work-vsplit", share: 0.5 }, ["Projects"]],
-			["https://example.com/specs", { id: "work-vsplit", share: null }, ["Projects"]],
-			["https://example.com/chat", { id: "work-vsplit", share: null }, ["Projects"]],
+			["https://example.com/docs", { id: "work-split", orientation: "Horizontal", share: 0.3835 }, []],
+			[
+				"https://example.com/tracker",
+				{ id: "work-split", orientation: "Horizontal", share: 0.6165 },
+				[],
+			],
+			[
+				"https://example.com/board",
+				{ id: "work-vsplit", orientation: "Vertical", share: 0.5 },
+				["Projects"],
+			],
+			[
+				"https://example.com/specs",
+				{ id: "work-vsplit", orientation: "Vertical", share: null },
+				["Projects"],
+			],
+			[
+				"https://example.com/chat",
+				{ id: "work-vsplit", orientation: "Vertical", share: null },
+				["Projects"],
+			],
 			["https://example.com/alone", undefined, []],
 			["file:///Users/fixture/notes.html", undefined, []],
 			["chrome-extension://abcdefghijklmnopabcdefghijklmnop/options.html", undefined, []],
@@ -433,7 +449,7 @@ describe("Arc's split views", () => {
 			title: url,
 			favicon: null,
 			folders: [],
-			split: { id: "split", share: null },
+			split: { id: "split", orientation: "Horizontal" as const, share: null },
 		})
 		const plan = importPlan(
 			{
@@ -483,14 +499,24 @@ describe("Arc's split views", () => {
 				url,
 				split,
 			])
-		expect(panes({ splitView: { itemWidthFactors: null, focusItemID: null } })).toEqual([
-			["https://a.example", { id: "group", share: null }],
-			["https://b.example", { id: "group", share: null }],
+		expect(panes({ splitView: { layoutOrientation: "vertical" } })).toEqual([
+			["https://a.example", { id: "group", orientation: "Vertical", share: null }],
+			["https://b.example", { id: "group", orientation: "Vertical", share: null }],
 		])
-		for (const splitView of [{ itemWidthFactors: {} }, { itemWidthFactors: "0.5" }, "kept oddly"])
+		expect(panes({ splitView: { itemWidthFactors: null, focusItemID: null } })).toEqual([
+			["https://a.example", { id: "group", orientation: "Horizontal", share: null }],
+			["https://b.example", { id: "group", orientation: "Horizontal", share: null }],
+		])
+		for (const splitView of [
+			{ layoutOrientation: "diagonal" },
+			{ layoutOrientation: 1 },
+			{ itemWidthFactors: {} },
+			{ itemWidthFactors: "0.5" },
+			"kept oddly",
+		])
 			expect(panes({ splitView })).toEqual([
-				["https://a.example", { id: "group", share: null }],
-				["https://b.example", { id: "group", share: null }],
+				["https://a.example", { id: "group", orientation: "Horizontal", share: null }],
+				["https://b.example", { id: "group", orientation: "Horizontal", share: null }],
 			])
 		expect(panes({ tabGroup: {} })).toEqual([
 			["https://a.example", undefined],
