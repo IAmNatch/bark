@@ -263,10 +263,12 @@ it("edits colours within bounds, pages the themes and closes the theme editor af
 			expect(shell.sent[0]).toMatchObject({ _tag: "EditTheme", backdrop: { intensity: 0.5 } })
 			expect(shell.sent[0]).toHaveProperty("backdrop.colors.length", 2)
 
-			// Ten presets, the custom theme and the import make two pages of eight; Sunset is on the second.
+			// The custom theme and import follow the presets on the last page.
 			yield* play.expect(button("More themes")).toHaveAttribute("disabled")
 			yield* play.click(button("Import from Arc"))
 			expect(shell.sent[1]).toEqual({ _tag: "RunAction", id: "ImportArcThemes" })
+			yield* play.click(button("Previous themes"))
+			yield* play.expect(button("Mint")).toExist()
 			yield* play.click(button("Previous themes"))
 			yield* play.expect(button("Previous themes")).toHaveAttribute("disabled")
 			yield* play.expect(button("Import from Arc")).toBeAbsent()

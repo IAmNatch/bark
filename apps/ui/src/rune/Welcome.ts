@@ -1,6 +1,13 @@
-import { backdropOf, type BrowserState } from "@bark/protocol"
+import {
+	type Backdrop,
+	backdropOf,
+	type BrowserState,
+	DEFAULT_THEME_ID,
+	hexOfHsl,
+	hslOfHex,
+} from "@bark/protocol"
 import { INTRO_BEATS } from "../introBeats.ts"
-import { shownTheme } from "../theme.ts"
+import { shownTheme, themeTokens } from "../theme.ts"
 import type { Node } from "./Host.ts"
 import { backdropPaint, themePaint } from "./Styles.ts"
 
@@ -41,18 +48,45 @@ const over = (base: string, top: string, a: number) =>
 		)
 		.join("")
 
-/** The paper's ink and its veils, in each scheme. */
-const paints = (dark: boolean) => {
-	const ink = dark ? "#fbf7f2" : "#1c1c1e"
+/** Use the same readable stops as the browser and lift their hue into the illuminated ribbon. */
+const ribbonColor = (color: string) => {
+	const hsl = hslOfHex(color)
+	return hexOfHsl({ ...hsl, s: Math.min(0.88, hsl.s * 1.35), l: 0.61 })
+}
+
+const paints = (backdrop: Backdrop, original: boolean) => {
+	const { colors, light, text, accent } = themeTokens(backdrop)
+	const dark = !light
+	const base = dark ? "#161413" : "#f6eee4"
+	const start = colors[0] ?? base
+	const end = colors.at(-1) ?? start
+	const neutral = dark ? "#101014" : "#fffcfa"
+	const ink = original ? (dark ? "#fbf7f2" : "#1c1c1e") : hexOfHsl(text)
+	const action = original ? ink : over(ink, hexOfHsl(accent), 0.36)
 	return {
 		ink,
-		paper: dark ? "#161413" : "#f6eee4",
+		dark,
+		action,
+		paper: original ? base : over(neutral, start, dark ? 0.66 : 0.46),
+		paperEnd: original ? base : over(neutral, end, dark ? 0.82 : 0.61),
+		ribbon: original ? undefined : ([ribbonColor(start), ribbonColor(end)] as const),
 		muted: alpha(ink, 0.76),
 		veil: alpha(ink, 0.08),
 		veilStrong: alpha(ink, 0.13),
 		card: dark ? "#ffffff17" : "#ffffffb3",
 		cardEdge: dark ? "#ffffff1f" : "#1c1c1e17",
 	}
+}
+
+// All parts in a commit share one palette, including the contrast calculation.
+const palettes = new WeakMap<Backdrop, ReturnType<typeof paints>>()
+const paletteFor = (state: BrowserState | null) => {
+	const { theme, backdrop } = shownTheme(state)
+	const cached = palettes.get(backdrop)
+	if (cached) return cached
+	const palette = paints(backdrop, theme.id === DEFAULT_THEME_ID)
+	palettes.set(backdrop, palette)
+	return palette
 }
 
 /** What each kind of row is coloured by, `--ob-from` and `--ob-to`. */
@@ -113,6 +147,11 @@ export function welcomeStyle(
 			(phase === "Opening" && n.item?.attrs.hidden)
 		)
 			a.hidden = "1"
+		if (phase === "Onboarding" || phase === "Returning") {
+			const { ribbon, ink } = paletteFor(state)
+			a.markInk = ink
+			if (ribbon) [a.ribbonStart, a.ribbonEnd] = ribbon
+		}
 		Object.assign(a, beats, {
 			phase,
 			width: String(Math.round(w)),
@@ -123,9 +162,9 @@ export function welcomeStyle(
 	}
 	const kind = n.style?.classes.find((c) => c === "ob" || c.startsWith("ob-"))
 	if (!kind && !parent?.item?.attrs.welcome) return false
-	const dark = parent?.has("dark") || parent?.item?.attrs.welcome === "dark"
+	const { dark, ink, action, paper, paperEnd, muted, veil, veilStrong, card, cardEdge } = paletteFor(state)
 	a.welcome = dark ? "dark" : "1"
-	const { ink, paper, muted, veil, veilStrong, card, cardEdge } = paints(Boolean(dark))
+
 	const short = h <= SHORT
 	const tight = h <= TIGHT
 	const set = (attrs: Record<string, string | number>) => {
@@ -136,7 +175,7 @@ export function welcomeStyle(
 	const box = (size: number, radius: number) => set({ width: size, height: size, radius })
 	const edge = (color: string, width = 0.5) => set({ ring: color, ringWidth: width })
 	const pressed = () => n.attrs.get("aria-pressed") === "true" || n.attrs.get("aria-checked") === "true"
-	// Nothing here takes the window's theme: every colour is the paper's ink or a veil of it.
+	// Nested labels inherit the selected theme’s ink.
 	a.color = ink
 
 	const step = parent?.has("ob-step") ? parent : undefined
@@ -185,6 +224,7 @@ export function welcomeStyle(
 			width: panel,
 			height: h,
 			fill: paper,
+			fillEnd: paperEnd,
 			align: "center",
 			justify: "center",
 		})
@@ -385,26 +425,39 @@ export function welcomeStyle(
 	}
 
 	if (kind === "ob-theme-name") type(14, 600, muted)
-	const swatchGap = tight ? 4 : 6
-	if (kind === "ob-swatches") {
-		set({ axis: "row", align: "center", justify: "center", gap: swatchGap, flexWrap: 1, width: content })
-	}
-	if (kind === "ob-swatch") {
-		const theme = state?.themes.find((t) => t.id === n.attrs.get("data-theme"))
-		if (state && theme) Object.assign(a, backdropPaint(backdropOf(theme, state.appearance)))
-		const columns = parent?.children.length === 10 ? 5 : 6
+	if (kind === "ob-swatches" || kind === "ob-swatch") {
+		const swatchGap = tight ? 4 : 6
+		const columns = 6
+		const rows = 3
 		// Each target includes the selection ring and its gutter.
 		const width = Math.floor((content - (columns - 1) * swatchGap) / columns)
-		set({
-			width,
-			height: Math.min(tight ? 44 : 60, Math.round(width * 0.82)),
-			radius: tight ? 12 : 14,
-			corners: "round",
-			swatchEdge: dark ? "#ffffff2b" : "#1c1c1e20",
-		})
-		// `.ob-swatch:hover`.
-		a.hoverScale = "1.03"
-		if (pressed()) a.picked = ink
+		const height = Math.min(tight ? 44 : 60, Math.round(width * 0.82))
+		if (kind === "ob-swatches") {
+			set({
+				axis: "row",
+				align: "center",
+				justify: "center",
+				gap: swatchGap,
+				flexWrap: 1,
+				width: content,
+			})
+			// Imported spaces and saved colours can extend the grid beyond its three preset rows.
+			if (n.children.length > columns * rows)
+				set({ scroll: 1, shrink: 1, maxHeight: rows * height + (rows - 1) * swatchGap })
+		} else {
+			const theme = state?.themes.find((t) => t.id === n.attrs.get("data-theme"))
+			if (state && theme) Object.assign(a, backdropPaint(backdropOf(theme, state.appearance)))
+			set({
+				width,
+				height,
+				radius: tight ? 12 : 14,
+				corners: "round",
+				swatchEdge: dark ? "#ffffff2b" : "#1c1c1e20",
+			})
+			// `.ob-swatch:hover`.
+			a.hoverScale = "1.03"
+			if (pressed()) a.picked = action
+		}
 	}
 	if (kind === "ob-footer") set({ align: "center", justify: "center", gap: 4, width: content })
 	if (kind === "ob-aside") {
@@ -425,7 +478,7 @@ export function welcomeStyle(
 		type(14, 600, primary ? paper : muted)
 		// A tint over the button, as `.ob-button:hover` deepens its veil and the main one pales. Pressing
 		// it adds none: it only makes it smaller (`.ob-button:active`).
-		set({ fill: primary ? ink : "#00000000", hover: primary ? alpha(paper, 0.12) : alpha(ink, 0.055) })
+		set({ fill: primary ? action : "#00000000", hover: primary ? alpha(paper, 0.12) : alpha(ink, 0.055) })
 		a.label = n.children[0]?.label() ?? n.label()
 		if (primary) {
 			a.numeric = "tabular"
@@ -453,7 +506,7 @@ export function welcomeStyle(
 		set({ fill: alpha(ink, 0.22), slide: has("after") ? 12 : 0 })
 	}
 	if (kind === "ob-dot-here") {
-		set({ absolute: 1, left: 0, top: 0, width: 18, height: 6, radius: 3, fill: ink })
+		set({ absolute: 1, left: 0, top: 0, width: 18, height: 6, radius: 3, fill: action })
 		a.slide = String(Number(parent?.item?.attrs.index ?? 0) * 12)
 	}
 	if (has("icon")) {

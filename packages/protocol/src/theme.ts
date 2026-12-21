@@ -96,11 +96,11 @@ export const DEFAULT_THEME = preset(
 
 export const DEFAULT_THEME_ID = DEFAULT_THEME.id
 
-/**
- * Bark's own themes, always there and never edited in place: editing one saves a copy. Each is adaptive,
- * so it suits the system's light and dark mode alike, and each keeps its colours close on the wheel:
- * pale and quiet when light, deep and low in saturation when dark.
- */
+const fixed = (colors: ReadonlyArray<ThemeColor>, scheme: Scheme, grain = 0.18) =>
+	ThemeLook.cases.Fixed.make({ backdrop: backdrop(colors, scheme, 1, grain) })
+
+/** Editing a preset saves a copy. Keep the original adaptive themes and their profile order.
+ * The fixed gradients let a space keep its light or dark appearance across system changes. */
 export const PRESET_THEMES: ReadonlyArray<Theme> = [
 	DEFAULT_THEME,
 	preset(
@@ -166,6 +166,14 @@ export const PRESET_THEMES: ReadonlyArray<Theme> = [
 			backdrop(["#113a35", "#15234a", "#2a1a45"], "Dark", 1, 0.2),
 		),
 	),
+	preset("honey", "Honey", fixed(["#fff1a8", "#ffcf82", "#ffb290"], "Light")),
+	preset("poppy", "Poppy", fixed(["#ffcca8", "#ffabb7", "#eda4d9"], "Light")),
+	preset("lilac", "Lilac", fixed(["#c2bcff", "#f6c2ee", "#ffdcad"], "Light")),
+	preset("mint", "Mint", fixed(["#d5ffc0", "#82e6c6", "#80caef"], "Light")),
+	preset("lagoon", "Lagoon", fixed(["#105450", "#0b3049", "#171931"], "Dark")),
+	preset("midnight", "Midnight", fixed(["#34417c", "#212053", "#0b1024"], "Dark")),
+	preset("orchid", "Orchid", fixed(["#472483", "#762863", "#34102c"], "Dark")),
+	preset("ember", "Ember", fixed(["#7a311b", "#511931", "#25111f"], "Dark", 0.26)),
 ]
 
 /**

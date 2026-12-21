@@ -41,6 +41,15 @@ fn welcome(pixel: vec2f) -> vec4f {
     let radius = length(p);
     light *= mix(1., smoothstep(.052, .38, radius), smoothstep(.21, 1.22, t));
     light += vec3f(.18, .067, .035) * glow(radius*4.) * glow((t-1.82)*.83);
+    // Keep the settled curve in place as the picker changes the two ends of the light.
+    if (u.shape.x > 0.) {
+        let start = unpack4x8unorm(u32(u.shape.x)).zyx;
+        let end = unpack4x8unorm(u32(u.shape.y)).zyx;
+        let tint = mix(start, end, smoothstep(.06, .48, x));
+        let intensity = max(light.r, max(light.g, light.b));
+        light = mix(tint, vec3f(1.), smoothstep(.57, .88, light.g) * .68) * intensity
+            + tint * .045;
+    }
     let rgb = ink + light * (.10 + .90*smoothstep(0., 1.35, t));
     let grain = fract(52.982 * fract(dot(pixel, vec2f(.06711056, .00583715))));
     let srgb = rgb + (grain - .5) * (.009 + .027 * min(1., light.r));

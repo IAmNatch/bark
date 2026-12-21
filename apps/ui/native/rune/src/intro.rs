@@ -125,14 +125,15 @@ fn fields(dark: bool) -> (Pixels, Pixels) {
 
 struct Art {
     dark: bool,
+    mark_ink: String,
     bloom: Pixels,
     wave: Pixels,
     dog: Pixels,
 }
 impl Art {
-    fn new(cache: Option<&ImageCache>, dark: bool) -> Self {
+    fn new(cache: Option<&ImageCache>, dark: bool, mark_ink: &str) -> Self {
         let dog = cache.map_or_else(Pixels::new, |c| {
-            c.svg(DOG.replace("#1C1C1E", ink(dark)).into_bytes(), 180., 2.)
+            c.svg(DOG.replace("#1C1C1E", mark_ink).into_bytes(), 180., 2.)
                 .pixels()
                 .clone()
         });
@@ -141,6 +142,7 @@ impl Art {
         let (bloom, wave) = FIELDS[dark as usize].get_or_init(|| fields(dark)).clone();
         Self {
             dark,
+            mark_ink: mark_ink.to_owned(),
             bloom,
             wave,
             dog,
@@ -195,7 +197,7 @@ impl Scene {
             step_delay: 0.,
             step_duration: 0.,
             leaving: false,
-            art: Art::new(cache, item.class(cls::DARK)),
+            art: Art::new(cache, item.class(cls::DARK), ink(item.class(cls::DARK))),
             ticking: true,
             ready: false,
             reduced: false,
@@ -228,8 +230,10 @@ impl Scene {
                     self.leaving = false;
                 }
             }
-            if self.art.dark != item.class(cls::DARK) {
-                self.art = Art::new(cache, !self.art.dark);
+            let dark = item.class(cls::DARK);
+            let mark_ink = item.attrs.get("markInk").map_or(ink(dark), String::as_str);
+            if self.art.dark != dark || self.art.mark_ink != mark_ink {
+                self.art = Art::new(cache, dark, mark_ink);
             }
         }
         if item.class(cls::OB_STEP) {
@@ -686,13 +690,26 @@ impl Scene {
             } else {
                 t.min(self.build_duration)
             };
+            // RGB24 is exactly representable in a float. Zero selects the original launch palette.
+            let stop = |key: &str| {
+                item.attrs
+                    .get(key)
+                    .and_then(|v| v.strip_prefix('#'))
+                    .and_then(|v| u32::from_str_radix(v, 16).ok())
+                    .unwrap_or_default() as f32
+            };
             page = page.fill(hex("#0a090b").unwrap()).child(
                 col()
                     .absolute(0., 0.)
                     .w(w)
                     .h(h)
                     .effect(super::metal::RIBBON)
-                    .effect_data([time, self.build_duration, 0., 0.])
+                    .effect_data([
+                        time,
+                        self.build_duration,
+                        stop("ribbonStart"),
+                        stop("ribbonEnd"),
+                    ])
                     .inert(),
             );
             if building {

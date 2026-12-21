@@ -27,8 +27,8 @@ The browser preview shows the selected theme and gives the form the full width i
   extension to choose from later. The import carries on behind the steps after it, and behind the browser.
 - **Bring your bookmarks**, on a computer with Chrome or its kind: the profile to bring, when there are a
   few, and its bookmarks and history, each to tick or leave, as the sheet has them.
-- **Make it yours**: the themes, with the browser drawn in small in the one picked. The paper turns dark
-  under a dark theme, as the window it opens onto will be.
+- **Make it yours** lets you try themes in place. The panel, buttons, mark, light behind the preview
+  and browser chrome change together. The same choice carries through to your browser.
 - **Open links in Bark**, unless Bark is the default browser already: Make Bark the Default Browser,
   which macOS asks to confirm. On Windows it says first that Settings is where Bark is chosen.
 

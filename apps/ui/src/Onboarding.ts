@@ -27,6 +27,7 @@ import {
 	type ChromiumSelection,
 	BrowserState,
 	PRIVACY_URL,
+	pickableThemes,
 	ShellCommand,
 	ThemeId,
 } from "@bark/protocol"
@@ -362,6 +363,32 @@ const tilesOf = (items: ReadonlyArray<ArcItem>, limit: number) => {
 		})),
 		more: items.length - shown.length,
 	}
+}
+
+// Group the gradients in colour order without changing the order used to assign profile defaults.
+const themeOrder: ReadonlyArray<string> = [
+	"bark",
+	"honey",
+	"poppy",
+	"lilac",
+	"mint",
+	"ocean",
+	"paper",
+	"sunset",
+	"rose",
+	"dusk",
+	"sky",
+	"moss",
+	"graphite",
+	"ember",
+	"orchid",
+	"midnight",
+	"lagoon",
+	"aurora",
+]
+const themeRank = (id: string) => {
+	const index = themeOrder.indexOf(id)
+	return index < 0 ? themeOrder.length : index
 }
 
 const viewProps = (model: OnboardingModel) => {
@@ -739,11 +766,13 @@ const viewProps = (model: OnboardingModel) => {
 					{
 						_tag: "ThemePreview" as const,
 						themeName: theme.name,
-						swatches: browser.themes.map((each) => ({
-							id: each.id,
-							name: each.name,
-							selected: each.id === browser.themeId,
-						})),
+						swatches: pickableThemes(browser.themes)
+							.toSorted((a, b) => themeRank(a.id) - themeRank(b.id))
+							.map((each) => ({
+								id: each.id,
+								name: each.name,
+								selected: each.id === browser.themeId,
+							})),
 					},
 				],
 				footer: footer(false),

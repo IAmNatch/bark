@@ -432,12 +432,21 @@ impl Compositor<crate::Tree> for Metal {
                         site.size[1] as f32,
                     ],
                     [channel(24), channel(16), channel(8), channel(0)],
-                    [
-                        site.data[1] * site.scale,
-                        site.data[2] * site.scale,
-                        phase,
-                        if site.srgb_blend { 1. } else { 0. },
-                    ],
+                    if site.mark == RIBBON {
+                        [
+                            site.data[2],
+                            site.data[3],
+                            0.,
+                            if site.srgb_blend { 1. } else { 0. },
+                        ]
+                    } else {
+                        [
+                            site.data[1] * site.scale,
+                            site.data[2] * site.scale,
+                            phase,
+                            if site.srgb_blend { 1. } else { 0. },
+                        ]
+                    },
                     if site.mark == RIBBON {
                         [0., 1., site.data[0], site.data[1]]
                     } else {

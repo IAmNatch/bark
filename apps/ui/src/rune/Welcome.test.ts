@@ -175,8 +175,8 @@ it("lays out the privacy link, full-width actions and theme choices", async () =
 			expect(classed("ob-swatches")?.attrs).toMatchObject({ flexWrap: "1", width: "416" }),
 		)
 		expect(classed("ob-swatch")?.attrs).toMatchObject({
-			width: "78",
-			height: "60",
+			width: "64",
+			height: "52",
 			radius: "14",
 			corners: "round",
 			hoverScale: "1.03",
@@ -189,7 +189,53 @@ it("lays out the privacy link, full-width actions and theme choices", async () =
 		const choices = all().filter((item) => item.attrs.class === "ob-swatch")
 		expect(choices.filter((item) => item.attrs.picked)).toHaveLength(1)
 		for (const choice of choices)
-			expect(choice.attrs).toMatchObject({ width: "70", height: "44", radius: "12" })
+			expect(choice.attrs).toMatchObject({ width: "57", height: "44", radius: "12" })
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("recolours setup in place without replaying the entrance when picking a theme", async () => {
+	const initial = { ...onboarding, chromiumImport: { _tag: "Ready" as const, profiles: [] } }
+	const { doc, patches, commands, state } = documentFixture("view=overlay", initial)
+	const find = (name: string) =>
+		[...projected(patches).values()].find((item) => item.attrs.class?.split(" ").includes(name))!
+	const colors = () => ({
+		paper: find("ob-layer").attrs.fill,
+		action: find("primary").attrs.fill,
+		chrome: find("ob-window").attrs.fill,
+		ribbon: find("intro").attrs.ribbonStart,
+		mark: find("intro").attrs.markInk,
+	})
+	try {
+		await waitFor(() => expect(doc.introPhase()).toBe("Covering"))
+		doc.input({ kind: "keydown", value: "Escape", id: 0 })
+		await waitFor(() => expect(doc.find("Get Started")).toBeDefined())
+		doc.input({ kind: "click", id: doc.find("Get Started")! })
+		await waitFor(() => expect(doc.find("Mint")).toBeDefined())
+		const step = find("ob-step").id
+		const label = find("ob-theme-name").children[0]!
+		const original = colors()
+		let previous = original
+		for (const name of ["Mint", "Poppy", "Midnight", "Bark"]) {
+			const theme = initial.themes.find((t) => t.name === name)!
+			const id = doc.find(name)!
+			doc.input({ kind: "click", id })
+			await waitFor(() => expect(commands).toContainEqual({ _tag: "SelectTheme", id: theme.id }))
+			state({ ...initial, themeId: theme.id })
+			await waitFor(() => expect(projected(patches).get(id)?.attrs.picked).toBeDefined())
+			expect(find("ob-step").id).toBe(step)
+			const items = projected(patches)
+			expect(items.get(label)?.text).toBe(name)
+			const selected = [...items.values()].filter((i) => i.attrs.picked)
+			expect(selected.map((i) => i.id)).toEqual([id])
+			expect(find("ob-window").attrs.scheme).toEqual(name === "Midnight" ? "dark" : "light")
+			const next = colors()
+			for (const key of Object.keys(next) as Array<keyof typeof next>)
+				expect(next[key], key).not.toEqual(previous[key])
+			previous = next
+		}
+		expect(colors()).toEqual(original)
 	} finally {
 		doc.dispose()
 	}

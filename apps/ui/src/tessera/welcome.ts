@@ -4,7 +4,7 @@
  * contract while `Onboarding.ts` is `barkScreen`.
  */
 import { UI } from "@mapletechlabs/tessera/ui"
-import { Schema } from "effect"
+import { Equal, Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { NativeClass } from "../native-contract.ts"
 import type { Drawn } from "./overlays.ts"
@@ -126,7 +126,7 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 				kit.append(node, kit.el("div", { class: NativeClass.obWindow, "aria-hidden": "true" }))
 				let obBox: typeof node | undefined
 				let stepNode: typeof node | undefined
-				let lastStepKey = ""
+				let updateTheme: ((next: typeof OnboardingView.props.Type) => boolean) | undefined
 				let dotsNode: typeof node | undefined
 				let lastFocusRev = 0
 
@@ -217,7 +217,7 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								kit.remove(obBox)
 								obBox = undefined
 								stepNode = undefined
-								lastStepKey = ""
+								updateTheme = undefined
 							}
 							if (dotsNode !== undefined) {
 								kit.remove(dotsNode)
@@ -241,10 +241,12 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 						if (v.leaving) obClasses.push(NativeClass.leaving)
 						kit.attr(obBox, "class", obClasses.join(" "))
 
-						// Recreate step container when stepKey changes so Rune plays enter animation afresh.
+						// Keep the picker, keyboard focus and Rune's entrance clock alive on a selection.
+						if (updateTheme?.(v)) return
+						updateTheme = undefined
 						if (stepNode !== undefined) kit.remove(stepNode)
-						lastStepKey = v.stepKey
-						stepNode = kit.el("div", { class: NativeClass.obStep, "data-step-key": lastStepKey })
+
+						stepNode = kit.el("div", { class: NativeClass.obStep, "data-step-key": v.stepKey })
 
 						const h1 = kit.el("h1", { class: "ob-title", id: "ob-title" })
 						kit.append(h1, kit.text(v.title))
@@ -384,7 +386,9 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								kit.append(stepNode, ul)
 							} else if (block._tag === "ThemePreview") {
 								const nameP = kit.el("p", { class: "ob-theme-name", "aria-live": "polite" })
-								kit.append(nameP, kit.text(block.themeName))
+								const nameText = kit.text(block.themeName)
+								kit.append(nameP, nameText)
+								const buttons: Array<typeof node> = []
 
 								const swatches = kit.el("div", {
 									class: "ob-swatches",
@@ -404,10 +408,41 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 									kit.on(btn, {
 										click: (_payload, onMessage) => fire("pickTheme", { id }, onMessage),
 									})
+									buttons.push(btn)
 									kit.append(swatches, btn)
 								}
 								kit.append(stepNode, swatches)
 								kit.append(stepNode, nameP)
+								let previous = block
+								updateTheme = (next) => {
+									const preview = next.blocks[0]
+									if (
+										next.stepKey !== v.stepKey ||
+										next.title !== v.title ||
+										next.detail !== v.detail ||
+										preview?._tag !== "ThemePreview" ||
+										next.focusRev !== v.focusRev ||
+										!Equal.equals(next.footer, v.footer) ||
+										!Equal.equals(next.dots, v.dots) ||
+										preview.swatches.length !== buttons.length ||
+										preview.swatches.some((sw, i) => sw.id !== block.swatches[i]?.id)
+									)
+										return false
+									if (preview.themeName !== previous.themeName)
+										kit.setText(nameText, preview.themeName)
+									buttons.forEach((button, i) => {
+										const sw = preview.swatches[i]
+										if (!sw) return
+										if (sw.selected !== previous.swatches[i]?.selected)
+											kit.attr(button, "aria-pressed", ariaFlag(sw.selected))
+										if (sw.name !== previous.swatches[i]?.name) {
+											kit.attr(button, "aria-label", sw.name)
+											kit.attr(button, "title", sw.name)
+										}
+									})
+									previous = preview
+									return true
+								}
 							}
 						}
 
