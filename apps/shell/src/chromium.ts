@@ -198,8 +198,8 @@ const folderAtNames = (tree: PinnedTree, names: ReadonlyArray<string>): FolderId
 /**
  * The tree with the imported tabs (`tab`, each one bookmark's) in their folders, made where they are not
  * already: an import of the same browser again fills its folder rather than making a second. Each goes
- * last in its folder. The browser's folder, made now, starts collapsed, so a few hundred bookmarks do
- * not push the sidebar's Today tabs off the bottom.
+ * last in its folder. Each folder made now starts collapsed, as Arc's come over, so a few hundred bookmarks
+ * do not push the sidebar's Today tabs off the bottom, nor unfold when the browser's folder is removed.
  */
 export const placeBookmarks = (
 	tree: PinnedTree,
@@ -227,7 +227,7 @@ export const placeBookmarks = (
 			const created = newId()
 			made.set(folder.id, created)
 			madeNow.add(created)
-			next = insertNode(next, parent, Infinity, folderNode(created, folder.name, [], index === 0))
+			next = insertNode(next, parent, Infinity, folderNode(created, folder.name, [], true))
 			parent = created
 		}
 		next = insertNode(next, parent, Infinity, tabNode(tab))
