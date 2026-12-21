@@ -79,6 +79,8 @@ pub(crate) struct Tree {
     // Whether the sidebar is hidden, and whether a row it was to bring into view came while it was:
     // shown again, it brings that one in, and moves for nothing else.
     pub(crate) sidebar_hidden: bool,
+    // Whether this frame starts a profile's slide, which moves the strip of panes alone.
+    pub(crate) sliding: bool,
     pub(crate) missed: bool,
     // When the person last scrolled the list with the wheel or trackpad, on the window's clock
     // (`Tx::clock`): a row opened as they do, or just after, waits for them to stop.

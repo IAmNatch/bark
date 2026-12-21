@@ -391,6 +391,60 @@ it("commits profile swipes and resizes only the adjoining panes of a split", () 
 		})
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
 
+it("slides the profile switched to in with the patch that shows it, and leaves a landed swipe alone", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		const input = yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+		const initial = yield* Queue.take(patches)
+		const base = sidebar(3)
+		const personal = base.profiles[0]!
+		const others = ["work", "studio"].map((id) => ({
+			...personal,
+			id: ProfileId.make(id),
+			name: id,
+			tabs: [],
+			activeTabId: null,
+		}))
+		const state = { ...base, profiles: [personal, ...others] }
+		const on = (id: ProfileId) =>
+			id === personal.id ? state : { ...state, activeProfileId: id, tabs: [], activeTabId: null }
+		const track = (patch: Patch) => patch.put.find((n) => n.attrs.class === "profile-track")
+		yield* shell.state(state)
+		const first = track(yield* Queue.take(patches))!
+		expect(first.attrs).not.toHaveProperty("settle")
+
+		// One patch has the new profile and its slide. The profile between them is not in it.
+		yield* shell.state(on(others[1]!.id))
+		const [from, between, to] = first.children
+		const slid = yield* Queue.take(patches)
+		expect(track(slid)?.attrs).toMatchObject({
+			panes: `${from}:0 ${to}:1`,
+			position: "1",
+			settle: "1",
+			span: String(state.sidebarWidth),
+		})
+		// Switched again before it is there, it carries on from that place.
+		yield* shell.state(on(others[0]!.id))
+		expect(track(yield* Queue.take(patches))?.attrs).toMatchObject({
+			panes: `${between}:0 ${to}:1`,
+			position: "0",
+		})
+		// Once settled the panes beside it are let go.
+		const rest = track(yield* Queue.take(patches))!
+		expect(rest.attrs).not.toHaveProperty("panes")
+		expect(rest.attrs).not.toHaveProperty("position")
+
+		const viewport = initial.put.find((n) => n.attrs.class === "profile-viewport")!
+		input({ kind: "swipe", id: viewport.id, x: 140 })
+		input({ kind: "swipe", id: viewport.id, x: 130 })
+		yield* Queue.take(patches)
+		expect(track(yield* Queue.take(patches))?.attrs).toMatchObject({ position: "2", settle: "1" })
+		yield* shell.state(on(others[1]!.id))
+		const landed = track(yield* Queue.take(patches))
+		expect(landed?.attrs ?? {}).not.toHaveProperty("panes")
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
 it("uses Bark’s full mark in the failed tab illustration, including in a split", () =>
 	Effect.gen(function* () {
 		const shell = yield* TestShell
