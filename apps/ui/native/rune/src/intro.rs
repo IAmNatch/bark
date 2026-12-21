@@ -517,41 +517,53 @@ impl Scene {
                 .box_shadow(drop(18., 44., 0.2));
         }
         if item.class(cls::OB_SWATCH) {
-            // The web draws the ring of the chosen theme and the keyboard's in one place, so
-            // the chosen one cannot show that it has the keyboard. Here the chosen theme's ring
-            // is a part of its own, two points out and two wide, and the keyboard's goes round it.
-            let picked = tint("picked");
-            if let Some(line) = picked {
-                let (w, h) = (num(item, "width"), num(item, "height"));
+            // Keep the selection stroke and its two-point gutter inside the hit target.
+            // Draw the hairline over the gradient so it remains visible along all four edges.
+            let (w, h) = (num(item, "width"), num(item, "height"));
+            let radius = num(item, "radius");
+            let inset = 4.;
+            let tile = || {
+                col()
+                    .absolute(inset, inset)
+                    .w(w - 2. * inset)
+                    .h(h - 2. * inset)
+                    .radius(radius - inset)
+                    .inert()
+            };
+            if let Some(image) = &item.gradient {
+                el = el.child(tile().clip_rounded(radius - inset).pixels(image.at(1.)));
+            }
+            if let Some(edge) = tint("swatchEdge") {
+                el = el.child(tile().border(1., edge));
+            }
+            if let Some(line) = tint("picked") {
                 el = el
                     .child(
                         col()
-                            .absolute(-4., -4.)
-                            .w(w + 8.)
-                            .h(h + 8.)
-                            .radius(14.)
+                            .absolute(0., 0.)
+                            .w_full()
+                            .h_full()
+                            .radius(radius)
                             .border(2., line)
                             .inert(),
                     )
                     .child(
                         col()
-                            .absolute(w / 2. - 11., h / 2. - 11.)
+                            .absolute((w - 22.) / 2., (h - 22.) / 2.)
                             .w(22.)
                             .h(22.)
                             .radius(11.)
-                            .fill(Color::BLACK.alpha(0.63))
+                            .fill(Color::BLACK.alpha(0.65))
+                            .center()
                             .child(
                                 text("✓")
-                                    .absolute(5., 2.)
                                     .font(TextStyle::new(13., 600.))
                                     .color(Color::WHITE),
                             )
                             .inert(),
                     );
             }
-            el = el
-                .focus_ring(2., if picked.is_some() { 5. } else { 2. }, ring)
-                .press_scale(0.94);
+            el = el.focus_ring(2., 1., ring).press_scale(0.96);
         }
         if let Some(x) = attr("slide").and_then(|v| v.parse::<f32>().ok()) {
             el = el.offset(x, 0.).offset_motion(slides);

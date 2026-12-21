@@ -209,9 +209,8 @@ impl Tree {
         } else if attr("line").is_some() {
             self.line(item, env)
         } else if let Some(image) = &item.gradient
-            && (class(cls::OB_WINDOW) || class(cls::OB_SWATCH))
+            && class(cls::OB_WINDOW)
         {
-            // Clip only the image. The selected swatch's outline sits outside its bounds.
             col().child(
                 col()
                     .absolute(0., 0.)

@@ -174,7 +174,22 @@ it("lays out the privacy link, full-width actions and theme choices", async () =
 		await waitFor(() =>
 			expect(classed("ob-swatches")?.attrs).toMatchObject({ flexWrap: "1", width: "416" }),
 		)
-		expect(classed("ob-swatch")?.attrs.hoverScale).toBe("1.045")
+		expect(classed("ob-swatch")?.attrs).toMatchObject({
+			width: "78",
+			height: "60",
+			radius: "14",
+			corners: "round",
+			hoverScale: "1.03",
+			swatchEdge: "#1c1c1e20",
+		})
+		expect(classed("ob-swatch")?.attrs.ring).toBeUndefined()
+		expect(classed("ob-detail")?.attrs.width).toBe("240")
+		doc.resize({ width: 780, height: 530 })
+		await waitFor(() => expect(classed("ob-swatches")?.attrs).toMatchObject({ gap: "4", width: "366" }))
+		const choices = all().filter((item) => item.attrs.class === "ob-swatch")
+		expect(choices.filter((item) => item.attrs.picked)).toHaveLength(1)
+		for (const choice of choices)
+			expect(choice.attrs).toMatchObject({ width: "70", height: "44", radius: "12" })
 	} finally {
 		doc.dispose()
 	}
@@ -204,7 +219,7 @@ it("hides the preview on narrow screens while preserving the privacy note and th
 		doc.input({ kind: "click", id: doc.find("Get Started")! })
 		await waitFor(() => expect(shown("ob-window")).toMatchObject({ left: "828", height: "720" }))
 		expect(shown("ob-window")?.hidden).toBeUndefined()
-		await waitFor(() => expect(shown("ob-swatches")?.["margin-top"]).toBe("28"))
+		await waitFor(() => expect(shown("ob-swatches")?.["margin-top"]).toBe("24"))
 		doc.resize({ width: 1000, height: 720 })
 		await waitFor(() => expect(shown("ob-window")?.left).toBe("575"))
 		expect(shown("ob-theme-name")?.hidden).toBeUndefined()

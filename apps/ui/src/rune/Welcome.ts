@@ -73,9 +73,8 @@ const ABOVE: ReadonlyMap<string, readonly [roomy: number, short: number]> = new 
 	["ob-privacy", [24, 16]],
 	["ob-progress", [28, 28]],
 	["ob-problems", [18, 18]],
-
-	["ob-theme-name", [14, 14]],
-	["ob-swatches", [28, 16]],
+	["ob-theme-name", [12, 10]],
+	["ob-swatches", [24, 16]],
 	["ob-footer", [28, 22]],
 ])
 const BUTTON = 46
@@ -217,7 +216,9 @@ export function welcomeStyle(
 	if (kind === "ob-detail") {
 		const skipped = has("ob-skipped")
 		type(skipped ? 13 : tight ? 14 : 15, 450, muted)
-		set({ leading: 1.45, centerText: 1, wrap: 1, width: Math.min(328, content), align: "center" })
+		// Keep the two sentences above the picker on separate, balanced lines.
+		const measure = step?.parent?.has("ob-theme") ? 240 : 328
+		set({ leading: 1.45, centerText: 1, wrap: 1, width: Math.min(measure, content), align: "center" })
 		a["margin-top"] = String(skipped ? 4 : tight ? 6 : 10)
 	}
 	if (kind === "ob-privacy") {
@@ -384,19 +385,25 @@ export function welcomeStyle(
 	}
 
 	if (kind === "ob-theme-name") type(14, 600, muted)
+	const swatchGap = tight ? 4 : 6
 	if (kind === "ob-swatches") {
-		const gap = tight ? 9 : 12
-		set({ axis: "row", align: "center", justify: "center", gap, flexWrap: 1, width: content })
+		set({ axis: "row", align: "center", justify: "center", gap: swatchGap, flexWrap: 1, width: content })
 	}
 	if (kind === "ob-swatch") {
 		const theme = state?.themes.find((t) => t.id === n.attrs.get("data-theme"))
 		if (state && theme) Object.assign(a, backdropPaint(backdropOf(theme, state.appearance)))
 		const columns = parent?.children.length === 10 ? 5 : 6
-		const width = Math.floor((content - (columns - 1) * (tight ? 9 : 12)) / columns)
-		set({ width, height: Math.min(tight ? 34 : 48, Math.round(width * 0.82)), radius: 10 })
-		edge(dark ? "#ffffff38" : "#00000029")
+		// Each target includes the selection ring and its gutter.
+		const width = Math.floor((content - (columns - 1) * swatchGap) / columns)
+		set({
+			width,
+			height: Math.min(tight ? 44 : 60, Math.round(width * 0.82)),
+			radius: tight ? 12 : 14,
+			corners: "round",
+			swatchEdge: dark ? "#ffffff2b" : "#1c1c1e20",
+		})
 		// `.ob-swatch:hover`.
-		a.hoverScale = "1.045"
+		a.hoverScale = "1.03"
 		if (pressed()) a.picked = ink
 	}
 	if (kind === "ob-footer") set({ align: "center", justify: "center", gap: 4, width: content })
