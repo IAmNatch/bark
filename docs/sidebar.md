@@ -68,7 +68,8 @@ tab at that place (⌘9 to the last), counting other profiles’ Favorites while
 and ⌃1 to ⌃9 to the profile at that place. As in Arc and Chrome, ⇧⌘R reloads without the cache, ⌘+, ⌘- and ⌘0 zoom, ⌥⌘U views the page’s source and ⌘P prints. ⌘/ (or Help ▸ Keyboard Shortcuts) lists them all, searchable.
 
 As in Arc, ⌥⌘↓ and ⌥⌘↑ go to the next and previous tab, ⇧⌘K clears Today, ⌥⌘V opens what the clipboard holds
-in a new tab (a link, or a search for anything else; macOS only for now, as Rune cannot read the clipboard on
+in a new tab (a link, or a search for anything else; several links open together in a new Pinned folder, as
+from the [palette](palette.md); macOS only for now, as Rune cannot read the clipboard on
 Windows and Linux), and ⌥⌘N opens a Little Arc. ⌃⇥ is the **tab switcher**:
 a tap goes back to the tab used before, and held, ⌃ shows the five most recent tabs of this session as cards
 (a split is one card), newest first. ⌃⇥ again moves on, ⌃⇧⇥ or ⌃` back, both wrapping (⌃` is Bark's only while the switcher is open: otherwise it is the page's, VS Code for the Web's terminal among them); letting go of ⌃

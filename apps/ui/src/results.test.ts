@@ -148,6 +148,7 @@ const archived = (id: string, title: string, url: string): ArchivedTab => ({
 const label = (item: PaletteItem) =>
 	PaletteItem.$match(item, {
 		Go: ({ input }) => input,
+		OpenLinks: ({ urls }) => `${urls.length} links`,
 		Search: ({ input }) => input,
 		SwitchTab: ({ tab }) => tab.title,
 		RestoreTab: ({ tab }) => tab.title,

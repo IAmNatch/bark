@@ -15,6 +15,8 @@ export { BlockingSubscription, ContentBlocking, SiteBlocking } from "./content-b
 export {
 	DEFAULT_SEARCH_ENGINE,
 	isSearchTemplate,
+	linksIn,
+	MAX_PASTED_LINKS,
 	resolveInput,
 	SEARCH_ENGINES,
 	SearchEngine,

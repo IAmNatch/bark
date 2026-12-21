@@ -141,3 +141,46 @@ it("drops an ask still waiting when the text turns private, is cleared, or the p
 		{ services: { searchSuggest: layer } },
 	)
 })
+
+it("opens links pasted at once as Pinned tabs in a new folder, the first shown and the folder's name edited", () =>
+	withBrowserPlay(({ app, play }, browser) =>
+		Effect.gen(function* () {
+			browser.openTab("https://already.example/", true, "Today")
+			yield* publish
+			browser.runUserAction("NewTab", "Ui")
+			yield* publish
+			// As a list copied one a line lands in the one-line field: its lines run together.
+			yield* play.type(
+				address,
+				"https://effect.website/docs https://github.com/Effect-TS/effect, https://effect.website/docs (https://bun.sh/)",
+			)
+			yield* play.expect(HtmlLocator.role("option", { name: /Open 3 Links in New Folder/ })).toExist()
+			yield* play.keydown(address, "Enter")
+			yield* publish
+			yield* TestClock.adjust(PALETTE_EXIT_MS)
+			const state = browser.state()
+			expect(state.overlay).toBeNull()
+			const folder = state.folders.at(-1)
+			expect(folder).toMatchObject({ parent: null, collapsed: false })
+			const inFolder = state.tabs.filter((tab) => tab.folder === folder?.id)
+			expect(inFolder.map((tab) => tab.url)).toEqual([
+				"https://effect.website/docs",
+				"https://github.com/Effect-TS/effect",
+				"https://bun.sh/",
+			])
+			expect(inFolder.every((tab) => tab.zone === "Pinned")).toBe(true)
+			expect(state.activeTabId).toBe(inFolder[0]?.id)
+			// The new folder's name is selected to type over, as New Folder's is.
+			yield* app.expect(Locator.attr("aria-label", "Folder Name")).toExist()
+		}),
+	))
+
+it("leaves a single pasted link to the address row", () =>
+	withBrowserPlay(({ play }, browser) =>
+		Effect.gen(function* () {
+			browser.runUserAction("NewTab", "Ui")
+			yield* publish
+			yield* play.type(address, "https://effect.website/docs")
+			yield* play.expect(HtmlLocator.role("option", { name: /Links in New Folder/ })).toBeAbsent()
+		}),
+	))

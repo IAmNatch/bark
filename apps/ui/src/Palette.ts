@@ -377,6 +377,7 @@ const commandFor = (item: PaletteItem, browser: BrowserState, split: boolean): S
 		)
 	return PaletteItem.$match(item, {
 		Go: ({ input }) => open(input),
+		OpenLinks: ({ urls }) => ShellCommand.cases.OpenLinksInFolder.make({ urls }),
 		// A search stays a search: an engine's suggestion that reads as an address (`amazon.com`) is searched
 		// for, never visited.
 		Search: ({ input }) =>
@@ -517,6 +518,7 @@ const lessonOf = (model: PaletteModel, index: number): ShellCommand | null => {
 	return Match.value(item).pipe(
 		Match.tagsExhaustive({
 			Go: () => null,
+			OpenLinks: () => null,
 			OpenHistory: ({ entry }) => page(entry.url),
 			SwitchTab: ({ tab }) => page(tab.url),
 			RestoreTab: ({ tab }) => page(tab.url),
@@ -666,6 +668,13 @@ const rowOf = (item: PaletteItem, browser: BrowserState): Row => {
 			detail: displayAddress(of.url),
 		})
 	return PaletteItem.$match(item, {
+		OpenLinks: ({ urls }) =>
+			asRow({
+				leading: "folder",
+				title: `Open ${urls.length} Links in New Folder`,
+				detail: urls.map(displayAddress).join(", "),
+				hint: "Pin in Folder",
+			}),
 		Go: ({ input, url }) =>
 			asRow({
 				leading: "globe",
