@@ -43,12 +43,15 @@ export interface Archivability {
 	readonly lastShown: number
 }
 
-/** Whether the tab has gone unseen for `after`: only an idle Today tab can be archived. */
+/** Whether the tab has gone unseen for `after`: only an idle Today tab can be archived, never when `after` is `Never`. */
 export const archivable = (
 	{ zone, current, busy, lastShown }: Archivability,
 	after: ArchiveAfter,
 	now: number,
-) => zone === "Today" && !current && !busy && now - lastShown >= archiveAfterMs(after)
+) => {
+	const limit = archiveAfterMs(after)
+	return limit !== null && zone === "Today" && !current && !busy && now - lastShown >= limit
+}
 
 /** A tab as the browser hands it over. */
 export interface ArchivingTab {

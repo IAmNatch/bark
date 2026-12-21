@@ -107,7 +107,7 @@ const ArchiveRow = (h: H, tab: ArchivedTab, at: number, model: ArchiveModel) =>
 		.on("hover", () => ArchiveMessage.HoveredRow({ index: at }))
 		.on("press", () => ArchiveMessage.ClickedRow({ id: tab.id }))
 
-/** How long Today tabs may go unseen before they are archived, as a row of four choices. */
+/** How long Today tabs may go unseen before they are archived, or Never. */
 const AfterPicker = (h: H, browser: BrowserState) =>
 	h.stack
 		.style(paletteStyles.band)

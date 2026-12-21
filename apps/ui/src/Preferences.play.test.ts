@@ -480,3 +480,15 @@ it("applies window opacity as a fraction and disables the slider when unsupporte
 			yield* play.expect(opacity).toHaveAttribute("disabled")
 		}),
 	))
+
+it("turns off auto-archiving inactive tabs from General settings", () =>
+	withBrowserPlay(({ play }, browser) =>
+		Effect.gen(function* () {
+			browser.runUserAction("ShowSettings", "Ui")
+			yield* publish
+			const never = HtmlLocator.role("radio", { name: "Never" })
+			yield* play.click(never)
+			yield* publishUntil("archive after Never", () => browser.state().archive.after === "Never")
+			yield* play.expect(never).toHaveAttribute("aria-checked", "true")
+		}),
+	))

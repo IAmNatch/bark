@@ -143,13 +143,17 @@ it("displays find results, searches backwards, then dismisses", () =>
 		}),
 	))
 
-it("changes the archive retention interval", () =>
+it("changes the archive retention interval, including turning auto-archiving off", () =>
 	run(
 		Effect.gen(function* () {
 			const { play, shell } = yield* mount
 			yield* shell.state({ ...testBrowser, overlay: { _tag: "Archive" } })
 			yield* play.click(HtmlLocator.role("radio", { name: "7 days" }))
-			expect(shell.sent).toEqual([{ _tag: "SetArchiveAfter", after: "7Days" }])
+			yield* play.click(HtmlLocator.role("radio", { name: "Never" }))
+			expect(shell.sent).toEqual([
+				{ _tag: "SetArchiveAfter", after: "7Days" },
+				{ _tag: "SetArchiveAfter", after: "Never" },
+			])
 		}),
 	))
 

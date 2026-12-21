@@ -8,8 +8,8 @@ import { Match, Schema } from "effect"
 export const ArchivedTabId = Schema.String.pipe(Schema.brand("ArchivedTabId"))
 export type ArchivedTabId = typeof ArchivedTabId.Type
 
-/** How long a Today tab may go unseen before it is archived, chosen per profile. Arc's default is 12 hours. */
-export const ArchiveAfter = Schema.Literals(["12Hours", "24Hours", "7Days", "30Days"])
+/** How long a Today tab may go unseen before it is archived, chosen per profile. Arc's default is 12 hours; `Never` turns auto-archiving off. */
+export const ArchiveAfter = Schema.Literals(["12Hours", "24Hours", "7Days", "30Days", "Never"])
 export type ArchiveAfter = typeof ArchiveAfter.Type
 
 export const ARCHIVE_AFTER: ReadonlyArray<ArchiveAfter> = ArchiveAfter.literals
@@ -17,12 +17,14 @@ export const DEFAULT_ARCHIVE_AFTER: ArchiveAfter = "12Hours"
 
 const HOUR_MS = 60 * 60 * 1000
 
-export const archiveAfterMs = (after: ArchiveAfter): number =>
+/** How long before an unseen Today tab is archived, in milliseconds, or `null` when auto-archiving is off (`Never`). */
+export const archiveAfterMs = (after: ArchiveAfter): number | null =>
 	Match.value(after).pipe(
 		Match.when("12Hours", () => 12 * HOUR_MS),
 		Match.when("24Hours", () => 24 * HOUR_MS),
 		Match.when("7Days", () => 7 * 24 * HOUR_MS),
 		Match.when("30Days", () => 30 * 24 * HOUR_MS),
+		Match.when("Never", () => null),
 		Match.exhaustive,
 	)
 
@@ -32,6 +34,7 @@ export const archiveAfterLabel = (after: ArchiveAfter): string =>
 		Match.when("24Hours", () => "24 hours"),
 		Match.when("7Days", () => "7 days"),
 		Match.when("30Days", () => "30 days"),
+		Match.when("Never", () => "Never"),
 		Match.exhaustive,
 	)
 
