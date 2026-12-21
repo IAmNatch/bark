@@ -310,6 +310,8 @@ pub(crate) fn made(id: i64, browser: Browser) {
                     dark_override: false,
                     attaching: false,
                     frames: HashSet::new(),
+                    #[cfg(target_os = "macos")]
+                    icons: Default::default(),
                     _observer: observer,
                 },
             );

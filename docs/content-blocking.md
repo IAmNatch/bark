@@ -105,7 +105,8 @@ from the start of the document (`blocking/page-script.ts`):
   only the sites that have scriptlets, and runs those of the frame's own site.
 - **Hiding and procedural rules** run in a world of Bark's (a `WKContentWorld` on WebKit, a DevTools
   `worldName` on Chromium), so the page's scripts cannot read its rules. The rules for every site are one
-  stylesheet, made once per document; a site's own come from an index looked up by host, so a frame reads
+  stylesheet, made once per document. Each selector has its own rule so the engine can index it by class,
+  ID or tag. A site’s own rules come from an index looked up by host, so a frame reads
   only its own.
 
 Neither script carries the sites paused: an engine gives a paused site's pages no scripts. On WebKit Bark

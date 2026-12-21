@@ -579,6 +579,9 @@ struct Page {
     /// The DevTools sessions of its frames in other processes (`Target.attachedToTarget`) while attached.
     frames: HashSet<String>,
 
+    #[cfg(target_os = "macos")]
+    icons: macos::IconState,
+
     _observer: Option<Registration>,
 }
 

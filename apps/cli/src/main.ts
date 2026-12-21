@@ -8,7 +8,6 @@
  *     bark fill @e3 "hello" --submit                      bark screenshot -o page.png
  *     bark shot example.com --frame browser --background aurora -o launch.png
  */
-import { type ControlTag } from "@bark/control"
 import { Console, Effect, Layer, Logger, Result } from "effect"
 import { Command, Flag } from "effect/cli"
 import { resolveProfile } from "./client.ts"
@@ -18,28 +17,8 @@ import { VERSION } from "./version.ts"
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { bark } from "./commands/shared.ts"
-import { stateCommands } from "./commands/state.ts"
-import { tabCommands } from "./commands/tabs.ts"
-import { browserCommands } from "./commands/browser.ts"
-import { extensionCommands } from "./commands/extensions.ts"
-import { modCommands } from "./commands/mods.ts"
-import { boostCommands } from "./commands/boosts.ts"
-import { pageCommands } from "./commands/page.ts"
-import { shotCommands } from "./commands/shots.ts"
-import { codeCommands } from "./commands/code.ts"
-
-/** One command per request: the CLI half of the contract `COMMANDS` is for MCP. */
-const COMMAND_FOR = {
-	...stateCommands,
-	...tabCommands,
-	...browserCommands,
-	...extensionCommands,
-	...modCommands,
-	...boostCommands,
-	...pageCommands,
-	...shotCommands,
-	...codeCommands,
-} satisfies { readonly [Tag in ControlTag]: unknown }
+import { COMMAND_FOR } from "./commands/index.ts"
+import { skillsCommand } from "./commands/skills.ts"
 
 const mcp = Command.make(
 	"mcp",
@@ -93,7 +72,9 @@ const launchCommand = Command.make(
 		}),
 ).pipe(Command.withDescription("Start Bark and wait for its control socket"))
 
-const cli = bark.pipe(Command.withSubcommands([...Object.values(COMMAND_FOR), mcp, launchCommand]))
+const cli = bark.pipe(
+	Command.withSubcommands([...Object.values(COMMAND_FOR), mcp, launchCommand, skillsCommand]),
+)
 
 Command.run(cli, { version: VERSION }).pipe(
 	Effect.catchTag("ControlError", (error) =>

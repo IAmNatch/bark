@@ -1,5 +1,5 @@
 /** What the commands share: the root command and its flags, the Bark they drive, and printing. */
-import { ControlError, type PageStatus, type Snapshot } from "@bark/control"
+import { ControlError, type PageStatus, type Snapshot, type SnapshotDiff } from "@bark/control"
 import { TabId } from "@bark/protocol"
 import { Console, Effect, FileSystem, Option } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
@@ -70,7 +70,7 @@ const forgetLastTab = (profile: string) =>
 		yield* fs.remove(lastTabFile(profile), { force: true })
 	}).pipe(Effect.ignore)
 
-const rememberTab = (tab: TabId) =>
+export const rememberTab = (tab: TabId) =>
 	Effect.gen(function* () {
 		const root = yield* bark
 		const fs = yield* FileSystem.FileSystem
@@ -98,14 +98,16 @@ const printOnly = (status: PageStatus) =>
 		].join("\n"),
 	)
 
-export const printSnapshot = (snapshot: Snapshot) =>
+type DisplaySnapshot = Snapshot & { readonly diff?: SnapshotDiff }
+
+export const printSnapshot = (snapshot: DisplaySnapshot) =>
 	rememberTab(snapshot.tab).pipe(Effect.andThen(printSnapshotOnly(snapshot)))
 
-const printSnapshotOnly = (snapshot: Snapshot) =>
+const printSnapshotOnly = (snapshot: DisplaySnapshot) =>
 	print(snapshot, () =>
 		[
 			`${snapshot.title} — ${snapshot.url} (tab ${snapshot.tab})`,
-			snapshot.snapshot,
+			snapshot.diff?.text ?? snapshot.snapshot,
 			...(snapshot.truncated ? ["(truncated: narrow it with --ref, --depth or bark find)"] : []),
 		].join("\n"),
 	)
