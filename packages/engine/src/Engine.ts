@@ -880,6 +880,11 @@ export interface ExtensionPopup {
 		readonly alignment: ExtensionAction["alignment"]
 		/** The size its page asks for, as Chrome sizes a popup to its content. */
 		readonly size: Size
+		/**
+		 * The size its page asks for now: a popup that draws its content after it loads (most built with a
+		 * framework do) asks for more later, and Chrome follows it. Nothing when the page cannot say.
+		 */
+		readonly measure?: () => Effect.Effect<Size | undefined>
 		/** Closes it as it closes when it loses the focus: unless it is held (`hold`). */
 		readonly dismiss: () => void
 	}

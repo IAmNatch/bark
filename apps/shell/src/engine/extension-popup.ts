@@ -26,9 +26,19 @@ export const extensionPopup = (
 	close: () => void,
 ): Effect.Effect<ExtensionPopup> =>
 	Effect.gen(function* () {
-		const measured = Option.getOrUndefined(
-			decodeMeasured(yield* view.page.run(MEASURE).pipe(Effect.orElseSucceed(() => undefined))),
-		)
+		const measure = () =>
+			view.page.run(MEASURE).pipe(
+				Effect.orElseSucceed(() => undefined),
+				Effect.map((value) =>
+					Option.getOrUndefined(
+						Option.map(decodeMeasured(value), (size) => ({
+							width: clamp(size.width, POPUP_MAX.width),
+							height: clamp(size.height, POPUP_MAX.height),
+						})),
+					),
+				),
+			)
+		const measured = yield* measure()
 		let held = false
 		return {
 			extension: action.id,
@@ -37,10 +47,8 @@ export const extensionPopup = (
 				view,
 				anchor: action.anchor,
 				alignment: action.alignment,
-				size: {
-					width: clamp(measured?.width ?? POPUP_MAX.width, POPUP_MAX.width),
-					height: clamp(measured?.height ?? POPUP_MAX.height, POPUP_MAX.height),
-				},
+				size: measured ?? POPUP_MAX,
+				measure,
 				dismiss: () => {
 					if (!held) close()
 				},

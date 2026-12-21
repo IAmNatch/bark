@@ -202,6 +202,7 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 			watch,
 			layout,
 			tearingDown,
+			runFork,
 		})
 
 		const peekCard = makePeeks({
