@@ -23,7 +23,7 @@ it("says Bark was updated after a relaunch into a newer version, opens its rows 
 				yield* clickShell("What’s new")
 				yield* waitForPatch(() =>
 					expect(browser.state().tabs.map((tab) => tab.url)).toContain(
-						"https://github.com/Makisuo/bark-releases/releases/tag/v1.1.0",
+						"https://barkbrowser.com/releases/1.1.0",
 					),
 				)
 				// Star on GitHub is asked for once: pressed, it leaves the card.

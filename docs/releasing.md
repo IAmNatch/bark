@@ -17,7 +17,7 @@ BARK_RELEASE_NOTES_FILE=notes.md scripts/release.sh 0.2.0 --beta --ref some-bran
 sequence for both channels), then starts the Release workflow (`.github/workflows/release.yaml`) on `main`, or for a beta on the branch
 `--ref` names (pushed to origin), whose own workflow then runs; a stable release is always `main`'s.
 The workflow bumps `apps/shell/package.json` and tags the version (a stable release also pushes the bump to
-`main`, which the website reads), packs, signs and notarizes the app on a macOS runner, and
+`main`), packs, signs and notarizes the app on a macOS runner, and
 publishes the release with every file only once they are all there:
 
 | File                       | What it is                                                       |
@@ -28,7 +28,8 @@ publishes the release with every file only once they are all there:
 | `RELEASES.json`            | the update feed                                                  |
 | `SHA256SUMS`               | every file's SHA-256                                             |
 
-Deploy barkbrowser.com after a stable release (`bun run deploy` in `apps/web`): its downloads link there.
+Deploy barkbrowser.com from `main` after each stable or beta release with `bun run deploy` in `apps/web`.
+This refreshes the archive and publishes the version page that **What’s new** opens. See [the site](site.md).
 
 The workflow needs these repository secrets: `MAC_CERTIFICATE_P12` and `MAC_CERTIFICATE_PASSWORD` (the
 Developer ID Application certificate with its key, exported as .p12 and base64-encoded), `ASC_KEY_P8`,

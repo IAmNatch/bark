@@ -8,8 +8,8 @@ name: Release
 # prereleases on both repositories, and may be built from a branch other than main (`ref`), which a stable
 # release may not. `scripts/release.sh <version> [--beta [--ref <branch>]]` starts it, from that branch, so
 # the workflow that runs is the branch's own. Deploy
-# barkbrowser.com after a stable release, from a Mac signed in to Wrangler (`bun run deploy` in apps/web):
-# its downloads link to the release.
+# barkbrowser.com from main after every stable or beta release (bun run deploy in apps/web)
+# to publish the version page linked from What’s new.
 #
 # The Electron Bark reads the same feed (RELEASES.json, in Squirrel.Mac's format) and its code signature
 # check passes for the Rune app (same identifier, same team), so the first Rune release also updates every

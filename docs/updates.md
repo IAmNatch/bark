@@ -9,7 +9,7 @@ update (as **Restart to Update** in the Bark menu and the palette does), or leav
 when Bark quits.
 
 The first launch of a newer release shows Arc's other card there: **Bark updated!**, with stars twinkling round it,
-**What's new** (the release's notes on bark-releases) and **Star on GitHub** (Bark's repository). Both open
+**What's new** (the installed version’s notes at `barkbrowser.com/releases/<version>`) and **Star on GitHub** (Bark's repository). Both open
 in a new tab, as an address typed there would, so a route in Air Traffic Control can send them to another
 profile. Star on GitHub goes from the card once pressed, and no later card asks again. The card stays until
 its ✕ is pressed, or the next update's replaces it; a downloaded update's card takes its place meanwhile.

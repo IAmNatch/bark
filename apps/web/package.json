@@ -7,7 +7,8 @@
 		"dev": "vite --port 5198 --strictPort",
 		"build": "vite build && bun scripts/prerender.ts",
 		"typecheck": "effect-tsgo tsrs --noEmit",
-		"deploy": "bun run build && wrangler deploy"
+		"sync:releases": "bun scripts/sync-releases.ts",
+		"deploy": "bun run sync:releases && bun run build && wrangler deploy"
 	},
 	"dependencies": {
 		"@effect/ui": "catalog:ui",
@@ -16,6 +17,7 @@
 	"devDependencies": {
 		"@bark/shell": "workspace:*",
 		"@types/bun": "^1.3.0",
+		"marked": "^18.4.2",
 		"vite": "8.3.8",
 		"wrangler": "^4.170.0"
 	}

@@ -12,7 +12,8 @@ import { Html, HtmlHead } from "@effect/ui/html"
 import { Effect, Layer, Match, Schema } from "effect"
 import { macDownloads } from "./downloads.ts"
 import { type Glyph, Icon, Mark } from "./Icon.ts"
-import { ASSET_NAMES, SITE_URL, VERSION } from "./release.ts"
+import { ASSET_NAMES, releasePath, RELEASES_PATH, SITE_URL } from "./release.ts"
+import { stable } from "./releases.json"
 import { Footer, GitHubLink, siteIcons } from "./Site.ts"
 import { AskShot, StopShot, TabsShot, ThemeName, THEMES, windowUrl, WindowShot } from "./Shots.ts"
 
@@ -72,7 +73,15 @@ class WaitBeforeReset extends Command.Service<WaitBeforeReset>()("web/WaitBefore
 }
 
 const DOWNLOADS = macDownloads(ASSET_NAMES)
-const REQUIREMENTS = `Version ${VERSION} · ${DOWNLOADS.requirements}`
+const Requirements = <M>(h: Html.H<M>, label = "") =>
+	h.p
+		.class("fine")
+		.children(
+			label,
+			h.a.attr("href", releasePath(stable)).children(`Version ${stable}`),
+			" · ",
+			DOWNLOADS.requirements,
+		)
 
 const Nav = <M>(h: Html.H<M>) =>
 	h.header.class("nav").children(
@@ -83,6 +92,7 @@ const Nav = <M>(h: Html.H<M>) =>
 				h.a.class("brand").attr("href", "#top").children(Mark(h), "Bark"),
 				h.a.class("nav-link").attr("href", "#agents").children("Agents"),
 				h.a.class("nav-link").attr("href", "#browser").children("Browser"),
+				h.a.class("nav-link").attr("href", RELEASES_PATH).children("Releases"),
 				GitHubLink(h),
 				h.a.class("button", "small").attr("href", DOWNLOADS.primary.href).children("Download"),
 			),
@@ -122,7 +132,7 @@ const Hero = PageDef.fragment((h, theme: ThemeName, copy: CopyState) =>
 							.children(Icon(h, "duplicate"), Icon(h, "check")),
 					),
 				),
-				h.p.class("fine").children(REQUIREMENTS),
+				Requirements(h),
 				h.div.class("stage").children(WindowShot(h, theme)),
 				h.div.class("themes").children(
 					h.span.attr("id", "themes-label").children("Every profile wears its own theme. Try one."),
@@ -431,7 +441,7 @@ const Get = <M>(h: Html.H<M>) =>
 					h.h2("Get Bark."),
 					h.p.class("lead").children(DOWNLOADS.install),
 					h.div.class("actions").children(DownloadButton(h)),
-					h.p.class("fine").children(`${DOWNLOADS.primary.label} · ${REQUIREMENTS}`),
+					Requirements(h, `${DOWNLOADS.primary.label} · `),
 					h.p
 						.class("fine")
 						.children(

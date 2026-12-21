@@ -1,12 +1,11 @@
 /**
- * What every page of the site has: the icons in its head and the footer at its foot. The pages are the
- * landing page (`Page.ts`) and the privacy policy (`Privacy.ts`); links between them are relative, so the
- * built site works from any folder.
+ * What every page of the site has: the icons in its head and the footer at its foot. Links are
+ * relative to the site root, including on nested pages where the template sets a base URL.
  */
 import { HtmlHead } from "@effect/ui/html"
 import type { Html } from "@effect/ui/html"
 import { Icon, Mark } from "./Icon.ts"
-import { ISSUES_URL, PRIVACY_PATH, RELEASES_URL } from "./release.ts"
+import { ISSUES_URL, PRIVACY_PATH, RELEASES_PATH } from "./release.ts"
 
 /**
  * The page's icons: the mark, light or dark as the system is, for the browsers that take an SVG; the app
@@ -42,6 +41,18 @@ export const GitHubLink = <M>(h: Html.H<M>) =>
 /** Where the landing page is, from a page beside it. */
 export const HOME_PATH = "./"
 
+export const SiteNav = <M>(h: Html.H<M>) =>
+	h.header.class("nav").children(
+		h.nav
+			.class("nav-bar")
+			.attr("aria-label", "Bark")
+			.children(
+				h.a.class("brand").attr("href", HOME_PATH).children(Mark(h), "Bark"),
+				GitHubLink(h),
+				h.a.class("button", "small").attr("href", `${HOME_PATH}#download`).children("Download"),
+			),
+	)
+
 /**
  * The foot of every page: Bark, the word about Arc, and the links a reader looks for at the bottom. `home`
  * is where the mark goes: the top of the landing page, or the landing page from another.
@@ -62,7 +73,7 @@ export const Footer = <M>(h: Html.H<M>, home: string) =>
 						.attr("aria-label", "About Bark")
 						.children(
 							h.a.attr("href", PRIVACY_PATH).children("Privacy"),
-							h.a.attr("href", RELEASES_URL).children("Changelog"),
+							h.a.attr("href", RELEASES_PATH).children("Changelog"),
 							h.a.attr("href", ISSUES_URL).children("Support"),
 							h.a.attr("href", SOURCE_URL).children("GitHub"),
 							h.a.attr("href", X_URL).children("X (Twitter)"),

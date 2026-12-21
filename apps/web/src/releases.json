@@ -1,0 +1,348 @@
+{
+	"stable": "0.2.0",
+	"releases": [
+		{
+			"version": "0.2.0",
+			"title": "Bark goes native on Mac",
+			"published": "2026-12-20T23:20:11Z",
+			"beta": false,
+			"notes": "### First native macOS release\n\nBark is now a native macOS app for Apple Silicon: its sidebar, command palette, menus, popovers, and panels are drawn directly with Metal via Rune, with native Liquid Glass on macOS 26+ (and automatic fallback when Reduce Transparency is enabled). Web pages run on Chromium (with Chrome extensions) and WebKit (for FairPlay DRM and sites you assign to WebKit), sharing a single synced cookie store.\n\n### Upgrading from Bark 0.1.32 (Electron)\n\n- Your sidebar, profiles, themes, history, boosts, live folders, downloads, site permissions, and Chrome extensions carry over automatically.\n- Your sign-in cookies carry over once on first launch: macOS will prompt once for `security` to read **Bark Safe Storage** from your Keychain. Sites that store sessions in `localStorage` or IndexedDB rather than cookies will ask you to sign in again.\n- Bark is now macOS Apple Silicon only; Intel Macs, Windows, and Linux remain on `0.1.32`.\n\n### Highlights & fixes\n\n- Seamless **Restart to Update** that keeps your window visible with live progress through the first painted frame.\n- Docked Developer Tools beside pages across Chromium and WebKit, plus Adaptive Dark Mode for WebKit on supported macOS versions.\n- Fixed right-click menus, the `+` New menu, collapsed folder previews, and Little Arc's **Open in…** space picker flickering or dropping row clicks on hover.\n- Kept Favorite and Pinned tab bookmark icons and tint rings steady across reloads and navigations.\n- Fixed inactive monochrome Unicode space icons fading out in release builds.\n\nThis release was made past the engine security check (`allow_old_engine`): its Chromium lacks a Critical or High security fix Chrome stable has shipped, or the check could not tell."
+		},
+		{
+			"version": "0.1.61",
+			"title": "Liquid Glass and faster restarts",
+			"published": "2026-12-20T16:47:46Z",
+			"beta": true,
+			"notes": "Menus, popovers, the find bar, and floating panels now use native Liquid Glass on macOS, with automatic fallback when Reduce Transparency is enabled.\n\nUpdating Bark on macOS restarts faster and shows update progress right through the first painted frame. WebKit pages can follow Adaptive Dark Mode on supported macOS versions, and browsing history keeps a site's icon for pages visited within it.\n\nUnder the hood, Bark's UI surfaces and mod widgets now run on Tessera's unified, token-closed design system for consistent styling and smooth live theme updates.\n\nThis release was made past the engine security check (`allow_old_engine`): its Chromium lacks a Critical or High security fix Chrome stable has shipped, or the check could not tell."
+		},
+		{
+			"version": "0.1.60",
+			"title": "Renaming tabs and searching pages",
+			"published": "2026-12-19T23:19:58Z",
+			"beta": true,
+			"notes": "When you rename a pinned tab, Bark selects the whole name, including emoji. Reopening Find also selects your current search so you can type a new one immediately.\n\nScreen readers can identify the highlighted result as soon as the command bar opens. Bark also ignores clicks from widget controls that have been replaced.\n\n**Engine warning** — This beta uses Chromium 158.0.8127.108. Bark’s release check reported missing Critical and High security fixes.\n\nThis release was made past the engine security check (`allow_old_engine`): its Chromium lacks a Critical or High security fix Chrome stable has shipped, or the check could not tell."
+		},
+		{
+			"version": "0.1.59",
+			"title": "Docked Developer Tools and Split View previews",
+			"published": "2026-12-19T22:04:08Z",
+			"beta": true,
+			"notes": "Developer Tools now open beside the page in both Chromium and WebKit. Press ⌥⌘I to toggle the panel, drag the divider to set its width, or double-click the divider to reset it. Inspect Element uses the same panel.\n\nDragging a sidebar tab into Split View now shows a preview of the page. Tab icons stay in place during reloads, and pages and Favorites have more consistent corners.\n\nRestart to Update works more reliably in full screen. Bark can also quit while macOS is waiting for a Bluetooth permission decision during phone passkey sign-in.\n\nThis release was made past the engine security check (`allow_old_engine`): its Chromium lacks a Critical or High security fix Chrome stable has shipped, or the check could not tell."
+		},
+		{
+			"version": "0.1.58",
+			"title": "Smoother settings and sidebar animations",
+			"published": "2026-12-19T18:36:18Z",
+			"beta": true,
+			"notes": "Settings icons now tilt and settle with the row highlight as you move the pointer. The selection indicator follows quick changes of direction, and switches stop redrawing as soon as the knob reaches its destination. These animations respect Reduce Motion.\n\nThe command palette, popovers, tab moves and widgets now share the same style and motion system. The palette also keeps its labels and panels inside very narrow windows.\n\nThis release was made past the engine security check (`allow_old_engine`): its Chromium lacks a Critical or High security fix Chrome stable has shipped, or the check could not tell."
+		},
+		{
+			"version": "0.1.57",
+			"title": "Full screen and seamless updates",
+			"published": "2026-12-18T22:14:48Z",
+			"beta": true,
+			"notes": "- Restored native macOS full-screen support (green button, ⌃⌘F, View → Toggle Full Screen, and full-screen video).\n- Restored the seamless no-restart update animation without requiring Screen Recording permission, and prevented exiting Chromium helper processes from canceling the handoff.\n\nThis release was made past the engine security check (`allow_old_engine`): its Chromium lacks a Critical or High security fix Chrome stable has shipped, or the check could not tell."
+		},
+		{
+			"version": "0.1.56",
+			"title": "Command bar and overlay fixes",
+			"published": "2026-12-18T12:55:06Z",
+			"beta": true,
+			"notes": "- Fixed overlay and command bar lockups by serializing native host output and ensuring reopened overlays invalidate immediately after fading out.\n- Fixed page lag under dark appearance by skipping dark-page layout probes on hidden/light pages and throttling post-load DOM mutation checks.\n- Fixed navigation and UI stutters on large history databases by enabling SQLite WAL mode on the local visit journal (with WAL truncation on delete/clear).\n- Reduced native bridge and Rune UI projection overhead for snappier responsiveness.\n\nThis release was made past the engine security check (`allow_old_engine`): its Chromium lacks a Critical or High security fix Chrome stable has shipped, or the check could not tell."
+		},
+		{
+			"version": "0.1.55",
+			"title": "Passkeys in Chromium and full history",
+			"published": "2026-12-18T01:03:45Z",
+			"beta": true,
+			"notes": "## New\n- **Passkeys in Chromium pages.** Sign in with Touch ID, a phone (QR code) or a USB security key. iCloud Keychain passkeys are not supported yet.\n- **Full history.** Bark keeps a history of every visit for each profile, and History lists each one.\n- **Share Favorites across profiles.** A new option shows the same Favorites in every profile.\n- **Archive Tabs Below** is in a Today tab's menu.\n- Chromium videos float in the Mac's own Picture in Picture player.\n- Arc Favorites import into the spaces that share their source profile.\n- Site Controls shows each extension's icon.\n\n## Fixes\n- Pages that are already dark are no longer darkened a second time by automatic dark mode.\n- A tab closes at once, even while its page is still asking to leave.\n- Frames in a dark page are drawn dark too, so 1Password and other embedded frames no longer show a white background.\n- The update card's rows and close button react to hover and press.\n- The tab switcher no longer points at a tab that was closed while it was open.\n\n## Changed\n- Boosts no longer has the Colours and Tint options.\n- The command palette and the Archive have been redrawn on a faster renderer.\n\n## Thanks\nThank you to artile (#61 full history, #79 Arc Favorites, #157 passkeys), cihadaydemir (#73 shared Favorites), przytrzask (#71 Archive Tabs Below) and wezter96 (#64 agent groups).\n\nThis release was made past the engine security check (`allow_old_engine`): its Chromium lacks a Critical or High security fix Chrome stable has shipped, or the check could not tell."
+		},
+		{
+			"version": "0.1.53",
+			"title": "Chromium startup and tracker blocking",
+			"published": "2026-12-17T15:18:26Z",
+			"beta": true,
+			"notes": "## Fixes\n- **Chromium tabs load again.** In 0.1.52 no Chromium tab loaded: the engine's helper processes could not start in the signed app.\n\n## New\n- Ad and tracker blocking on Chromium now uses Brave's filter engine, and EasyList and EasyPrivacy are on by default (Settings → Privacy keeps the lists you chose).\n- Sidebar items and Favorites can be dragged, and a dropped tab lands where you let go of it.\n- Restarting to update shows the app's place until the new version is up.\n\n## Thanks\nThank you to the people whose pull requests shaped this and earlier releases: just-be-dev (#67, tracing extensions breaking to the client hints listener), bl42 (#69, ⌃W Close Tab on Linux and Windows), lancewilhelm (#51, mouse back and forward buttons), and artile (#56 folding Pinned, #57 site searches, #59 Arc's key map and ⌃Tab, #60 Arc's sidebar sizing).\n\nThis release was made past the engine security check (`allow_old_engine`): its Chromium lacks a Critical or High security fix Chrome stable has shipped, or the check could not tell."
+		},
+		{
+			"version": "0.1.52",
+			"title": "Air Traffic Control",
+			"published": "2026-12-17T13:34:56Z",
+			"beta": true,
+			"notes": "## New\n- **Air Traffic Control**, as in Arc: Settings → General → Air Traffic Control sends links from other apps, addresses you type and the redirects they lead to into a profile of your choosing or a Little Arc. Arc's meet.google.com route is there from the start.\n- **Split View as in Arc**: drag a tab or a link onto the page to split it, stack panes with Flip Split View, Expand Current Split, Swap Panes, and ⌃⇧1–4 to focus a pane (⌃⇧− closes it).\n- A Pinned tab's or Favorite's links float in Peek on their own site too. ⌘-click Open in Tab loads the page in the tab Peek came from.\n- Back on a tab a link opened closes it and shows the tab the link was in.\n- Arc's update cards are back: \"An update is ready!\" and \"Bark updated!\"\n\n## Fixes\n- Letting go of ⌃ after ⌃Tab now goes to the tab you chose, and recording a new shortcut in Settings hears your keys.\n- ⌘A, ⌘C and right-click work on web pages again, and pages get ⌘K back.\n- A Little Arc no longer brings the main window forward with it.\n- Duplicate Tab and Copy URL work on a page that is still loading.\n- Typing a bare `https://` no longer tries to open it, and international addresses open instead of being searched.\n\nThis release was made past the engine security check (`allow_old_engine`): its Chromium lacks a Critical or High security fix Chrome stable has shipped, or the check could not tell."
+		},
+		{
+			"version": "0.1.46",
+			"title": "Crash recovery for tabs",
+			"published": "2026-12-16T19:58:18Z",
+			"beta": true,
+			"notes": "## Fixes\n- Chromium no longer crashes when a page opens a window from a brand-new tab.\n- A tab whose page crashes no longer takes all of Bark down. The tab shows Reload instead.\n- Links clicked in other apps while Bark is running open in a Little Arc again.\n- A Chromium tab no longer loses the keyboard after closing a tab opened with ⇧⌘-click.\n- Sites whose protected video fails in Chromium move to WebKit.\n\n## Arc import\n- Pinned split views come over as splits, and pinned tabs come over whatever their address.\n- Pinned tabs remember their page, as in Arc.\n- Today tabs and the Archive are imported.\n\n## Extensions\n- Chrome extensions are shared with WebKit tabs."
+		},
+		{
+			"version": "0.1.45",
+			"title": "Keyboard shortcuts on websites",
+			"published": "2026-12-16T12:30:43Z",
+			"beta": true,
+			"notes": "- **Site shortcuts work in Chromium tabs.** ⌘K on GitHub and other sites' own shortcuts, and plain typing, now reach the page after switching tabs or closing the palette, without clicking into it first.\n- **Extension popups open under their button**, not in the window's corner, and stay inside the window.\n- **Hovering the sidebar stays in step with the pointer**, including while an extension popup is open or Bark is in the background.\n- **The reload button's arrow turns smoothly on hover.** With Reduce Motion it stays still.\n- **The new-item menu is always darker than the sidebar**, so it stands out on every theme."
+		},
+		{
+			"version": "0.1.42",
+			"title": "Scrolling in restored tabs",
+			"published": "2026-12-16T10:28:41Z",
+			"beta": true,
+			"notes": "- **Scrolling draws Chromium pages correctly.** On some sites, such as X, a tab restored at launch could slide down as you scrolled, leaving black above it. Bark no longer takes two snapshots of a page at once, which left the page drawn out of place."
+		},
+		{
+			"version": "0.1.41",
+			"title": "1Password desktop integration",
+			"published": "2026-12-16T10:03:20Z",
+			"beta": true,
+			"notes": "- **1Password connects to its desktop app again.** Bark now signs its browser process the way 1Password expects, so the extension unlocks through the 1Password app instead of stalling on its splash screen or asking you to sign in. macOS may ask once whether Bark can use \"Bark Chromium Safe Storage\": choose Always Allow, or Chromium's saved sign-ins can't be read.\n- **The command palette shows above extension popups.**"
+		},
+		{
+			"version": "0.1.40",
+			"title": "Tab switching and shared sign-ins",
+			"published": "2026-12-16T00:10:42Z",
+			"beta": true,
+			"notes": "- **Chromium tabs show their own page again.** Switching to a Chromium tab no longer leaves another tab's page, or a blank area, in the window.\n- **Your sign-ins work in both engines.** Bark now keeps each profile's cookies in its own encrypted store, and Chromium and WebKit both take them from it before a page loads, including after links and sign-in redirects. Signing in or out in one engine carries over to the other. On first launch, the sign-ins brought over from the old Bark are shared with WebKit too."
+		},
+		{
+			"version": "0.1.39",
+			"title": "Sign-in and pointer crash fixes",
+			"published": "2026-12-15T22:40:19Z",
+			"beta": true,
+			"notes": "**Fixes for 0.1.37's crashes.** 0.1.37 could quit the moment the pointer moved over a page, and when a site opened a sign-in window. Both are fixed: please update.\n\n- Moving the pointer over a page, typing in one, and a page asking for full screen no longer crash Bark.\n- A site's sign-in window (Sign in with Google, say) opens in a window of its own and tells the site when you're signed in."
+		},
+		{
+			"version": "0.1.37",
+			"title": "A first look at the new Mac app",
+			"published": "2026-12-15T19:21:15Z",
+			"beta": true,
+			"notes": "**Bark's new Mac app.** This beta replaces the Electron app with Bark's own native window and its own build of Chromium. Your profiles, tabs, sidebar and settings come over on first launch, and so do your sign-ins (macOS asks once to let Bark read the old app's Safe Storage key).\n\n- Extensions run as they do in Chrome: their buttons, badges and popups sit in the toolbar, and you can add them from the Chrome Web Store or from a folder.\n- Video and audio play with H.264 and AAC.\n\nBark is now for Apple Silicon Macs only. Tell us what breaks with Feedback in the menu."
+		},
+		{
+			"version": "0.1.34",
+			"title": "New themes, security keys and Peek",
+			"published": "2026-12-13T14:04:40Z",
+			"beta": true,
+			"notes": "### New in this beta\n\n- **New themes.** Bark's built-in themes are redone: ten distinct ones (Bark, Graphite, Paper, Sky, Ocean, Moss, Rose, Dusk, Sunset and Aurora), each with a soft light look and a deep dark look that follow your system's appearance. Lilac, Mint, Lemon, Berry, Sand, Candy, Midnight and Ember are gone; a profile that used one switches to Bark. Themes you edited or imported from Arc are unchanged.\n- **Coloured accents in dark themes.** Dark themes now keep their own accent colour instead of a washed-out near white, while staying just as readable.\n- **USB security keys on the Mac.** Passkeys on a USB security key work, including entering its PIN, in Chromium and WebKit tabs alike.\n- **Peek works over WebKit tabs.** Peek opens over any tab, whichever engine it runs in, and Escape closes it from a WebKit page.\n- **Longer titles in the sidebar.** Tab titles use the room the hidden close button leaves.\n- **Safer session saving.** Bark retries a session save that fails, so a hiccup doesn't lose your tabs."
+		},
+		{
+			"version": "0.1.33",
+			"title": "Full-quality streaming on Mac",
+			"published": "2026-12-13T00:50:26Z",
+			"beta": true,
+			"notes": "### New in this beta\n\n- **Netflix and other streaming services play in full quality on the Mac.** On macOS 14 and later, Netflix, Prime Video, Disney+, Max, Apple TV, Apple Music, Hulu, Peacock and Paramount+ now open in WebKit, inside the same window as your other tabs, so their protected video plays at full resolution. Every other site stays in Chromium, extensions included.\n- **Choose the engine per site.** Settings → General → *Open this site in WebKit* moves the site you're on to the other engine, and Bark remembers your choice.\n- **Sign-ins come along.** When a tab moves between engines, it brings that site's cookies with it, so you usually stay signed in. Some sites that check your device may still ask you to sign in again.\n- **Encrypted folder sync (opt-in).** Bark Sync can keep your browser data in a folder you choose, encrypted on your Mac before it's written.\n\n### Known limits\n\n- In WebKit tabs, downloads and extensions don't work yet.\n- A link to a streaming service clicked inside a Chromium tab stays in Chromium. Type the address, or open it in a new tab, to get WebKit."
+		},
+		{
+			"version": "0.1.32",
+			"title": "Beta updates and the Bark Store",
+			"published": "2026-12-12T22:32:33Z",
+			"beta": false,
+			"notes": "### New\n- **Beta updates** are available in Settings → About. Turn them on to try upcoming releases early. They’re off by default. Turn them off again to receive the next newer stable version.\n- Browse the **Bark Store** in Settings → Extensions and add mods to your sidebar, command palette and sites.\n- Extensions can now open side panels. Bark also shows the extension badge for the active tab.\n\n### Improvements and fixes\n- Background tabs adapt to memory pressure while Bark protects pages you’re using.\n- The sidebar media player has clearer controls, and zoomed pages show their zoom level in the top-right corner.\n- Fixed Google sign-in and opening local web pages from Finder on macOS."
+		},
+		{
+			"version": "0.1.31",
+			"title": "Pinned tabs stay pinned",
+			"published": "2026-12-09T16:13:55Z",
+			"beta": false,
+			"notes": "### New\n- **Pinned tabs:** closing a pinned tab keeps it in Pinned, and its × turns into a − that unpins it, as in Arc.\n- **Windows and Linux:** new installs start in the unified top bar, which now has the app menu (File, Edit, View, Tabs and the rest) built in.\n- Bark's source is now open under the MIT License.\n\n### Fixed\n- Close Tab in a pinned tab's menu now puts it to sleep instead of removing it."
+		},
+		{
+			"version": "0.1.30",
+			"title": "A unified top bar and new Mac icons",
+			"published": "2026-12-09T15:42:59Z",
+			"beta": false,
+			"notes": "### New\n- **Windows and Linux:** a new unified top bar window layout, and an option to hide the window buttons for tiling window managers.\n- **Mac:** a new app icon with dark, clear and tinted looks, and a choice of twelve alternate Dock icons.\n- The tab, folder and site \"…\" menus now use Bark's own look.\n- Importing from Chrome now brings in the bookmarks stored in your signed-in Google account.\n\n### Fixed\n- 1Password's popup no longer hangs on \"Loading\", and its connection to the app no longer drops.\n- The command palette stays fast to type in with a long history.\n- Two-tone favicons (like X's) are no longer inverted on a matching theme."
+		},
+		{
+			"version": "0.1.28",
+			"title": "Touch ID passkeys",
+			"published": "2026-12-08T09:21:31Z",
+			"beta": false,
+			"notes": "## What's new\n\n- **Sign in with Touch ID passkeys.** Sites that support passkeys can now use Touch ID on the Mac, and when a site finds more than one passkey, Bark lets you pick the account.\n- **Send Feedback.** Report a bug or suggest an idea from Help ▸ Send Feedback… (⌥⌘F), the speech bubble beside Downloads, or the palette. A bug report can include a screenshot of the tab.\n- **Themes with more depth.** Richer presets, a two-colour mesh fill and light from above, with polished sidebar surfaces and contrast.\n\n## Fixes\n\n- Favicons now show for sites behind a sign-in. Bark fetches a tab's icon with that profile's cookies, as other browsers do.\n- A tab toggled with ⌘D goes back to where it was."
+		},
+		{
+			"version": "0.1.27",
+			"title": "Sleeping Favorites and pinned tabs",
+			"published": "2026-12-07T23:03:25Z",
+			"beta": false,
+			"notes": "## What's new\n\n- **Closing a Favorite or Pinned tab puts it to sleep** instead of removing it. As in Arc, Close Tab, ⌘W and the row's close button close its page and keep the tab where it is, showing the next tab in its place.\n- **Rename Favorite and Pinned tabs.** Rename Tab… in the tab's menu, or a double-click on a Pinned tab, gives it a name shown in place of its page's title. An empty name, or moving it to Today, goes back to the title.\n- **Pinch to zoom** on a trackpad now zooms into the page.\n\n## Fixes\n\n- Dragging a tab to the top of Pinned is easier: it no longer has to hit the top third of a first folder's header, and dropping on the profile's name puts it at the very top.\n- Collapsing or expanding a folder folds its tabs in place, instead of sliding the rows below over the ones fading out.\n- The search engine menu's options are readable in a dark theme."
+		},
+		{
+			"version": "0.1.26",
+			"title": "Dashlane autofill",
+			"published": "2026-12-07T15:20:27Z",
+			"beta": false,
+			"notes": "## What's new\n\n- **Dashlane autofill works.** Dashlane showed no icon and offered to fill nothing, because Bark told extensions every tab was inactive. Extensions now learn which tab is active and which window it is in, as in Chrome, so password managers and other extensions that wait for the active tab work too.\n- **Private profiles get your extensions**, from the profile you opened before them, read-only. What you install while in Private is removed when it closes. **New Private Profile** is in the Profiles menu.\n- **Clear Cache** and **Clear Cache and Hard Reload** (⌥⇧⌘R) are in the View menu and the command palette.\n- Typing `bark://extensions`, `chrome://extensions` or `chrome://settings/…` opens Settings on the matching section, instead of an empty page or an error.\n- For agents: `bark extension-logs <id>` (and the MCP tool `extension_logs`) shows what an extension logged since Bark started, from its service worker, its pages and its content scripts, with `--level` and `-f` to follow. A password manager's logs ask you first.\n\n## Fixes\n\n- **Clear** sits on its own row above New Tab, so it works with nothing pinned.\n- Pinned extensions in the sidebar's address stay put when its buttons appear.\n- Importing from Chrome no longer hangs on Scanning at first launch, and imported cookies come across more completely.\n- Cancelling a page's \"Leave site?\" prompt while quitting no longer force-quits Bark."
+		},
+		{
+			"version": "0.1.24",
+			"title": "The extensions menu",
+			"published": "2026-12-07T11:16:24Z",
+			"beta": false,
+			"notes": "## What's new\n\n- **Extensions menu**, as in Arc: every extension in the profile you're in, with its icon. Choose one to open its popup, even if it isn't pinned to the toolbar. Below them, **Add Extension…** opens the Chrome Web Store and **Manage Extensions…** opens Settings ▸ Extensions.\n- The menu bar now follows Arc's: **Profiles**, **Tabs** and a new **Archive** menu (Show Archive, Clear Today).\n- Add Extension and Manage Extensions are in the command palette too."
+		},
+		{
+			"version": "0.1.23",
+			"title": "Importing spaces from Arc",
+			"published": "2026-12-07T11:04:41Z",
+			"beta": false,
+			"notes": "- Fixed importing from Arc putting the pinned tabs of every space into the current profile. Each space now comes over as a profile of its own, with its name, emoji and theme (or into the profile already named after it), and your sign-ins and extensions come along into each.\n- Added styled screenshots: `bark shot` and the `screenshot_styled` MCP tool frame a page, an element or a picture on a background, sized for where it's posted, including device frames, tilted shots and lens shots."
+		},
+		{
+			"version": "0.1.22",
+			"title": "Signing in with Google",
+			"published": "2026-12-06T18:07:46Z",
+			"beta": false,
+			"notes": "- Fixed \"We couldn't verify this browser\" and other Cloudflare Turnstile failures when signing in (for example, Typefully's Google sign-in). Frames from other sites now see the same browser identity as the page."
+		},
+		{
+			"version": "0.1.21",
+			"title": "Cloudflare verification",
+			"published": "2026-12-06T14:28:17Z",
+			"beta": false,
+			"notes": "- Fixed Cloudflare's \"verify you are human\" check and Turnstile widgets failing on many sites. Bark now sends the same browser hints with each page load that Chrome does."
+		},
+		{
+			"version": "0.1.20",
+			"title": "Protected video playback fixes",
+			"published": "2026-12-06T12:05:21Z",
+			"beta": false,
+			"notes": "Prime Video, Netflix, Disney+ and other DRM video now play on the Mac. In 0.1.19 Widevine was present but macOS refused to load it, so protected video failed to start."
+		},
+		{
+			"version": "0.1.19",
+			"title": "Widevine on Mac",
+			"published": "2026-12-05T23:49:04Z",
+			"beta": false,
+			"notes": "Prime Video, Netflix, Disney+ and other DRM video now play on the Mac: Bark runs on castlabs' Electron, which carries Widevine, and the Mac app is VMP-signed. Windows and Linux builds have Widevine but are not VMP-signed yet, so those sites may still refuse to play there."
+		},
+		{
+			"version": "0.1.18",
+			"title": "Private profiles and browser imports",
+			"published": "2026-12-05T19:49:02Z",
+			"beta": false,
+			"notes": "## New\n\n- **Private profile** (⇧⌘N): browse in a profile that keeps nothing on disk, hidden from agents, gone when you close it or quit.\n- **Import from Chrome, Edge, Brave, Vivaldi and Chromium**: bookmarks into a Pinned folder, and recent history so the command bar knows your sites from day one. Arc import now works on Windows too.\n- **Choose your search engine** in Settings ▸ General: Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Perplexity or your own.\n- **Clear Browsing Data…** (⇧⌘⌫) in Settings ▸ Privacy.\n- **Intel Macs** get their own build.\n- **Make Bark the default browser** on Windows and Linux.\n\n## Safer\n\n- Sites only get the permissions Bark asks you about; opening another app asks first.\n- Downloads are marked as from the internet, and files that run code ask Keep or Discard before they are kept or opened.\n- Installing an extension shows what it can do first.\n- The address bar never runs `javascript:`, and a site whose certificate you visited anyway says Not Secure.\n- Agent control is off until you turn it on in Settings ▸ Agents.\n- Bark asks before quitting with downloads in progress, and offers Retry for failed ones.\n- Profile files are written safely and recovered from a backup if one is damaged.\n- A page that stops responding offers Wait or Reload.\n\n## Privacy\n\n- Anonymous usage is shared only after you choose on the welcome, and can be turned off in Settings ▸ Privacy. What is sent: https://barkbrowser.com/privacy"
+		},
+		{
+			"version": "0.1.17",
+			"title": "Automatic updates on Windows and Linux",
+			"published": "2026-12-04T22:28:14Z",
+			"beta": false,
+			"notes": "Bark now updates itself on Windows and Linux too. Install with the Windows installer, run the AppImage, or install the .deb, and new versions arrive on their own from then on (the portable zip and the tarball still don't update). Updating from 0.1.16 or earlier on Windows and Linux needs this one install by hand."
+		},
+		{
+			"version": "0.1.15",
+			"title": "Window opacity",
+			"published": "2026-12-04T21:46:50Z",
+			"beta": false,
+			"notes": "- **Window opacity**: Settings ▸ Appearance can now make the window's backdrop see-through, from 30% to solid, so the desktop shows behind the sidebar while pages stay solid. On macOS and Windows 11 (22H2 and later) it changes at once; on Linux it takes effect the next time Bark opens.\n- **Softer grain on Linux and Windows**: the film grain on the intro, onboarding and themes no longer looks harsh on 1x screens."
+		},
+		{
+			"version": "0.1.14",
+			"title": "Anonymous usage reports",
+			"published": "2026-12-04T19:40:58Z",
+			"beta": false,
+			"notes": "- **Anonymous usage data.** Bark now shares which features are used, how many tabs and profiles it has at launch, and what went wrong when something fails, under a random id for the install. It never sends the pages you visit, their titles or anything you type, and file paths, addresses and emails are taken out of errors before they leave your Mac. Turn it off in Settings ▸ About ▸ Share anonymous usage.\n- The Picture in Picture player's back-to-tab button now brings Bark forward on the video's tab.\n- The sidebar's address lights its rim while a page loads.\n- The open Favorite's halo stays round behind its ring."
+		},
+		{
+			"version": "0.1.13",
+			"title": "Bark comes to Windows and Linux",
+			"published": "2026-12-04T18:01:47Z",
+			"beta": false,
+			"notes": "## Bark on Windows and Linux\n\nBark now comes for Windows and Linux as well as the Mac.\n\n- **Windows** (x64): an installer, or a zip that runs without installing.\n- **Linux** (x64 and ARM64): an AppImage, a .deb, or a tarball.\n\nThese builds don't update themselves yet: get new versions from [barkbrowser.com](https://barkbrowser.com) or this page. They aren't code-signed yet, so Windows may warn the first time Bark opens.\n\n## What's new\n\n- **Settings**: a new Settings sheet, where you can install extensions.\n- **Address bar on top of the page**, Dia-style, now the default. Arc's address bar at the top of the sidebar is still there: View ▸ Switch Address Bar Layout.\n- **Little Arc** grows into the main window when you choose Open in Bark.\n- **Onboarding** follows straight on from the intro on first launch, and no longer drops frames.\n- **Tabs** show what they last looked like while their page loads again.\n- **Rounded corners** have a squircle shape.\n- **Picture in Picture** stays over other apps in full screen.\n- Clearing Today keeps the tab you're on in front."
+		},
+		{
+			"version": "0.1.12",
+			"title": "1Password popups",
+			"published": "2026-12-03T23:42:06Z",
+			"beta": false,
+			"notes": "- 1Password's welcome page and popup open again instead of staying blank. To let the 1Password app connect, add Bark under 1Password → Settings → Browser → Add Browser….\n- A page that comes up blank says why, a page asks before you leave a form you've filled in, and the address bar suggests spellings."
+		},
+		{
+			"version": "0.1.11",
+			"title": "Meet the sitting dog",
+			"published": "2026-12-03T19:55:13Z",
+			"beta": false,
+			"notes": "- Bark has a new logo: the sitting dog, in the app and its intro.\n- Media players in the sidebar stack up and fan out on hover.\n- An agent at work shows a crystal orb in your theme's accent colour.\n- Quick actions spark when they finish, and toasts spring in and draw their check.\n- The open Favorite has its ring back, polished like metal in its colour.\n- In full screen, the window's buttons are drawn in the sidebar.\n- Fixed requests that Electron refused when nothing handled them."
+		},
+		{
+			"version": "0.1.10",
+			"title": "Closing the sidebar media player",
+			"published": "2026-12-03T16:58:15Z",
+			"beta": false,
+			"notes": "- The media player in the sidebar has an X that pauses it and closes it."
+		},
+		{
+			"version": "0.1.9",
+			"title": "Extension startup and pinned extensions",
+			"published": "2026-12-03T16:30:18Z",
+			"beta": false,
+			"notes": "- Fixed: the 1Password extension never started, so it could not connect to the 1Password app. Other extensions built the same way start now too.\n- Pinned extensions sit at the right end of the address bar, and slide over when Copy Link and Site Controls appear on hover.\n- A tab group's colour is drawn as a straight bar."
+		},
+		{
+			"version": "0.1.8",
+			"title": "Command bar typing and image actions",
+			"published": "2026-12-03T16:12:47Z",
+			"beta": false,
+			"notes": "- Fixed: typing in the command bar stopped as soon as it suggested a site to complete to. You can now keep typing.\n- Right-clicking an image offers Copy Image and Copy Image Address.\n- An open Favorite is ringed in its icon's own color, and hovering a Favorite hints at it."
+		},
+		{
+			"version": "0.1.7",
+			"title": "Little Arc shortcuts",
+			"published": "2026-12-03T14:38:04Z",
+			"beta": false,
+			"notes": "- In a Little Arc, ⌘O opens the page as a tab in the main window, as in Arc. The Open in Bark button shows the shortcut.\n- Making a Little Arc big (its green button, or a double-click on its title bar) also opens it as a tab.\n- Copying a Little Arc's link (Copy Link, ⇧⌘C or ⌥⇧⌘C) now says \"Copied URL\" in its toolbar.\n- Over Peek, ⌘O opens the page in a tab."
+		},
+		{
+			"version": "0.1.6",
+			"title": "Blank tab fixes",
+			"published": "2026-12-03T14:06:43Z",
+			"beta": false,
+			"notes": "- Fixes tabs showing a blank page in 0.1.5 while the site kept running (a playing video could still be heard)."
+		},
+		{
+			"version": "0.1.5",
+			"title": "Copy URL and more keyboard shortcuts",
+			"published": "2026-12-03T13:31:37Z",
+			"beta": false,
+			"notes": "## What's new\n\n- **Copy URL toast**: ⇧⌘C now says \"Copied URL\" in a toast at the bottom of the page, as Arc does.\n- **More of Arc's shortcuts**:\n  - ⌥⇧⌘C copies the URL as a Markdown link\n  - ⇧⌘2 takes a screenshot (copied, and saved to Downloads)\n  - ⌘1–⌘8 go to a tab, ⌘9 to the last one\n  - ⌃1–⌃9 go to a profile\n  - ⇧⌘R reloads without the cache\n  - ⌘+, ⌘- and ⌘0 zoom\n  - ⌥⌘U views the page's source\n  - ⌘P prints\n- **Keyboard Shortcuts sheet**: ⌘/ (or Help ▸ Keyboard Shortcuts) lists every shortcut, searchable.\n- **Inline address completion**: typing in the command bar completes to the site you visit most that starts with it. Enter goes there, Tab or → takes the completion.\n- **Smoother sidebar**: half the dropped frames, and a clicked tab shows sooner."
+		},
+		{
+			"version": "0.1.4",
+			"title": "Automatic updates",
+			"published": "2026-12-03T11:12:21Z",
+			"beta": false,
+			"notes": "## New\n\n- **Bark now updates itself, as Arc does.** It checks quietly in the background, downloads new versions on its own, and shows **Restart to Update** at the foot of the sidebar when one is ready. Ignore it and the update is installed the next time you quit. **Bark → Check for Updates…** checks right away. This is the last version you need to download by hand.\n- **The `bark` command line tool and MCP server come with Bark** (since 0.1.3), and update with it. Choose **View → Install Command Line Tool…** to put `bark` on your PATH, then give Claude Code Bark's tools with `claude mcp add bark -- bark mcp`.\n\n## Fixed\n\n- The sidebar's media player now shows what tabs are playing in the released app (a file was missing from 0.1.2 and 0.1.3)."
+		},
+		{
+			"version": "0.1.3",
+			"title": "Command line tools and MCP",
+			"published": "2026-12-03T10:37:27Z",
+			"beta": false,
+			"notes": "## New\n\n- **The `bark` command line tool and MCP server now come with Bark.** Choose **Install Command Line Tool…** in the View menu (or the command palette) to put `bark` on your PATH, then give Claude Code Bark's tools with `claude mcp add bark -- bark mcp`. Agents can open, read and act on tabs, take screenshots across devices, and run scripts, asking you first for anything sensitive.\n- **Split View**: show tabs side by side."
+		},
+		{
+			"version": "0.1.2",
+			"title": "Folders and Boosts",
+			"published": "2026-12-03T01:05:57Z",
+			"beta": false,
+			"notes": "- Pinned tabs can sit in folders, and folders in folders, as in Arc. Importing from Arc keeps its folders.\n- Boosts, as in Arc: CSS, JavaScript, Zap, font, colours and tint for any site. Bark asks before running a boost's new JavaScript.\n- Reopen closed tabs with ⇧⌘T, and find pages you have visited in the palette.\n- Peek links from Favorites and Pinned tabs. Links opened from other apps open in Little Arc.\n- Find in page (⌘F).\n- The Archive: Today tabs left unseen go there, as do tabs cleared from Today. Choose how long a tab may go unseen, and search, reopen or forget archived tabs.\n- Play and pause a background tab's media from the sidebar, and mute tabs from their rows.\n- Full screen videos fill the window, and videos can float in Picture in Picture.\n- The theme editor works like Arc's, and themes are easier to make.\n- Profile swipes settle at the speed of your fingers, and the profile icons sit centred in the bottom bar.\n- Sites ask before using the camera, microphone, location or notifications, with an Arc-style prompt under the address bar: Block, Allow Once or Allow."
+		},
+		{
+			"version": "0.1.1",
+			"title": "A new installer",
+			"published": "2026-12-02T19:39:36Z",
+			"beta": false,
+			"notes": "- The installer now opens on the intro's grainy paper, with its colour in the corners and an arrow from Bark to Applications."
+		},
+		{
+			"version": "0.1.0-test.1",
+			"title": "First test build",
+			"published": "2026-12-02T17:50:43Z",
+			"beta": true,
+			"notes": "Test build of Bark from commit 8929f67. Apple Silicon Macs only (arm64), macOS 13+. Signed and notarized: open the DMG and drag Bark to Applications."
+		}
+	]
+}
