@@ -15,6 +15,7 @@ import {
 	type ArcLibrary,
 	type ArcSelection,
 	type ArcSpace,
+	type SplitOrientation,
 } from "@bark/protocol"
 
 /** What Arc's sidebar file holds; the profile adds the cookies and extensions (`arc-import.ts`). */
@@ -176,25 +177,23 @@ export const keepsImportedAddress = (url: string): boolean => {
 }
 
 /**
- * The shares Arc keeps of a split's panes (`itemWidthFactors`), alternating a pane's id with its share;
- * none when what it kept is not that.
- *
- * BOUNDARY: `view` is a split's `splitView` from Arc's file.
+ * BOUNDARY: Arc's splitView stores alternating pane ids and shares in itemWidthFactors
+ * for both orientations. Older files without a known direction open side by side.
  */
-const sharesOf = (view: unknown): ReadonlyMap<string, number> => {
+const splitLayoutOf = (view: unknown) => {
+	const layout = Option.getOrUndefined(decodeJson(view))
+	const orientation: SplitOrientation =
+		layout?.["layoutOrientation"] === "vertical" ? "Vertical" : "Horizontal"
 	const shares = new Map<string, number>()
-	const factors = decodeJson(view).pipe(
-		Option.map((each) => each["itemWidthFactors"]),
-		Option.filter(Array.isArray),
-		Option.getOrElse((): ReadonlyArray<unknown> => []),
-	)
+	const factors = layout?.["itemWidthFactors"]
+	if (!Array.isArray(factors)) return { orientation, shares }
 	for (let at = 0; at + 1 < factors.length; at += 2) {
 		const id = factors[at]
 		const share = factors[at + 1]
 		if (typeof id === "string" && typeof share === "number" && Number.isFinite(share) && share > 0)
 			shares.set(id, share)
 	}
-	return shares
+	return { orientation, shares }
 }
 
 /**
@@ -299,10 +298,10 @@ export const parseArcSidebar = (
 			if (splitView !== null || (child.data["tabGroup"] ?? null) !== null) {
 				const panes = tabsUnder(child.id, folders, seen)
 				if (splitView === null || panes.length < 2) return panes
-				const shares = sharesOf(splitView)
+				const { orientation, shares } = splitLayoutOf(splitView)
 				return panes.map((pane) => ({
 					...pane,
-					split: { id: child.id, share: shares.get(pane.id) ?? null },
+					split: { id: child.id, orientation, share: shares.get(pane.id) ?? null },
 				}))
 			}
 			const list = decodeList(child.data["list"])

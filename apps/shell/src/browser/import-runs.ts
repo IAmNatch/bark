@@ -24,6 +24,7 @@ import {
 	ProfileIcon,
 	ProfileId,
 	SplitId,
+	type SplitOrientation,
 	type TabId,
 	type TabZone,
 	type Theme,
@@ -216,27 +217,28 @@ export const makeImportRuns = Effect.fn("Browser.makeImportRuns")(function* ({
 	 * screen whole.
 	 */
 	const joinArcSplits = (owner: Profile, added: ReadonlyArray<{ tab: TabId; item: ArcItem }>) => {
-		const panes = new Map<string, Array<{ tab: TabId; share: number | null }>>()
-		for (const { tab, item } of added)
-			if (item.split !== undefined)
-				panes.set(item.split.id, [
-					...(panes.get(item.split.id) ?? []),
-					{ tab, share: item.split.share },
-				])
-		for (const each of panes.values()) {
-			const shown = each.slice(0, MAX_SPLIT_TABS)
+		type Pane = { tab: TabId; share: number | null }
+		const splits = new Map<string, { orientation: SplitOrientation; panes: Array<Pane> }>()
+		for (const { tab, item } of added) {
+			if (item.split === undefined) continue
+			const { id, orientation, share } = item.split
+			const split = splits.get(id)
+			if (split) split.panes.push({ tab, share })
+			else splits.set(id, { orientation, panes: [{ tab, share }] })
+		}
+		for (const { orientation, panes } of splits.values()) {
+			const shown = panes.slice(0, MAX_SPLIT_TABS)
 			owner.dispatch({
 				_tag: "Join",
 				split: {
 					id: SplitId.make(randomUUID()),
 					tabs: shown.map(({ tab }) => tab),
 					sizes: splitSizes(shown.map(({ share }) => share)),
-					// The plan keeps no direction of Arc's yet: its splits come side by side.
-					orientation: "Horizontal",
+					orientation,
 				},
 			})
 		}
-		if (panes.size > 0 && owner === current()) showTabs()
+		if (splits.size > 0 && owner === current()) showTabs()
 	}
 
 	/** An Arc tab as it sleeps here: pinned to Arc's pinned page for it, with that page's title. */
