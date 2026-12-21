@@ -205,6 +205,7 @@ public enum Handoff {
     view.layer = container
     view.wantsLayer = true
     let progress = NSWindow(contentRect: parent.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    progress.isRestorable = false
     progress.contentView = view
     progress.isOpaque = false
     progress.backgroundColor = .clear
@@ -535,26 +536,39 @@ public enum Handoff {
         Thread.sleep(forTimeInterval: 0.025)
       }
       guard files.fileExists(atPath: held) else { return }
-      let swapped = renamex_np(app, next, UInt32(RENAME_SWAP)) == 0
-      files.createFile(atPath: dir + "/opening", contents: nil)
-      // A restart has no launch URL. The shell starts the new bundle's native window as usual.
-      let shell = Process()
-      shell.executableURL = URL(fileURLWithPath: app + "/Contents/Resources/app/bark-shell")
-      shell.standardInput = FileHandle.nullDevice
-      shell.qualityOfService = .userInitiated
-      do {
-        try shell.run()
-      } catch {
-        if swapped { _ = renamex_np(app, next, UInt32(RENAME_SWAP)) }
-        try? files.removeItem(atPath: dir)
-        let reopen = Process()
-        reopen.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        reopen.arguments = ["-n", app]
-        try? reopen.run()
-        return
-      }
-      if swapped { try? files.removeItem(atPath: next) }
+      swapAndOpen(app: app, next: next, dir: dir)
     }
+  }
+
+  /// As in the regular installer, let Launch Services start the app through Launcher.swift.
+  /// The stand-in is still running as an accessory with Bark's bundle ID. Starting bark-shell
+  /// directly here would keep the new window in the old helper's launch context.
+  static func swapAndOpen(
+    app: String, next: String, dir: String, opener: URL = URL(fileURLWithPath: "/usr/bin/open")
+  ) {
+    let files = FileManager.default
+    func openApp() -> Bool {
+      let process = Process()
+      process.executableURL = opener
+      process.arguments = ["-n", app]
+      process.standardInput = FileHandle.nullDevice
+      do {
+        try process.run()
+        // Only wait for the launch request, on the installer queue. The window keeps spinning.
+        process.waitUntilExit()
+        return process.terminationStatus == 0
+      } catch {
+        return false
+      }
+    }
+    let swapped = renamex_np(app, next, UInt32(RENAME_SWAP)) == 0
+    files.createFile(atPath: dir + "/opening", contents: nil)
+    if files.isExecutableFile(atPath: app + "/Contents/Resources/app/bark-shell") && openApp() {
+      if swapped { try? files.removeItem(atPath: next) }
+      return
+    }
+    if swapped && renamex_np(app, next, UInt32(RENAME_SWAP)) == 0 { _ = openApp() }
+    try? files.removeItem(atPath: dir)
   }
 
   /// The stand-in: shows the frame in `dir` where the old window was until its `held` file goes, or,
@@ -565,6 +579,7 @@ public enum Handoff {
     // Warm up the borderless window while Rune captures. It remains unordered until the frame is ready.
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
       styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isRestorable = false
     // EOF cancels a failed capture or a quit prompt.
     if CommandLine.arguments.last == "--wait" {
       let parent = getppid()

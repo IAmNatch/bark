@@ -53,12 +53,16 @@ names its zip (`scripts/pack-rune.sh` writes it, with `apps/shell/scripts/update
 
 After signature and version checks, a build that supports `--update-preflight` starts its shell once
 and exits before opening a profile or window. This moves the first launch cost before the update card
-appears. A build without that capability skips this step.
+appears. A build without that capability skips this step. Releases now advertise
+`BarkUpdatePreflight` version 2. Installers that only recognize version 1 skip preflight and
+use their regular installer, which already opens the app through macOS.
 
 On restart, the window helper can swap a prepared app on the same volume in one atomic exchange after
-Bark and its other helpers exit. It starts the new shell and exchanges the apps back if the shell cannot
-start. The regular installer handles other updates, including install on quit. It stages a copy if the
-download is on another volume and puts the old app back if the second rename fails.
+Bark and its other helpers exit. It asks macOS to open a fresh instance of the installed app through
+Bark's normal launcher. If the shell is missing or macOS declines the launch, the helper restores
+and reopens the previous version. The regular installer handles other updates, including install on
+quit. It stages a copy if the download is on another volume and puts the old app back if the second
+rename fails.
 
 **Restart to Update** shows **Updating Bark…** before capturing the window. The indicator keeps spinning
 in place as the message changes to **Opening Bark…** when the installer launches the app. Rune releases

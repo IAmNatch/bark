@@ -1,6 +1,14 @@
 import AppKit
 import QuartzCore
 
+extension NSWindow {
+  /// An update opens a transparent window behind the stand-in. Once that window is taking keys,
+  /// draw menus on the fallback timer until AppKit reports visibility and the display link can run.
+  var canDrawSurface: Bool {
+    occlusionState.contains(.visible) || (isKeyWindow && isVisible && alphaValue > 0 && !isMiniaturized)
+  }
+}
+
 extension CAAnimation {
   func matchDisplay(_ screen: NSScreen?) {
     if #available(macOS 12.0, *), let hz = screen?.maximumFramesPerSecond, hz > 0 {
