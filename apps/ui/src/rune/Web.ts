@@ -58,9 +58,19 @@ export const mountBrowser = (write: (patch: Patch) => void, surface: Surface, to
 			({ put, drop }) =>
 				write({
 					drop,
-					put: put.map((node) =>
-						node.id === OVERLAY ? { ...node, attrs: { ...node.attrs, absolute: "1" } } : node,
-					),
+					put: put.map((node) => {
+						if (node.id === OVERLAY) return { ...node, attrs: { ...node.attrs, absolute: "1" } }
+						// The desktop host positions the find bar by moving its native view.
+						if (node.attrs.class === NativeClass.findBar) {
+							const { width } = surface.size()
+							const bar = Math.min(Number(node.attrs.width), width - 32)
+							return {
+								...node,
+								attrs: { ...node.attrs, width: String(bar), left: String(width - bar - 16) },
+							}
+						}
+						return node
+					}),
 				}),
 			bridge.sendNow,
 			{ ...surface, rootId: OVERLAY, view: () => "overlay" },

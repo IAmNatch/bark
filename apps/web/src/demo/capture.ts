@@ -1,5 +1,5 @@
 import type { ScreenshotResult } from "@bark/protocol"
-import css from "./pages.css?inline"
+import { css } from "./styles.ts"
 
 /** Render just the visible, local document. Never request screen capture or include the host page. */
 async function pagePng(page: HTMLElement, boosts: CSSStyleSheet) {
@@ -11,7 +11,12 @@ async function pagePng(page: HTMLElement, boosts: CSSStyleSheet) {
 	copy.style.overflow = "hidden"
 	if (copy.firstElementChild instanceof HTMLElement)
 		copy.firstElementChild.style.translate = `0 -${page.scrollTop}px`
-	for (const box of copy.querySelectorAll("input")) box.defaultChecked = box.checked
+	for (const box of copy.querySelectorAll("input")) {
+		box.defaultChecked = box.checked
+		box.defaultValue = box.value
+	}
+	for (const text of copy.querySelectorAll("textarea")) text.defaultValue = text.value
+	for (const option of copy.querySelectorAll("option")) option.defaultSelected = option.selected
 	const style = document.createElement("style")
 	style.textContent =
 		css.replaceAll(":host", ".page") + Array.from(boosts.cssRules, (r) => r.cssText).join("\n")

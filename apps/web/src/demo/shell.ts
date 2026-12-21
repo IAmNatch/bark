@@ -20,6 +20,7 @@ import {
 	ThemeId,
 	TOAST_MS,
 	type BrowserState,
+	type History,
 	type ShellCommand,
 	type ScreenshotResult,
 	type Tab,
@@ -33,63 +34,37 @@ import { Effect, FiberHandle, PubSub, Stream } from "effect"
 import { siteControls } from "./site-controls.ts"
 import { favicon } from "./icons.ts"
 
-export const sites = {
-	mail: "Mail",
-	calendar: "Calendar",
-	figma: "Figma",
-	sheets: "Sheets",
-	journal: "Journal",
-	roadmap: "Roadmap",
-	pulls: "Pull requests",
-	flights: "Flights to Lisbon",
-	rooms: "Rooms near Alfama",
-	weather: "Weather in April",
-	notes: "Lisbon in April",
-}
-export type Site = keyof typeof sites
-export const address = (site: Site) => `https://${site}.example`
-const siteKeys = Object.keys(sites) as Site[]
-export const siteOf = (input: string) => {
-	const key = input
-		.trim()
-		.toLowerCase()
-		.replace(/^https?:\/\//, "")
-		.replace(/\/$/, "")
-	return siteKeys.find(
-		(site) => key === site || key === site + ".example" || key === sites[site].toLowerCase(),
-	)
-}
+import { siteOf, type Site } from "./catalog.ts"
+import { LocalEngine, type LocalSession } from "./engine.ts"
+import type { PageHistory } from "@bark/engine"
 
-type Page = Pick<Tab, "url" | "title">
-const locationOf = (input: string): Page => {
-	const site = siteOf(input)
-	return site
-		? { url: address(site), title: sites[site] }
-		: { url: "https://search.example/", title: input }
+const tab = (id: TabId, zone: Tab["zone"], session: LocalSession, dark: boolean): Tab => {
+	const page = session.pages.get(id)
+	if (!page) throw new Error(`Missing demo page for ${id}`)
+	return {
+		id,
+		url: page.url(),
+		title: page.title(),
+		zone,
+		folder: null,
+		favicon: favicon(siteOf(page.url()), dark),
+		tint: null,
+		color: null,
+		loading: false,
+		canGoBack: page.canGoBack(),
+		canGoForward: page.canGoForward(),
+		audible: false,
+		muted: false,
+		problem: null,
+		waking: false,
+		asleep: false,
+		snapshot: null,
+		certificateError: false,
+		name: null,
+		pin: null,
+		away: false,
+	}
 }
-
-const tab = (id: TabId, page: Page, zone: Tab["zone"]): Tab => ({
-	id,
-	...page,
-	zone,
-	folder: null,
-	favicon: null,
-	tint: null,
-	color: null,
-	loading: false,
-	canGoBack: false,
-	canGoForward: false,
-	audible: false,
-	muted: false,
-	problem: null,
-	waking: false,
-	asleep: false,
-	snapshot: null,
-	certificateError: false,
-	name: null,
-	pin: null,
-	away: false,
-})
 
 const work = FolderId.make("work")
 const trip = GroupId.make("trip")
@@ -101,18 +76,15 @@ const studio: Profile = {
 	themeId: ThemeId.make("sky"),
 }
 
-function space(profile: Profile) {
+function space(profile: Profile, session: LocalSession) {
 	const store = makeBrowserStore(() => {})
-	const pages = new Map<TabId, Tab>()
-	const history = new Map<TabId, { entries: Page[]; index: number }>()
-	const insert = (id: TabId, page: Page, zone: Tab["zone"]) => {
-		pages.set(id, tab(id, page, zone))
-		history.set(id, { entries: [page], index: 0 })
+	const insert = (id: TabId, input: string | PageHistory, zone: Tab["zone"], seed = false) => {
+		session.create(id, input, seed)
 		store.dispatch({ _tag: "Insert", id, zone, index: Infinity })
 	}
 	const seed = (key: Site, zone: Tab["zone"]) => {
 		const id = TabId.make(profile === personal ? key : "studio-" + key)
-		insert(id, locationOf(key), zone)
+		insert(id, key, zone, true)
 		return id
 	}
 	for (const key of ["mail", "calendar", "figma", "sheets"] as const) seed(key, "Favorite")
@@ -130,9 +102,9 @@ function space(profile: Profile) {
 		seed("journal", "Today")
 	}
 	return {
+		id: profile.id,
 		store,
-		pages,
-		history,
+		session,
 		controls: siteControls(),
 		insert,
 		themeId: profile.themeId,
@@ -145,12 +117,8 @@ function space(profile: Profile) {
 				pinnedCollapsed: this.pinnedCollapsed,
 				activeTabId,
 				tabs: order.map(({ id, zone }) => {
-					const page = pages.get(id)
-					if (!page) throw new Error(`Missing demo page for ${id}`)
 					return {
-						...page,
-						favicon: favicon(siteOf(page.url), dark),
-						zone,
+						...tab(id, zone, session, dark),
 						folder: parentOf(pinnedTree, id) ?? null,
 					}
 				}),
@@ -170,6 +138,17 @@ function folders(tree: PinnedTree, profile: ProfileId, parent: FolderId | null =
 	)
 }
 
+const pageMenuItems = [
+	["Back", "GoBack"],
+	["Forward", "GoForward"],
+	["Reload", "Reload"],
+	["Find in Page…", "FindInPage"],
+	["Copy Link", "CopyUrl"],
+	["Duplicate Tab", "DuplicateTab"],
+	["View History", "ShowHistory"],
+	["Manage Extensions", "ManageExtensions"],
+] as const
+
 export type DemoEvent =
 	| { type: "zap" }
 	| { type: "capture"; report: (result: ScreenshotResult) => void }
@@ -185,13 +164,18 @@ export const makeDemo = (
 	size = () => ({ width: 1120, height: 700 }),
 	dark = () => false,
 	display?: ReturnType<typeof sidebarDisplay>,
+	find?: (text: string, forward: boolean) => { matches: number; active: number },
 ) =>
 	Effect.gen(function* () {
 		const queue = yield* PubSub.unbounded<BrowserState>({ replay: 1 })
-		const home = space(personal)
+		const engine = yield* LocalEngine
+		const histories = yield* PubSub.unbounded<History>({ replay: 1 })
+		let previousVisits: History | undefined
+		const newSession = () => engine.session(() => event({ type: "reload" }))
+		const home = space(personal, newSession())
 		const spaces = new Map([
 			[personal.id, home],
-			[studio.id, space(studio)],
+			[studio.id, space(studio, newSession())],
 		])
 		let current = home
 		const driving = ["flights", "rooms", "weather"].map((id) => TabId.make(id))
@@ -204,11 +188,13 @@ export const makeDemo = (
 		let toast: BrowserState["toast"] = null
 		const copying = yield* FiberHandle.makeRuntime<never, never, void>()
 		let overlay: BrowserState["overlay"] = null
-		let sidebarVisible = true
+		const compact = () => size().width <= 640
+		// A compact sidebar covers the entire document. Open on the postcard.
+		let sidebarVisible = !compact()
 		let sidebarWidth = emptyBrowser.sidebarWidth
 		let menu: BrowserState["menu"] = null
 		let menuTab: TabId | null = null
-		const compact = () => size().width <= 640
+		let pageMenuId: MenuId | undefined
 		const width = () => (compact() ? size().width : sidebarWidth)
 		const floating = makeFloatingSidebar({
 			window: { contentSize: size, setFloatingSidebar: display?.setFloatingSidebar ?? (() => {}) },
@@ -232,11 +218,18 @@ export const makeDemo = (
 			const active = current.snapshot(isDark)
 			const profiles = Array.from(spaces.values(), (s) => (s === current ? active : s.snapshot(isDark)))
 			const page = active.tabs.find((tab) => tab.id === active.activeTabId)
-			const controlled = driving.filter((id) => home.pages.has(id))
+			const controlled = driving.filter((id) => home.session.pages.has(id))
+			const visits = current.session.visits()
+			if (previousVisits !== visits) {
+				previousVisits = visits
+				PubSub.publishUnsafe(histories, visits)
+			}
 			PubSub.publishUnsafe(queue, {
 				...emptyBrowser,
 				site: page ? current.controls.read(page, isDark) : null,
-				unsupported: ["DevTools", "Extensions", "WebNotifications", "BoostJavaScript"],
+				extensions: current.session.extensions.list(page?.url ?? ""),
+				closedTabs: current.session.closed.length,
+				unsupported: ["DevTools", "WebNotifications", "BoostJavaScript"],
 				toast,
 				menu,
 				sidebarWidth: width(),
@@ -278,39 +271,33 @@ export const makeDemo = (
 			)
 		const unavailable = () =>
 			event({ type: "notice", text: "This action is available in the desktop app." })
-		const sendNow = (cmd: ShellCommand) => {
-			const { store, pages, history } = current
+		const sendNow = (cmd: ShellCommand): void => {
+			const { store, session } = current
+			const { pages, extensions } = session
 			const { activeTabId, order, pinnedTree } = store.state
-			const active = activeTabId && pages.get(activeTabId)
+			const active = activeTabId
+				? tab(
+						activeTabId,
+						order.find((row) => row.id === activeTabId)?.zone ?? "Today",
+						session,
+						dark(),
+					)
+				: undefined
 			const close = (id: TabId) => {
 				store.dispatch({ _tag: "Close", id, keep: false })
-				pages.delete(id)
-				history.delete(id)
+				session.close(id)
 				groups = withoutClosed(groups, id)
 			}
-			const open = (page: Page) => {
+			const open = (page: string | PageHistory) => {
+				overlay = null
+				if (compact()) sidebarVisible = false
 				const id = TabId.make("demo-" + ++serial)
 				current.insert(id, page, "Today")
 				store.dispatch({ _tag: "Select", id })
 			}
-			const navigate = (id: TabId, step: number, page?: Page) => {
-				const trail = history.get(id)
-				const previous = pages.get(id)
-				if (!trail || !previous) return
-				if (page) trail.entries.splice(trail.index + 1, Infinity, page)
-				const next = trail.entries[trail.index + step]
-				if (!next) return
-				trail.index += step
-				pages.set(id, {
-					...previous,
-					...next,
-					canGoBack: trail.index > 0,
-					canGoForward: trail.index < trail.entries.length - 1,
-				})
-			}
 			switch (cmd._tag) {
 				case "SelectTab":
-					current = Array.from(spaces.values()).find((s) => s.pages.has(cmd.id)) ?? current
+					current = Array.from(spaces.values()).find((s) => s.session.pages.has(cmd.id)) ?? current
 					current.store.dispatch({ _tag: "Select", id: cmd.id })
 					if (compact()) sidebarVisible = false
 					overlay = null
@@ -393,6 +380,10 @@ export const makeDemo = (
 					}
 					break
 				}
+				case "FindInPage":
+					if (overlay?._tag !== "Find" || !find) return
+					overlay = { ...overlay, searched: true, ...find(cmd.text, cmd.forward) }
+					break
 				case "OpenPalette":
 					overlay = { _tag: "Palette", mode: cmd.mode }
 					break
@@ -403,14 +394,33 @@ export const makeDemo = (
 					overlay = null
 					break
 				case "OpenTab":
-					open(locationOf(cmd.input))
+					open(cmd.input)
+					break
+				case "NavigateTab":
+					pages.get(cmd.id)?.load(cmd.input)
 					if (compact()) sidebarVisible = false
 					overlay = null
 					break
-				case "NavigateTab":
-					navigate(cmd.id, 1, locationOf(cmd.input))
-					if (compact()) sidebarVisible = false
+				case "ReloadTab":
+					pages.get(cmd.id)?.reload()
+					break
+				case "DeleteHistoryEntry":
+					session.forget(cmd.url)
+					break
+				case "InstallExtension":
+					extensions.install(cmd.id)
+					break
+				case "UninstallExtension":
+					extensions.remove(cmd.id)
+					break
+				case "ToggleExtensionPinned":
+					extensions.pin(cmd.id)
+					break
+				case "ActivateExtension":
+					if (!active || cmd.profile !== current.id) return
 					overlay = null
+					if (cmd.menu) open("extensions")
+					else extensions.run(cmd.id, active, open, (text) => event({ type: "notice", text }))
 					break
 				case "CloseTab":
 				case "RemoveTab":
@@ -461,12 +471,21 @@ export const makeDemo = (
 				}
 				case "ChooseMenuItem": {
 					if (menu?.id !== cmd.menu) return
+					if (cmd.menu === pageMenuId) {
+						const selected = pageMenuItems[cmd.item]
+						menu = null
+						if (selected) return sendNow({ _tag: "RunAction", id: selected[1] })
+						break
+					}
 					if (!menuTab) {
 						if (!active) return
 						menu = null
 						overlay = null
 						const site = current.controls.read(active, dark())
-						if (cmd.item === 0) event({ type: "clear", url: active.url })
+						if (cmd.item === 0) {
+							session.clear(active.url)
+							event({ type: "clear", url: active.url })
+						}
 						if (cmd.item === 1) current.controls.resetPermissions(site)
 						if (cmd.item === 2)
 							current.controls.change(site, { _tag: "ZoomSite", direction: "Reset" }, dark())
@@ -524,6 +543,16 @@ export const makeDemo = (
 				case "RunAction": {
 					if (cmd.id !== "CopyUrl" || overlay?._tag !== "SiteControls") overlay = null
 					switch (cmd.id) {
+						case "FindInPage":
+							if (active)
+								overlay = {
+									_tag: "Find",
+									request: ++serial,
+									searched: false,
+									matches: 0,
+									active: 0,
+								}
+							break
 						case "NewTab":
 						case "OpenLocation":
 							overlay = { _tag: "Palette", mode: cmd.id === "NewTab" ? "NewTab" : "CurrentTab" }
@@ -535,17 +564,33 @@ export const makeDemo = (
 							if (active) close(active.id)
 							break
 						case "DuplicateTab":
-							if (active) open({ title: active.title, url: active.url })
+							if (active) open(active.url)
+							break
+						case "ReopenClosedTab": {
+							const trail = session.closed.pop()
+							if (trail) open(trail)
+							break
+						}
+						case "ShowHistory":
+							open("history")
+							break
+						case "AddExtension":
+						case "ManageExtensions":
+							open("extensions")
 							break
 						case "ToggleSidebar":
 							sidebarVisible = !sidebarVisible
 							break
 						case "GoBack":
 						case "GoForward":
-							if (active) navigate(active.id, cmd.id === "GoBack" ? -1 : 1)
+							if (active) {
+								const page = pages.get(active.id)
+								if (cmd.id === "GoBack") page?.goBack()
+								else page?.goForward()
+							}
 							break
 						case "Reload":
-							event({ type: "reload" })
+							if (active) pages.get(active.id)?.reload()
 							break
 						case "CopyUrl":
 							if (active?.url) copyUrl(active.url)
@@ -586,7 +631,7 @@ export const makeDemo = (
 				for (const id of driving) {
 					yield* Effect.sleep("5 seconds")
 					if (!connected) return
-					if (home.pages.has(id)) event({ type: "finding", id })
+					if (home.session.pages.has(id)) event({ type: "finding", id })
 				}
 			}),
 		)
@@ -594,7 +639,7 @@ export const makeDemo = (
 		const bridge = ShellBridge.of({
 			states,
 			statesWhen: (active) => activeBrowserStates(states, active),
-			histories: Stream.empty,
+			histories: Stream.fromPubSub(histories),
 			paletteMemories: Stream.empty,
 			suggestedSearches: Stream.empty,
 			visitPages: Stream.empty,
@@ -604,9 +649,41 @@ export const makeDemo = (
 		})
 		return {
 			...bridge,
+			pageMenu(x: number, y: number) {
+				const id = current.store.state.activeTabId
+				const page = id && current.session.pages.get(id)
+				if (!page || overlay || menu) return
+				pageMenuId = MenuId.make(++serial)
+				menuTab = null
+				menu = {
+					id: pageMenuId,
+					label: "Page",
+					x,
+					y,
+					viewport: size(),
+					items: pageMenuItems.map(([label, action], i) => ({
+						_tag: "Action" as const,
+						id: i,
+						label,
+						enabled:
+							action === "GoBack"
+								? page.canGoBack()
+								: action === "GoForward"
+									? page.canGoForward()
+									: true,
+						checked: null,
+					})),
+				}
+				publish()
+			},
+			session: (profile: ProfileId) => {
+				const space = spaces.get(profile)
+				if (!space) throw new Error("Unknown demo profile")
+				return space.session
+			},
 			refresh: () => {
 				floating.resized()
 				publish()
 			},
 		}
-	})
+	}).pipe(Effect.provide(LocalEngine.layer))

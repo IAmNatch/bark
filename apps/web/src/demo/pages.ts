@@ -1,179 +1,123 @@
-import type { Tab } from "@bark/protocol"
-import { address, sites, siteOf, type Site } from "./shell.ts"
+import type { BrowserState, ShellCommand, Tab } from "@bark/protocol"
+import { siteOf, type Site } from "./catalog.ts"
+import type { LocalSession } from "./engine.ts"
+import { applyExtensions } from "./extensions.ts"
+import { element, type PageContext } from "./document.ts"
+import { trip } from "./sites/trip.ts"
+import { studio } from "./sites/studio.ts"
+import { workspaces } from "./sites/workspaces.ts"
+import { directory } from "./sites/directory.ts"
+import { dog } from "./sites/dog.ts"
+import { space } from "./sites/space.ts"
+import { radio } from "./sites/radio.ts"
 
-export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string) {
-	const el = document.createElement(tag)
-	el.className = className
-	if (text !== undefined) el.textContent = text
-	return el
-}
+const renderers = {
+	mail: workspaces,
+	calendar: workspaces,
+	sheets: workspaces,
+	journal: workspaces,
+	notes: trip,
+	flights: trip,
+	rooms: trip,
+	weather: trip,
+	figma: studio,
+	roadmap: studio,
+	pulls: studio,
+	search: directory,
+	history: directory,
+	library: directory,
+	extensions: directory,
+	dog,
+	radio,
+	space,
+} satisfies Record<Site, (ctx: PageContext) => void>
 
-function button(label: string, run: () => void) {
-	const el = element("button", "", label)
-	el.type = "button"
-	el.onclick = run
-	return el
-}
-
-const pages = {
-	flights: [
-		"Berlin to Lisbon",
-		"Thursday, April 8 · 2 travelers",
-		"07:10 – 09:55    ·    Nonstop    ·    €148",
-		"08:30 – 11:15    ·    Nonstop    ·    €172",
-		"13:45 – 16:30    ·    Nonstop    ·    €125",
-	],
-	rooms: [
-		"Stays near Alfama",
-		"April 8 – 12 · 2 guests",
-		"Casa do Sol    ·    6 min walk    ·    €145 / night",
-		"Terraço Azul    ·    9 min walk    ·    €168 / night",
-		"Jardim House    ·    15 min walk    ·    €119 / night",
-	],
-	weather: [
-		"Lisbon, Portugal",
-		"April 8 – 12 · Packing list",
-		"Light jacket for the evenings",
-		"Walking shoes for the hills",
-		"Small umbrella for Friday",
-	],
-	mail: [
-		"Inbox",
-		"3 messages",
-		"Ana    ·    Dinner by the river?",
-		"Studio    ·    New designs for review",
-		"João    ·    A few places in Alfama",
-	],
-	calendar: [
-		"April",
-		"This week",
-		"Thu 8    ·    Fly to Lisbon",
-		"Fri 9    ·    Tile museum",
-		"Sat 10    ·    Dinner with Ana",
-	],
-	figma: ["Trip journal", "Design review", "Cover and typography", "Color studies", "Map of Lisbon"],
-	sheets: [
-		"Trip budget",
-		"Estimates for two",
-		"Flights    ·    €296",
-		"Accommodation    ·    €580",
-		"Meals and transit    ·    €320",
-	],
-	journal: [
-		"Travel journal",
-		"Places to write about",
-		"Tram 28 through the old town",
-		"The view from Graça",
-		"An afternoon in Belém",
-	],
-	roadmap: [
-		"Roadmap",
-		"Spring release",
-		"Refine the sidebar",
-		"Test the command bar",
-		"Launch the interactive demo",
-	],
-	pulls: [
-		"Pull requests",
-		"Ready for review",
-		"Remember the active space    #42",
-		"Add a new theme    #43",
-		"Polish tab groups    #44",
-	],
-} satisfies Record<Exclude<Site, "notes">, readonly [string, string, ...string[]]>
-
-const tasks = [
-	["Flights that land before noon", "flights", "09:55 arrival · €148 each"],
-	["A room near Alfama, under €180 a night", "rooms", "Casa do Sol · €145 a night"],
-	["What to pack for the weather", "weather", "A light jacket and an umbrella"],
-] as const
-
-/** Keep the visitor's checklist independent of the simulated agent's findings. */
-export function documents(navigate: (url: string) => void) {
-	const checked = new Map<string, Set<string>>()
-	let selected = new Set<string>()
+/** The document view is separate from Rune's browser chrome. Keep its scroll with each history
+ * entry and its data with the owning profile. A new document retires its previous listeners. */
+export function documents(
+	view: HTMLElement,
+	send: (command: ShellCommand) => void,
+	notice: (text: string) => void,
+) {
+	const scroll = new WeakMap<object, number>()
+	const found = new Set<string>()
 	const findings = new Map<string, HTMLElement>()
-	const link = (site: Site, label: string) => button(label, () => navigate(address(site)))
-	const check = (key: string, label: string) => {
-		const row = element("label", "task")
-		const input = element("input", "")
-		input.type = "checkbox"
-		input.checked = selected.has(key)
-		input.onchange = () => (input.checked ? selected.add(key) : selected.delete(key))
-		row.append(input, label)
-		return row
-	}
-	const art = () => {
-		const colors = element("div", "colors")
-		for (const [, site] of tasks) {
-			const tile = link(site, "")
-			tile.setAttribute("aria-label", sites[site])
-			tile.title = sites[site]
-			colors.append(tile)
+	let dispose: (() => void) | undefined
+	let previous = ""
+	let zoom = "1"
+	const show = (session: LocalSession, state: BrowserState, tab: Tab | undefined, force = false) => {
+		const entry = tab && session.pages.get(tab.id)?.entry()
+		if (!force) zoom = String((state.site?.zoom ?? 100) / 100)
+		const site = tab && siteOf(tab.url)
+		const key = JSON.stringify([
+			tab?.id,
+			tab?.url,
+			state.extensions.map((ext) => [ext.id, ext.pinned, ext.badge?.text]),
+			site === "radio" && state.site?.muted,
+			site === "history" && session.visits(),
+		])
+		if (!force && previous === key) {
+			if (view.firstElementChild instanceof HTMLElement) view.firstElementChild.style.zoom = zoom
+			return
 		}
-		return colors
-	}
-	const show = (page: Tab, profile: string) => {
-		const key = profile + ":" + page.url
-		selected = checked.get(key) ?? new Set()
-		checked.set(key, selected)
-		const site = siteOf(page.url)
-		const body = element("article", "document")
+		previous = key
+		dispose?.()
+		dispose = undefined
 		findings.clear()
-		if (site === "notes") {
-			body.append(
-				element("p", "section", "Trips"),
-				element("h2", "", sites.notes),
-				element(
-					"p",
-					"intro",
-					"Four days, two of us. A flight that lands before noon, and somewhere to stay within a walk of Alfama.",
-				),
-				art(),
-			)
-			for (const [label, key, result] of tasks) {
-				const finding = link(key, result)
-				finding.className = "finding"
-				finding.hidden = true
-				findings.set(key, finding)
-				body.append(check(key, label), finding)
-			}
-		} else if (site) {
-			const [title, subtitle, ...items] = pages[site]
-			body.append(
-				element("p", "section", sites[site]),
-				element("h2", "", title),
-				element("p", "intro", subtitle),
-			)
-			if (site === "figma") body.append(art())
-			items.forEach((text, i) => body.append(check(site + i, text)))
-			body.append(link("notes", "Open Lisbon trip notes →"))
-		} else {
-			body.append(element("p", "section", "Search demo pages"), element("h2", "", page.title))
-			const all = Object.keys(sites) as Site[]
-			const hits = all.filter((key) =>
-				(key + " " + sites[key]).toLowerCase().includes(page.title.toLowerCase()),
-			)
-			if (!hits.length)
-				body.append(
-					element(
-						"p",
-						"intro",
-						"No matching demo pages. Try one of these, or download Bark to browse the web.",
-					),
-				)
-			for (const key of hits.length ? hits : all) body.append(link(key, sites[key]))
+		if (!entry || !tab || !site) {
+			view.replaceChildren()
+			return
 		}
+		const controller = new AbortController()
+		const { signal } = controller
+		dispose = () => {
+			scroll.set(entry, view.scrollTop)
+			controller.abort()
+		}
+		const body = element("article", "document")
+		const url = new URL(tab.url)
+		const ctx: PageContext = {
+			body,
+			url,
+			signal,
+			site,
+			notice,
+			extensions: state.extensions,
+			muted: state.site?.muted ?? false,
+			history: session.visits(),
+			saved: session.extensions.saved(),
+			send,
+			state: (key, initial) => session.state(url.origin, key, initial),
+			navigate: (input) =>
+				send({
+					_tag: "NavigateTab",
+					id: tab.id,
+					input: /^[/?#]/.test(input) ? new URL(input, url).href : input,
+				}),
+			open: (input) => send({ _tag: "OpenTab", input }),
+			refresh: () => {
+				if (!signal.aborted) show(session, state, tab, true)
+			},
+			finding: (key, button) => {
+				findings.set(key, button)
+				button.hidden = !found.has(key)
+			},
+		}
+		renderers[site](ctx)
+		applyExtensions(ctx)
 		for (const [i, child] of Array.from(body.children).entries())
 			child.setAttribute("data-zap", String(i))
-		return body
+		body.style.zoom = zoom
+		view.replaceChildren(body)
+		view.scrollTop = scroll.get(entry) ?? 0
 	}
 	return {
 		show,
-		clear: (profile: string, url: string) => checked.delete(profile + ":" + url),
-		reveal: (key: string) => {
-			const finding = findings.get(key)
-			if (finding) finding.hidden = false
+		close: () => dispose?.(),
+		reveal(key: string) {
+			found.add(key)
+			const button = findings.get(key)
+			if (button) button.hidden = false
 		},
 	}
 }

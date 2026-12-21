@@ -104,85 +104,29 @@ h2 {
 	letter-spacing: -0.006em;
 	overflow-wrap: anywhere;
 }
-.document .section {
-	opacity: 0.5;
-	font-size: 0.95em;
+.document {
+	position: relative;
+	min-height: 100%;
 }
-.document h2 {
-	font-size: clamp(30px, 5.2cqw, 44px);
-	line-height: 1.15;
-	letter-spacing: -0.04em;
-	font-weight: 720;
-	margin: 7px 0 14px;
+.document.newsprint {
+	filter: grayscale(1);
 }
-.intro {
-	opacity: 0.68;
-	margin-bottom: 30px;
+.stardust {
+	position: absolute;
+	pointer-events: none;
+	z-index: 20;
+	color: #ffc136;
+	text-shadow: 0 0 6px #ff8f00;
+	animation: stardust 640ms ease-out forwards;
 }
-.colors {
-	display: grid;
-	grid-template-columns: 1.5fr 1fr 1fr;
-	gap: 10px;
-	margin-bottom: 26px;
-}
-.colors button {
-	height: clamp(84px, 21cqw, 176px);
-	border-radius: 14px;
-	background: linear-gradient(165deg, #f6b985, #e993a7 59%, #afa1f8);
-}
-.colors button:nth-child(2) {
-	background: linear-gradient(25deg, #f1a372, #f8d481);
-}
-.colors button:nth-child(3) {
-	background: linear-gradient(135deg, #abd2f1, #b2a1f9);
-}
-.colors button:hover:not(:disabled) {
-	filter: brightness(0.96);
-}
-.task {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	min-height: 40px;
-	cursor: pointer;
-	font-size: 0.94em;
-	white-space: pre-wrap;
-}
-.task input {
-	appearance: none;
-	width: 18px;
-	height: 18px;
-	margin: 0;
-	border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent);
-	border-radius: 5px;
-	cursor: pointer;
-	flex: none;
-}
-.task input:checked {
-	background: var(--accent) url("../../../ui/src/glyphs/icon-check.svg") center/14px no-repeat;
-}
-.task:has(:checked) {
-	opacity: 0.55;
-	text-decoration: line-through;
-}
-.document > button {
-	margin: 15px 0;
-	padding: 4px 6px;
-	color: var(--accent);
-	font-size: 0.9em;
-	text-align: left;
-}
-.document > .finding::before {
-	content: "↳ ";
-}
-.document > .finding {
-	margin: -4px 0 2px 25px;
-	padding: 1px 5px;
-	font-size: 0.78em;
-}
-.start {
-	margin: 100px auto;
-	padding: 12px;
+@keyframes stardust {
+	from {
+		transform: translate(-50%, 0) rotate(0) scale(1.2);
+	}
+	to {
+		transform: translate(-50%, -42px) rotate(90deg) scale(0.1);
+		opacity: 0;
+	}
 }
 .notice {
 	position: absolute;
@@ -302,4 +246,15 @@ h2 {
 	30% {
 		opacity: 1;
 	}
+}
+.page.palette {
+	filter: brightness(0.78);
+}
+.document ::highlight(bark-match) {
+	background: #ffe287;
+	color: #2d220e;
+}
+.document ::highlight(bark-current) {
+	background: #ff985b;
+	color: #2d220e;
 }

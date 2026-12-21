@@ -371,10 +371,22 @@ impl Tree {
         // The web host layers its HTML page above the canvas. Let it expose
         // these panels at their measured size, including a changing Boost editor.
         #[cfg(target_arch = "wasm32")]
-        if class(cls::SITE_POPOVER) || class(cls::BARK_MENU) {
+        if let Some(kind) = if class(cls::SITE_POPOVER) {
+            Some("SiteControls")
+        } else if class(cls::BARK_MENU) {
+            Some("Menu")
+        } else if class(cls::NEW_MENU) {
+            Some("NewMenu")
+        } else if class(cls::FIND_BAR) {
+            Some("Find")
+        } else if attr("surfaceMotion") == Some("palette") {
+            Some("Palette")
+        } else {
+            None
+        } {
             let radius = number("radius").unwrap_or_default();
             el = el.on_layout_tx(move |_: &mut Tree, [x, y, w, h], tx| {
-                super::write_line(&format!("panel {id} {x} {y} {w} {h} {radius}"));
+                super::write_line(&format!("panel {kind} {id} {x} {y} {w} {h} {radius}"));
                 tx.live_only();
             });
         }

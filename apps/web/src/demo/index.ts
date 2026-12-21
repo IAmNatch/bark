@@ -5,10 +5,13 @@ import { Effect, Fiber, Stream } from "effect"
 import { makeDemo, type DemoEvent } from "./shell.ts"
 import { boostCss } from "@bark/shell/boosts"
 import { capture } from "./capture.ts"
+import { pageFind } from "./find.ts"
 import { pagePanels } from "./panels.ts"
-import { documents, element } from "./pages.ts"
+import { documents } from "./pages.ts"
+import { element } from "./document.ts"
+import type { LocalSession } from "./engine.ts"
 import { sidebarDisplay } from "./sidebar.ts"
-import css from "./pages.css?inline"
+import { css } from "./styles.ts"
 
 interface Rune {
 	sidebar(docked?: number, floating?: number): void
@@ -42,6 +45,7 @@ class BarkDemo extends HTMLElement {
 		this.replaceChildren(canvas)
 		const page = element("div", "page")
 		const panels = pagePanels(page)
+		const finder = pageFind(page)
 		const boostSheet = new CSSStyleSheet()
 		root.adoptedStyleSheets = [boostSheet]
 		let applied = ""
@@ -59,9 +63,8 @@ class BarkDemo extends HTMLElement {
 			window.clearTimeout(timeout)
 			timeout = window.setTimeout(() => (notice.textContent = ""), 2600)
 		}
-		const docs = documents((input) => {
-			if (state.activeTabId) send({ _tag: "NavigateTab", id: state.activeTabId, input })
-		})
+		const docs = documents(page, send, message)
+		let session: (id: BrowserState["activeProfileId"]) => LocalSession
 		const stopZap = () => {
 			page.classList.remove("zapping")
 			window.removeEventListener("keydown", cancelZap)
@@ -89,8 +92,7 @@ class BarkDemo extends HTMLElement {
 			},
 			true,
 		)
-		const found = new Set<string>()
-		let lastPage = ""
+		let reload = false
 		let display: ReturnType<typeof sidebarDisplay>
 		const paint = (next: BrowserState) => {
 			if (next.toast && state?.toast?.id !== next.toast.id) notice.textContent = ""
@@ -111,13 +113,18 @@ class BarkDemo extends HTMLElement {
 				])
 					toasts.style.setProperty("--" + role, colors[role] ?? null)
 			}
+			if (state?.activeTabId !== next.activeTabId || state?.site?.origin !== next.site?.origin) {
+				stopZap()
+				notice.textContent = ""
+			}
 			if (state?.agent.clients && !next.agent.clients) message("Agent stopped")
 			state = next
 			frame.classList.toggle("hidden-sidebar", !state.sidebarVisible)
 			display.layout(state, this.clientWidth)
-			const controls = state.overlay?._tag === "SiteControls"
-			page.hidden = !state.activeTabId || (!controls && !!(state.overlay || state.menu))
-			panels.show(controls)
+			if (state.overlay?._tag !== "Find") finder.clear()
+			page.hidden = !state.activeTabId
+			page.classList.toggle("palette", state.overlay?._tag === "Palette")
+			panels.show(state)
 			if (state.overlay || state.menu) stopZap()
 			page.classList.toggle("dark", !!state.site?.darkMode)
 			const sheet = boostCss(state.site?.boost ?? undefined).replace(/\bbody\b/g, ".document")
@@ -135,19 +142,8 @@ class BarkDemo extends HTMLElement {
 			if (state.themeId !== this.getAttribute("theme"))
 				this.dispatchEvent(new CustomEvent("switched", { detail: { theme: state.themeId } }))
 			const active = state.tabs.find((tab) => tab.id === state.activeTabId)
-			const key = JSON.stringify([active?.id, active?.url, active?.title])
-			if (lastPage !== key) {
-				stopZap()
-				lastPage = key
-				page.replaceChildren()
-				if (active) {
-					page.append(docs.show(active, state.activeProfileId))
-					for (const id of found) docs.reveal(id)
-				}
-				page.scrollTop = 0
-			}
-			if (page.firstElementChild instanceof HTMLElement)
-				page.firstElementChild.style.zoom = String((state.site?.zoom ?? 100) / 100)
+			docs.show(session(state.activeProfileId), state, active, reload)
+			reload = false
 		}
 		const event = (e: DemoEvent) => {
 			switch (e.type) {
@@ -160,8 +156,7 @@ class BarkDemo extends HTMLElement {
 					message("Click an element to hide it. Escape cancels.")
 					break
 				case "clear":
-					docs.clear(state.activeProfileId, e.url)
-					lastPage = ""
+					reload = true
 					break
 				case "share":
 					if (navigator.share) {
@@ -171,14 +166,13 @@ class BarkDemo extends HTMLElement {
 					} else send({ _tag: "RunAction", id: "CopyUrl" })
 					break
 				case "finding":
-					found.add(e.id)
 					docs.reveal(e.id)
 					break
 				case "notice":
 					message(e.text)
 					break
 				case "reload":
-					lastPage = ""
+					reload = true
 					paint(state)
 					break
 			}
@@ -207,7 +201,9 @@ class BarkDemo extends HTMLElement {
 				size,
 				() => scheme.matches,
 				display,
+				finder.search,
 			)
+			session = bridge.session
 			this.bridge = bridge
 			this.attributeChangedCallback()
 			yield* Effect.forkScoped(Stream.runForEach(bridge.states, (s) => Effect.sync(() => paint(s))))
@@ -225,6 +221,18 @@ class BarkDemo extends HTMLElement {
 			const position = (e: PointerEvent) => {
 				const rect = frame.getBoundingClientRect()
 				return [e.clientX - rect.left, e.clientY - rect.top] as const
+			}
+			page.oncontextmenu = (e) => {
+				if (
+					e.target instanceof HTMLElement &&
+					e.target.closest("input,textarea,select,[contenteditable]")
+				)
+					return
+				if (window.getSelection()?.toString()) return
+				e.preventDefault()
+				const frameBox = frame.getBoundingClientRect()
+				canvas.focus({ preventScroll: true })
+				bridge.pageMenu(Math.round(e.clientX - frameBox.left), Math.round(e.clientY - frameBox.top))
 			}
 			frame.onpointerenter = (e) => ui.windowPointer("pointerenter", ...position(e))
 			frame.onpointerleave = (e) => ui.windowPointer("pointerleave", ...position(e))
@@ -247,6 +255,8 @@ class BarkDemo extends HTMLElement {
 		})
 		const fiber = Effect.runFork(run.pipe(Effect.scoped))
 		this.stop = () => {
+			docs.close()
+			finder.clear()
 			stopZap()
 			window.clearTimeout(timeout)
 			Effect.runFork(Fiber.interrupt(fiber))

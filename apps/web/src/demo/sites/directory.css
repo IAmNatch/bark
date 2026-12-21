@@ -1,0 +1,156 @@
+.document.directory {
+	--green: light-dark(#196b59, #83dac4);
+	--line: color-mix(in srgb, currentColor 13%, transparent);
+	max-width: 780px;
+	padding: clamp(16px, 5cqw, 42px);
+	font-size: clamp(14px, 2.1cqw, 16px);
+	nav {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px;
+		margin-bottom: 26px;
+	}
+	nav button {
+		padding: 6px 10px;
+		font-size: 0.91em;
+	}
+	nav button:first-child {
+		font: bold 1.65em Georgia;
+		letter-spacing: -0.05em;
+		color: var(--green);
+		margin-right: auto;
+	}
+	nav button[aria-current] {
+		background: var(--hover);
+		color: var(--green);
+	}
+	form {
+		padding: 5px 5px 5px 16px;
+		border: 1px solid var(--line);
+		display: flex;
+		gap: 10px;
+		border-radius: 26px;
+		box-shadow: 0 3px 10px #0000000a;
+	}
+	input {
+		flex: 1;
+		min-width: 0;
+		background: transparent;
+		border: 0;
+		outline: none;
+	}
+	form:focus-within {
+		border-color: var(--green);
+	}
+	form button,
+	.sc-primary {
+		background: var(--green);
+		color: light-dark(white, #12211e);
+		border-radius: 24px;
+		padding: 8px 18px;
+		font-weight: 600;
+	}
+	form button:hover,
+	.sc-primary:hover {
+		filter: brightness(0.93);
+	}
+	.sc-hint {
+		margin: 16px 0 12px;
+		font-size: 0.91em;
+		opacity: 0.68;
+	}
+	.sc-row,
+	.sc-add {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		border-bottom: 1px solid var(--line);
+		padding: 10px 0;
+	}
+	.sc-result {
+		flex: 1;
+		min-width: 0;
+		text-align: left;
+		justify-content: start;
+		padding: 8px;
+		align-items: flex-start;
+		gap: 16px;
+	}
+	img {
+		width: 26px;
+		height: 26px;
+		flex-shrink: 0;
+		object-fit: contain;
+	}
+	.sc-result img {
+		margin-top: 5px;
+	}
+	.sc-result > span {
+		display: grid;
+		min-width: 0;
+	}
+	small {
+		font-size: 0.77em;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		opacity: 0.65;
+	}
+	strong {
+		font-size: 1.16em;
+		font-weight: 620;
+		letter-spacing: -0.025em;
+		color: var(--green);
+	}
+	.sc-result span span,
+	.sc-add p {
+		margin-top: 3px;
+		font-size: 0.9em;
+		opacity: 0.8;
+	}
+	.sc-open {
+		font-size: 20px;
+		align-self: start;
+		padding: 4px 8px;
+		opacity: 0.7;
+	}
+	.sc-add {
+		padding: 22px 0;
+		gap: 20px;
+	}
+	.sc-add img {
+		width: 44px;
+		height: 44px;
+	}
+	.sc-add > div:last-child {
+		flex-shrink: 0;
+		white-space: nowrap;
+		margin-left: auto;
+		display: flex;
+		gap: 8px;
+	}
+	.sc-add button {
+		padding: 6px 14px;
+		border: 1px solid var(--line);
+		border-radius: 20px;
+		font-size: 0.9em;
+	}
+	@container (max-width:530px) {
+		.sc-add {
+			display: grid;
+			grid-template-columns: 38px 1fr;
+		}
+		.sc-add > div:last-child {
+			grid-column: 2;
+			margin: 0;
+		}
+		.sc-row {
+			gap: 0;
+		}
+		.sc-result {
+			gap: 10px;
+			padding-left: 0;
+		}
+	}
+}

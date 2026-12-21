@@ -12,6 +12,7 @@
 	},
 	"dependencies": {
 		"@bark/browser-state": "workspace:*",
+		"@bark/engine": "workspace:*",
 		"@bark/protocol": "workspace:*",
 		"@bark/shell": "workspace:*",
 		"@bark/ui": "workspace:*",

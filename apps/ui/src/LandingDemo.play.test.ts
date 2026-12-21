@@ -190,3 +190,146 @@ it("keeps Site Controls and Boosts local to the selected demo site and space", (
 			})
 		}),
 	))
+
+it("opens local shortcuts from the real command bar and restores a closed tab's back stack", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { app, palette, state, send, bridge } = yield* mount
+			yield* app.click(button("New Tab"))
+			const field = HtmlLocator.role("combobox", { name: "Search or enter URL" })
+			yield* palette.type(field, "tram28")
+			yield* palette.keydown(field, "Enter")
+			yield* TestHost.settle
+			const active = Effect.gen(function* () {
+				const current = yield* state
+				return current.tabs.find((tab) => tab.id === current.activeTabId)!
+			})
+			const night = yield* active
+			expect(night.url).toBe("https://notes.example/night")
+			yield* send({ _tag: "NavigateTab", id: night.id, input: "spotify.com" })
+			expect((yield* active).url).toBe("https://radio.example")
+			yield* send({ _tag: "CloseTab", id: night.id })
+			expect((yield* state).closedTabs).toBe(1)
+			yield* send({ _tag: "RunAction", id: "ReopenClosedTab" })
+			const restored = yield* active
+			expect(restored).toMatchObject({ url: "https://radio.example", canGoBack: true })
+			yield* send({ _tag: "RunAction", id: "GoBack" })
+			expect(yield* active).toMatchObject({ url: night.url, canGoForward: true })
+			yield* send({ _tag: "NavigateTab", id: restored.id, input: "woof" })
+			expect(yield* active).toMatchObject({ url: "https://dog.example", canGoForward: false })
+			const history = Stream.runHead(bridge.histories).pipe(Effect.map(Option.getOrThrow))
+			expect((yield* history).map((entry) => entry.url)).toEqual([
+				"https://dog.example",
+				night.url,
+				"https://radio.example",
+			])
+			yield* send({ _tag: "DeleteHistoryEntry", url: night.url })
+			expect(yield* history).toHaveLength(2)
+			yield* send({ _tag: "SelectProfile", id: ProfileId.make("studio") })
+			expect(yield* history).toEqual([])
+			expect((yield* state).closedTabs).toBe(0)
+		}),
+	))
+
+it("keeps local routes, searches and input that looks like a script inside the demo", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { send, state } = yield* mount
+			const id = TabId.make("notes")
+			const visit = (input: string) =>
+				send({ _tag: "NavigateTab", id, input }).pipe(
+					Effect.andThen(state),
+					Effect.map((s) => new URL(s.tabs.find((t) => t.id === id)!.url)),
+				)
+			expect((yield* visit("https://mail.example/ana?reply=1#last")).href).toBe(
+				"https://mail.example/ana?reply=1#last",
+			)
+			for (const text of [
+				"tea & pastry + Lisbon",
+				"https://mail.example.invalid/",
+				"javascript:alert(1)",
+				"data:text/html,test",
+			]) {
+				const url = yield* visit(text)
+				expect(url.origin).toBe("https://search.example")
+				expect(url.searchParams.get("q")).toBe(text)
+			}
+		}),
+	))
+
+it("runs extensions from Site Controls, installs from the gallery and isolates each profile", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { bridge, app, state, send } = yield* mount
+			const controls = yield* HtmlPlay.make(SiteControls, {}).pipe(
+				Effect.provideService(ShellBridge, bridge),
+			)
+			const open = send({ _tag: "OpenSiteControls", anchor: { x: 220, y: 48, width: 28, height: 28 } })
+			const press = (label: string) =>
+				controls.click(button(label)).pipe(Effect.andThen(TestHost.settle))
+			yield* open
+			yield* press("Show Keepsake in the Address Bar")
+			yield* press("Keepsake")
+			const current = yield* state
+			expect(current.overlay).toBeNull()
+			expect(current.extensions.find((e) => e.id === "keepsake")).toMatchObject({
+				pinned: true,
+				badge: { text: "✓" },
+			})
+			expect(bridge.session(current.activeProfileId).extensions.saved()).toEqual([
+				{ url: "https://notes.example", title: "Lisbon in April" },
+			])
+			yield* app.expect(button("Keepsake, ✓")).toExist()
+			yield* open
+			yield* press("Add Extension")
+			const gallery = yield* state
+			expect(gallery.tabs.find((tab) => tab.id === gallery.activeTabId)?.url).toBe(
+				"https://extensions.example",
+			)
+			yield* send({ _tag: "InstallExtension", id: "headphones" })
+			yield* send({ _tag: "InstallExtension", id: "not-in-gallery" })
+			yield* send({ _tag: "ToggleExtensionPinned", id: "headphones" })
+			expect((yield* state).extensions).toHaveLength(4)
+			yield* app.expect(button("Radio dial")).toExist()
+			yield* send({ _tag: "SelectProfile", id: ProfileId.make("studio") })
+			expect((yield* state).extensions.some((e) => e.pinned || e.id === "headphones")).toBe(false)
+			yield* send({ _tag: "SelectProfile", id: current.activeProfileId })
+			yield* send({ _tag: "UninstallExtension", id: "headphones" })
+			yield* app.expect(button("Radio dial")).toBeAbsent()
+		}),
+	))
+
+it("routes a page context menu to the shared find bar and closes it independently", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { bridge, send, state } = yield* mount
+			bridge.pageMenu(440, 230)
+			const menu = (yield* state).menu
+			if (!menu) throw new Error("Missing page menu")
+			expect(menu.items[0]).toMatchObject({ label: "Back", enabled: false })
+			const action = menu.items.find((item) => item._tag === "Action" && item.label === "Find in Page…")
+			if (action?._tag !== "Action") throw new Error("Missing Find")
+			yield* send({ _tag: "ChooseMenuItem", menu: menu.id, item: action.id })
+			expect((yield* state).menu).toBeNull()
+			expect((yield* state).overlay?._tag).toBe("Find")
+			yield* send({ _tag: "CloseOverlay" })
+			expect((yield* state).overlay).toBeNull()
+		}),
+	))
+
+it("opens narrow demos on the postcard and returns to the document after picking a tab", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const bridge = yield* makeDemo(
+				() => {},
+				() => Effect.void,
+				() => ({ width: 360, height: 640 }),
+			)
+			const state = Stream.runHead(bridge.states).pipe(Effect.map(Option.getOrThrow))
+			expect(yield* state).toMatchObject({ sidebarVisible: false, activeTabId: "notes" })
+			yield* bridge.send({ _tag: "RunAction", id: "ToggleSidebar" })
+			expect(yield* state).toMatchObject({ sidebarVisible: true, sidebarWidth: 360 })
+			yield* bridge.send({ _tag: "SelectTab", id: TabId.make("mail") })
+			expect(yield* state).toMatchObject({ sidebarVisible: false, activeTabId: "mail" })
+		}),
+	))
