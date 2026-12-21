@@ -23,11 +23,11 @@ const row: ShellStyle = {
 
 // Rune tints each SVG's two inks independently. In the sky, show the sun and clouds
 // on light themes and the moon and stars on dark ones.
-const illustration: Record<string, Attributes> = {
-	"icon-unplugged-sky": { color: "#ffffff@0.8|#00000000", line: "#00000000|ink-text@0.62" },
-	"icon-unplugged-hills": { color: "ink-accent@0.1", line: "ink-accent@0.18" },
-	"icon-unplugged-cable": { color: "ink-text+ink-accent@0.68", line: "ink-accent", opacity: "0.78" },
-}
+const illustration = new Map<string, Attributes>([
+	["icon-unplugged-sky", { color: "#ffffff@0.8|#00000000", line: "#00000000|ink-text@0.62" }],
+	["icon-unplugged-hills", { color: "ink-accent@0.1", line: "ink-accent@0.18" }],
+	["icon-unplugged-cable", { color: "ink-text+ink-accent@0.68", line: "ink-accent", opacity: "0.78" }],
+])
 
 export const pageRecipes = {
 	"split-panes": { layout: "row", expand: true, align: "stretch" },
@@ -184,7 +184,7 @@ export const dressPage = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 		} else {
 			attrs.width = String(264 * scale)
 			attrs.height = String(128 * scale)
-			if (attrs.glyph) Object.assign(attrs, { pin: "0 0 - -" }, illustration[attrs.glyph])
+			if (attrs.glyph) Object.assign(attrs, { pin: "0 0 - -" }, illustration.get(attrs.glyph))
 		}
 	}
 	if (tag === "text" && inside("page-problem-title")) Object.assign(attrs, { wrap: "1", centerText: "1" })
