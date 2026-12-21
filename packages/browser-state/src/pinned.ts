@@ -134,14 +134,19 @@ export const moveNode = (
 	return node === undefined ? tree : insertNode(rest, parent, index, node)
 }
 
-/** Takes the folder away and puts what it held where it was. */
+/**
+ * Takes the folder away and puts what it held where it was. When it was collapsed, the folders it held
+ * come out collapsed: they were out of sight, so removing it shows its own tabs, not every tab beneath.
+ */
 export const dissolveFolder = (tree: PinnedTree, id: FolderId): PinnedTree => {
 	const walk = (nodes: PinnedTree): PinnedTree =>
 		nodes.flatMap((node): Array<PinnedNode> =>
 			node._tag === "Tab"
 				? [node]
 				: node.id === id
-					? [...walk(node.children)]
+					? walk(node.children).map((child) =>
+							node.collapsed && child._tag === "Folder" ? { ...child, collapsed: true } : child,
+						)
 					: [{ ...node, children: walk(node.children) }],
 		)
 	return walk(tree)

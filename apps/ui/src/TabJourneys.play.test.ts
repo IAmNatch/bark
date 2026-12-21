@@ -122,6 +122,47 @@ it("moves a folder with its tab, rejects a parent cycle and keeps the tab on rem
 		}),
 	))
 
+it("keeps the folders of a collapsed folder collapsed when it is removed and its tabs kept", () =>
+	withBrowserPlay(({ app, play }, browser) =>
+		Effect.gen(function* () {
+			const kept = browser.openTab("https://kept.example/", false, "Today")
+			const deep = browser.openTab("https://deep.example/", false, "Today")
+			browser.openTab("https://open.example/", true, "Today")
+			const create = (name: string) =>
+				Effect.gen(function* () {
+					browser.runUserAction("NewFolder", "Ui")
+					yield* publish
+					const field = Locator.attr("aria-label", "Folder Name")
+					yield* app.type(field, name)
+					yield* app.keydown(field, "Enter")
+					yield* publish
+					return browser.state().folders.find((f) => f.name === name)!.id
+				})
+			const imported = yield* create("Imported")
+			const work = yield* create("Work")
+			const drop = (name: string, data: Record<string, string>) =>
+				app.drop(button(name), { data, height: 30, y: 20 }).pipe(Effect.andThen(publish))
+			yield* drop("Work", { [TAB_DRAG]: deep })
+			yield* drop("Imported", { [FOLDER_DRAG]: work })
+			yield* drop("Imported", { [TAB_DRAG]: kept })
+			browser.run({ _tag: "ToggleFolderCollapsed", id: imported })
+			yield* publish
+			yield* app.expect(button("Work")).toBeAbsent()
+			yield* app.fire(button("Imported"), "contextmenu", { x: 40, y: 120 })
+			yield* publish
+			yield* play.click(HtmlLocator.role("menuitem", { name: "Remove Folder, Keep Tabs" }))
+			yield* publish
+			yield* app.expect(button("Imported")).toBeAbsent()
+			yield* app.expect(button("kept.example")).toExist()
+			yield* app.expect(button("Work")).toExist()
+			expect(browser.state().folders.find((f) => f.id === work)).toMatchObject({
+				parent: null,
+				collapsed: true,
+			})
+			yield* app.expect(button("deep.example")).toBeAbsent()
+		}),
+	))
+
 it("routes window shortcuts to the displayed tab and toggles the sidebar from its button and ⌘S", () =>
 	withBrowserPlay(
 		({ app, memory }, browser) =>

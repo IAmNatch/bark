@@ -77,8 +77,8 @@ history, and the user picks one, with its bookmarks, its history or both. Nothin
 
 - **Bookmarks** become Pinned tabs, asleep as Arc's do, in one folder named after the browser ("Imported
   from Chrome"), collapsed, at the end of Pinned: what is on the bookmarks bar at its top, as the bar shows
-  them, and Other Bookmarks and Mobile Bookmarks as folders in it, with the bookmarks' own folders inside
-  (`placeBookmarks` in `apps/shell/src/chromium.ts`). Favorites are left as they are. Each address comes
+  them, and Other Bookmarks and Mobile Bookmarks as folders in it, with the bookmarks' own folders inside,
+  each collapsed as Arc's come over (`placeBookmarks` in `apps/shell/src/chromium.ts`). Favorites are left as they are. Each address comes
   once, an address the profile has a tab on already is skipped, and a bookmarklet or a `chrome:` page is
   left out. Their icons come from the browser's `Favicons`. They are read from both of the profile's
   bookmark files (`BOOKMARK_FILES`): `Bookmarks`, and `AccountBookmarks`, where Chrome keeps the bookmarks
