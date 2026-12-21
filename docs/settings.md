@@ -18,6 +18,10 @@ the current profile’s theme. Use the arrow keys to change a selection, includi
 
 ## Shortcuts
 
+On macOS, search for **Undo Sidebar Action** to change ⌘Z or press Delete while recording to turn it off.
+The default priority is **Prefer Websites**. Reset restores both ⌘Z and its priority. Text fields keep
+their usual Undo command, and no other action can take ⌘Z.
+
 Settings ▸ Shortcuts lists the actions of the keyboard sheet (⌘/), in its sections, with their keys, and those that have none yet. Click the
 keys to change them: the next keys pressed with ⌘ or ⌃ become the action's (keys another action had move
 to this one, which is left without), Delete leaves it without any, and Escape keeps what it had. ⌘Q, ⌘H, ⌘M

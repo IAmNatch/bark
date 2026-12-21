@@ -53,7 +53,6 @@ export interface ShortcutsOptions {
 	/** The Little Arcs' and the mods' windows. */
 	readonly littleWindows: () => Iterable<HostWindow>
 	readonly modWindows: () => Iterable<HostWindow>
-	readonly undoSidebar?: () => void
 	/** ⌘1 to ⌘9: the tab at that place, the last for ⌘9. */
 	readonly selectTabAt: (index: number) => void
 	/** ⌃1 to ⌃9: the profile at that place. */
@@ -153,7 +152,6 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 			if (splitKeysBound)
 				for (let n = 1; n <= MAX_SPLIT_TABS; n++)
 					bind("⌃⇧" + n, "PreferBark", () => options.focusPaneAt(n - 1))
-			if (options.undoSidebar) bind("⌘Z", "PreferWebsites", options.undoSidebar)
 			bind("⌃⌥⌘N", "PreferBark", options.openInLittleArc)
 		}
 		for (const { id, keys: key, priority } of boundShortcuts(bindings.get())) {
@@ -202,7 +200,7 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 		const id = recording.get()
 		if (id === null) return
 		if (keys === "⎋") return stopRecording()
-		if (keys !== "⌫" && unbindableReason(keys) !== null) return
+		if (keys !== "⌫" && unbindableReason(keys, id) !== null) return
 		stopRecording()
 		change(withShortcut(bindings.get(), id, keys === "⌫" ? null : keys))
 	}
@@ -219,7 +217,7 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 		"SetShortcut" | "SetShortcutPriority" | "ResetShortcut" | "RecordShortcut"
 	> = {
 		SetShortcut: ({ id, keys }) => {
-			if (keys === null || unbindableReason(keys) === null)
+			if (keys === null || unbindableReason(keys, id) === null)
 				change(withShortcut(bindings.get(), id, keys))
 		},
 		SetShortcutPriority: ({ id, priority }) => change(withPriority(bindings.get(), id, priority)),

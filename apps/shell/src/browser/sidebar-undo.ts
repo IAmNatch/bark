@@ -122,6 +122,16 @@ export const makeSidebarUndo = (tabs: ReadonlyMap<TabId, OpenTab>) => {
 	}
 
 	return {
+		available: (owner: Profile) => {
+			const closed = owner.closed.at(-1)
+			return (
+				(closed !== undefined && closes.has(closed)) ||
+				(moves
+					.get(owner)
+					?.some((move) => move.rows.some(({ id }) => tabs.get(id)?.profile === owner)) ??
+					false)
+			)
+		},
 		trackMove,
 		reopened,
 		undo,

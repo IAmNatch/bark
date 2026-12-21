@@ -401,3 +401,47 @@ it("stops listening for keys when Settings goes to another section or the search
 			expect(browser.state().recordingShortcut).toBeNull()
 		}),
 	))
+
+it("remaps, disables and resets Undo Sidebar Action in Shortcuts", () =>
+	withBrowserPlay(
+		({ play, memory }, browser) =>
+			Effect.gen(function* () {
+				const win = memory.commands.find((c) => c.op === "window")!
+				const press = (key: string) => memory.emit({ _tag: "Shortcut", id: win.id, key })
+				const record = (key: string) =>
+					Effect.gen(function* () {
+						yield* play.click(button("Undo Sidebar Action shortcut"))
+						yield* publish
+						memory.emit({ _tag: "Keys", id: win.id, key })
+						yield* publish
+					})
+				const id = browser.openTab("https://news.example/", true, "Today")
+				const zone = () => browser.state().tabs.find((tab) => tab.id === id)?.zone
+				browser.move(id, "Pinned", 0)
+				browser.runUserAction("ShowSettings", "Ui")
+				yield* publish
+				yield* play.click(HtmlLocator.role("tab", { name: "Shortcuts" }))
+				yield* publish
+				yield* play.type(field("Search shortcuts"), "undo sidebar")
+				yield* publish
+				yield* play.expect(button("Undo Sidebar Action shortcut")).toExist()
+				expect(lastShortcuts(memory.commands)!.pageFirst).toContain("⌘Z")
+				yield* record("⌘E")
+				expect(lastShortcuts(memory.commands)!.shortcuts).not.toContain("⌘Z")
+				press("⌘Z")
+				expect(zone()).toBe("Pinned")
+				press("⌘E")
+				expect(zone()).toBe("Today")
+				yield* play.change(field("Undo Sidebar Action priority"), "UseBoth")
+				yield* publish
+				expect(lastShortcuts(memory.commands)!.useBoth).toContain("⌘E")
+				yield* record("⌫")
+				yield* play.expect(button("Undo Sidebar Action shortcut")).toHaveText("None")
+				expect(lastShortcuts(memory.commands)!.shortcuts).not.toContain("⌘E")
+				yield* play.click(button("Reset Undo Sidebar Action shortcut"))
+				yield* publish
+				expect(lastShortcuts(memory.commands)!.pageFirst).toContain("⌘Z")
+			}),
+		"Memory",
+		{ desktop: { platform: "darwin" } },
+	))

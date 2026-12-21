@@ -87,7 +87,6 @@ const bindActions = Effect.fn("Browser.bindActions")(function* (
 	}
 
 	const shortcuts = makeShortcuts({
-		undoSidebar: tabStore.undoSidebar,
 		cell,
 		initial: savedBindings,
 		save: saveKeyBindings,
