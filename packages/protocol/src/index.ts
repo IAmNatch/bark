@@ -255,6 +255,7 @@ export {
 	linkDropTarget,
 	paneBoxes,
 	proposeSplitDrop,
+	tabDropScene,
 	SIDEBAR_DROP_BAND,
 	sizesWithPane,
 	SPLIT_LINKS_OFF,

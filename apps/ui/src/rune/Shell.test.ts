@@ -521,7 +521,7 @@ it("routes the page's drag to where it would land, telling the shell only of cha
 		motion(10, 300)
 		expect(send).toHaveBeenLastCalledWith({ _tag: "HoverSplitDrop", target: null })
 		motion(500, 580, "drop")
-		expect(send).toHaveBeenLastCalledWith({ _tag: "DropInSplit", id: tab, target: bottom })
+		expect(send).toHaveBeenCalledTimes(2)
 		state = {
 			...state,
 			splits: [
@@ -534,11 +534,11 @@ it("routes the page's drag to where it would land, telling the shell only of cha
 			],
 		}
 		const calls = send.mock.calls.length
-		motion(45, 300, "drop")
+		motion(45, 300)
 		expect(send).toHaveBeenCalledTimes(calls)
 	}).pipe(Effect.scoped, Effect.runPromise))
 
-it("carries across the left edge without flashing a split, but accepts a pause or quick drop there", () =>
+it("carries across the left edge without flashing a split, and cancels the delayed preview on a quick release", () =>
 	Effect.gen(function* () {
 		const base = sidebar(2)
 		const tab = base.tabs[1]!.id
@@ -562,8 +562,7 @@ it("carries across the left edge without flashing a split, but accepts a pause o
 		route({ kind: "dragover", ...left })
 		route({ kind: "drop", ...left })
 		yield* TestClock.adjust(250)
-		expect(send).toHaveBeenCalledTimes(2)
-		expect(send).toHaveBeenLastCalledWith({ _tag: "DropInSplit", id: tab, target })
+		expect(send).toHaveBeenCalledTimes(1)
 	}).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise))
 
 it("lays the drop preview where the drop would land over the page", () => {

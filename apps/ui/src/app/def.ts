@@ -116,6 +116,7 @@ export const AppMessage = UiSchema.TaggedEnum({
 	StartedDraggingTab: { id: TabId },
 	StartedDraggingFolder: { id: FolderId },
 	EndedDragging: {},
+	DroppedOnPage: { point: Rect },
 	DraggedOver: { slot: DropTarget },
 	Dropped: { item: Dragged, slot: DropTarget },
 	ClickedFolderHeader: { id: FolderId },

@@ -1584,6 +1584,12 @@ const AppNoDeps = AppDef.make({
 						send(ShellCommand.cases.CloseOverlay.make({})),
 					)
 				: $.evolve({ dragging: Dragged.cases.Folder.make({ id }), folderIntent: null }),
+		DroppedOnPage: ($, { point }) => {
+			const drag = $.model.dragging
+			return drag?._tag === "Tab"
+				? $.run(send(ShellCommand.cases.DropTabOnPage.make({ id: drag.id, point })))
+				: $.model
+		},
 		EndedDragging: ($) => {
 			// A drag from the floating sidebar that ended with the pointer away from it lets it go.
 			const { edge, commands } = releasedEdge($.model, { ...$.model, dragging: null })
