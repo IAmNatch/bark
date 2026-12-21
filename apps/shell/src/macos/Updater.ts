@@ -59,6 +59,9 @@ const CHILDREN_WAIT = 100
 /** The longest Restart to Update waits for the stand-in's window before it quits anyway. */
 const STAND_IN_WAIT = "1200 millis"
 
+/** Both versions support the same staging check. Version 2 requires an app launch after the swap. */
+export const supportsPreflight = (value: string) => ["1", "2"].includes(value.trim())
+
 /** Why an update did not go through, in words for the user. */
 class UpdateFailed extends Data.TaggedError("UpdateFailed")<{ readonly message: string }> {}
 
@@ -266,7 +269,7 @@ export const MacUpdater = Layer.effect(
 					"-",
 					join(next, "Contents", "Info.plist"),
 				]).pipe(Effect.orElseSucceed(() => ""))
-				if (preflight.trim() === "1")
+				if (supportsPreflight(preflight))
 					prepared = yield* run(
 						"Preparing the update",
 						join(next, "Contents", "Resources", "app", "bark-shell"),

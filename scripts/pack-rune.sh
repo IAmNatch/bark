@@ -226,7 +226,9 @@ plist "Add :CFBundleName string Bark"
 plist "Add :CFBundleDisplayName string Bark"
 plist "Add :CFBundlePackageType string APPL"
 plist "Add :CFBundleShortVersionString string $VERSION"
-plist "Add :BarkUpdatePreflight integer 1"
+# Version 1 installers start the shell directly on a match. Give them a nonmatching
+# version so even the update from those builds opens Bark.app through Launch Services.
+plist "Add :BarkUpdatePreflight integer 2"
 plist "Add :CFBundleVersion string $VERSION"
 plist "Add :CFBundleIconFile string Bark"
 plist "Add :CFBundleIconName string Bark"

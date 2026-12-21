@@ -200,9 +200,7 @@ final class SurfaceView: NSView {
       call(.resize, bounds.width, bounds.height)
       metal.isOpaque = false
     }
-    // The smoke harness needs to advance pending input even when covered.
-    // In production sleep until AppKit reports the window is visible.
-    guard Self.smoke || window.occlusionState.contains(.visible) else { return }
+    guard Self.smoke || window.canDrawSurface else { return }
     if #available(macOS 14.0, *), Self.displayLinked(window) {
       resumeFrames()
     } else {
@@ -240,7 +238,7 @@ final class SurfaceView: NSView {
         self.invalidate()
         return
       }
-      guard Self.smoke || window.occlusionState.contains(.visible) else { return }
+      guard Self.smoke || window.canDrawSurface else { return }
       guard let drawable, self.bounds.size == self.configuredSize,
         window.backingScaleFactor == self.configuredScale,
         self.configuredHz == (window.screen?.maximumFramesPerSecond ?? 0)
@@ -342,7 +340,10 @@ final class SurfaceView: NSView {
     // With the keyboard a surface over the window is a sheet, which hides what is under it.
     WindowTree.changed(window)
   }
-  @objc private func keyChanged() { keyboard(window?.firstResponder === self) }
+  @objc private func keyChanged() {
+    keyboard(window?.firstResponder === self)
+    if window?.isKeyWindow == true { invalidate() }
+  }
   override func becomeFirstResponder() -> Bool {
     keyboard(true)
     return super.becomeFirstResponder()
