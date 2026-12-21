@@ -133,6 +133,17 @@ const frame = ({ sub = false }: { readonly sub?: boolean } = {}) => {
 		key: (held: Held) => fire("window", "keydown", mouse(null, held)),
 		keyUp: (held: Held) => fire("window", "keyup", mouse(null, held)),
 		/** A person's key, as the engine makes it (trusted), or a script's. */
+		undo: (target: Node | null = null, overrides: FakeEvent = {}) => {
+			const event = {
+				...mouse(target, { metaKey: true }),
+				key: "z",
+				isTrusted: true,
+				defaultPrevented: false,
+				...overrides,
+			}
+			fire("window", "keydown", event)
+			return event
+		},
 		typed: (key: string, isTrusted = true, repeat = false) =>
 			fire("window", "keydown", { ...mouse(null), key, isTrusted, repeat }),
 		submit: () => fire("window", "submit", {}),
@@ -392,4 +403,19 @@ describe("installLinks", () => {
 		expect(page.payloads().map((each) => each._tag)).toEqual(["Hover", "Click", "Hover"])
 		expect(page.payloads()[2]).toEqual(page.payloads()[0])
 	})
+})
+
+it("reports only a trusted ⌘Z left unused outside an editor after the site's handlers run", () => {
+	const page = frame()
+	const undos = () => page.payloads().filter((each) => each._tag === "Undo")
+	page.undo().defaultPrevented = true
+	page.tick(0)
+	page.undo(page.editor())
+	page.undo(null, { isTrusted: false })
+	page.undo(null, { shiftKey: true })
+	page.tick(0)
+	expect(undos()).toEqual([])
+	page.undo()
+	page.tick(0)
+	expect(undos()).toEqual([{ _tag: "Undo" }])
 })

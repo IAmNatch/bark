@@ -94,6 +94,7 @@ const bindActions = Effect.fn("Browser.bindActions")(function* (
 		now: () => clock.currentTimeMillisUnsafe(),
 		runFork,
 		window: () => window,
+		active,
 		littleWindows: () => [...littleArcs.values()].map((little) => little.window),
 		modWindows: () => [...modWindows.values()].map((panel) => panel.window),
 		selectTabAt,

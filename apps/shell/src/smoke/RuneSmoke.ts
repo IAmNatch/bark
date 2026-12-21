@@ -283,6 +283,63 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			ask({ op: "testDrawn", id: windowId, page: 0 }).pipe(Effect.ignore),
 		)
 		yield* checkDownloads(page)
+		// Use real key events. testShortcut bypasses the responder chain that has to
+		// give Undo back when the previous website or a blank tab receives the key.
+		const checkUndoClose = Effect.gen(function* () {
+			const previous = browser.activeTabId()
+			const closed = browser.state().closedTabs
+			const before = new Set(browser.state().tabs.map((tab) => tab.id))
+			const opened = browser.openTab(page.url(), true, "Today")
+			yield* until(
+				() =>
+					browser.contentsOf(opened)?.url() === page.url() &&
+					!browser.contentsOf(opened)?.isLoading(),
+			)
+			typeKey("w", 13, "⌘")
+			yield* until(
+				() => browser.state().closedTabs > closed && browser.activeTabId() === previous,
+				"a closed website",
+			)
+			if (previous === id) {
+				// A site can keep its first Undo, then leave the next press to Bark.
+				yield* page.run(`(() => {
+					window.barkUndo = false
+					addEventListener("keydown", event => {
+						if (event.metaKey && event.key === "z") {
+							event.preventDefault()
+							window.barkUndo = true
+						}
+					}, { once: true })
+					return true
+				})()`)
+				typeKey("z", 6, "⌘")
+				yield* page
+					.run("window.barkUndo")
+					.pipe(
+						Effect.repeat({ schedule: Schedule.spaced(30), until: (heard) => heard === true }),
+						Effect.timeout(PATIENCE),
+					)
+				if (browser.state().closedTabs !== closed + 1)
+					return yield* Effect.die("The site kept Undo but Bark reopened the tab")
+			}
+			typeKey("z", 6, "⌘")
+			yield* until(
+				() =>
+					browser.state().closedTabs === closed && browser.state().tabs.length === before.size + 1,
+				"⌘Z to restore the closed website",
+			)
+			const restored = browser.state().tabs.find((tab) => !before.has(tab.id))
+			if (!restored || restored.url !== page.url() || browser.activeTabId() !== previous)
+				return yield* Effect.die("Undo did not restore the closed website in the background")
+			browser.close(restored.id)
+		})
+		yield* checkUndoClose
+		console.log("⌘Z restored a website with another website in front")
+		const empty = browser.openTab("about:blank", true, "Today")
+		yield* until(() => browser.contentsOf(empty)?.url() === "about:blank")
+		yield* checkUndoClose
+		console.log("⌘Z restored a website with a blank tab in front")
+		browser.close(empty)
 		yield* checkAgent(page)
 		yield* checkContentBlocking(page)
 		const pageClick = (target: Page, x: number, y: number, keys?: Readonly<Record<string, unknown>>) =>

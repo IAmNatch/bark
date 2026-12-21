@@ -355,6 +355,13 @@ Windows and Linux, CEF's `on_pre_key_event` and `on_key_event` are the two place
 records keys (`recordKeys`), the window sends every ⌘ or ⌃ chord, Escape and Delete to the shell and runs
 none. ⌃'s release after a ⌃ shortcut (`ControlReleased`) lets the tab switcher go.
 
+On macOS the Edit menu can take ⌘Z even when there is no text to undo. When a page gets first
+refusal, the keyboard monitor sends ⌘Z directly to its renderer and tells the shell (`ShortcutToPage`).
+Bark's [isolated script](../apps/shell/src/engine/link-page.ts) reports a trusted press outside an
+editor only after the site's handlers have run and left it uncancelled. The shell matches that report
+once to a recent press on the same active page. The engine's usual return path handles only text Undo
+for that key, so a press cannot run sidebar Undo twice.
+
 Embedded editors send marked text and selections through Rune's
 input method support. A display link advances the sidebar and page together, starting a reversal
 from the current position. Reduce Motion applies the final position immediately.

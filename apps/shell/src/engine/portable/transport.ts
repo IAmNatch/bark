@@ -551,7 +551,7 @@ export const Event = Schema.TaggedUnion({
 		active: Schema.optional(Schema.Int),
 	},
 	Shortcut: { id, key: Schema.String },
-	/** A Use Both shortcut's press went to the page first. */
+	/** The page was offered a Use Both shortcut or macOS Undo. */
 	ShortcutToPage: { id, key: Schema.String },
 	/** ⌃ was let go after a shortcut that held it. */
 	ControlReleased: { id },

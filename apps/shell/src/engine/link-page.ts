@@ -2,7 +2,8 @@
  * The page's side of Arc's link preview and modified clicks (`link-preview.ts` in `@bark/protocol`): a
  * script each engine runs in every frame before the page's own, in Bark's isolated world
  * (`isolated-page.ts`), whose line to the shell the page's own scripts cannot reach. It tells the shell
- * which link is under the pointer and which keys are held, that a person typed or sent a form there, and hands it the clicks Bark answers itself:
+ * which link is under the pointer and which keys are held, whether the site left Undo unused,
+ * and that a person typed or sent a form there. It hands the shell the clicks Bark answers itself:
  * ⇧ (Peek), ⌥ (Split View) and ⌥⌘ (Little Arc). Chromium would open a window for a ⇧-click and download a
  * ⌥-click's link, and WebKit likewise, so those clicks are kept from the page's engine once the page has
  * left them alone. It takes only a mouse's click whose press it saw on the same link, held the same, a
@@ -128,6 +129,29 @@ export const installLinks = () => (post: Post) => {
 	window.addEventListener(
 		"keydown",
 		(event) => {
+			// Both engines can consume the native Undo command even when the page has
+			// no edits. Wait until all site handlers have had a chance to preventDefault.
+			if (
+				event.isTrusted &&
+				event.metaKey &&
+				!event.altKey &&
+				!event.ctrlKey &&
+				!event.shiftKey &&
+				event.key.toLowerCase() === "z" &&
+				!event.isComposing &&
+				!event
+					.composedPath()
+					.some(
+						(target) =>
+							editable(target) ||
+							(target instanceof HTMLElement &&
+								(target.tagName === "INPUT" || target.tagName === "TEXTAREA")),
+					)
+			) {
+				window.setTimeout(() => {
+					if (!event.defaultPrevented) post("link", { _tag: "Undo" })
+				}, 0)
+			}
 			// A key held down from the palette (Enter) repeats into the page it opened: not the person's.
 			if (
 				!gestured &&

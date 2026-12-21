@@ -436,8 +436,8 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 			publish()
 		}
 
-		// BOUNDARY: link hover, gesture and modified-click reports from injected page scripts.
-		const handleLinkMessage = (page: Page, payload: unknown) => {
+		// BOUNDARY: link hover, gesture, unused Undo and modified-click reports from injected page scripts.
+		const handleLinkMessage = (page: Page, payload: unknown, undo: (page: Page) => void) => {
 			const id = tabIdOf(page)
 			const report = decodeLinkReport(payload)
 			if (Option.isNone(report) || tearingDown()) return
@@ -474,6 +474,7 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 					Hover: ({ url, top }) =>
 						void pagePointed.set(page, top === true ? (webAddress(url)?.href ?? "") : ""),
 					Gesture: () => undefined,
+					Undo: () => undefined,
 					Click: ({ url, keys, top }) => {
 						const address = webAddress(url)?.href
 						const opener = linkOpeners.get(page)
@@ -502,6 +503,7 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 					overlays.fitIdle()
 					publish()
 				},
+				Undo: () => undo(page),
 				Gesture: () => {
 					linkRouting.stopWatching(tabs.get(id))
 				},

@@ -268,13 +268,22 @@ private final class DesktopHost {
     }
     if systemKeys.contains(binding) { return NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false }
     guard let keys = shortcuts[id], keys.all.contains(binding) else { return false }
-    if keys.pageFirst.contains(binding) { return false }
+    // The Edit menu can consume ⌘Z without ever asking the page. Send it to the renderer
+    // directly. Bark's isolated world reports an unused press after DOM dispatch (link-page.ts).
+    func offerUndo() -> Bool {
+      guard binding == "⌘Z", let responder = event.window?.firstResponder else { return false }
+      emit("ShortcutToPage", id, ["key": binding])
+      responder.keyDown(with: event)
+      return true
+    }
+    if keys.pageFirst.contains(binding) { return offerUndo() }
     if keys.useBoth.contains(binding) {
       if event.isARepeat { return false }
       if let offer = offered[id], offer.key == binding, ProcessInfo.processInfo.systemUptime <= offer.until {
         offered[id] = nil
         return run(binding, window: id)
       }
+      if offerUndo() { return true }
       emit("ShortcutToPage", id, ["key": binding])
       return false
     }
@@ -289,8 +298,9 @@ private final class DesktopHost {
     guard let id = id(of: event.window), let binding = binding(event), !recording.contains(id),
       let keys = shortcuts[id], keys.all.contains(binding)
     else { return AppMenu.shared.editKey(event) }
-    // A page can leave the key to its engine's native Undo command.
-    if binding == "⌘Z" && AppMenu.shared.editKey(event) { return true }
+    // The native editor can still need Undo. Only the isolated report can release this
+    // press to the sidebar, or a single key could undo two actions.
+    if binding == "⌘Z" { return AppMenu.shared.editKey(event) }
     if keys.useBoth.contains(binding) { offered[id] = nil }
     return run(binding, window: id)
   }

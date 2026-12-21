@@ -1,3 +1,4 @@
+import { Channel } from "@bark/protocol/channels"
 import { HtmlLocator } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { Effect } from "effect"
@@ -441,6 +442,50 @@ it("remaps, disables and resets Undo Sidebar Action in Shortcuts", () =>
 				yield* play.click(button("Reset Undo Sidebar Action shortcut"))
 				yield* publish
 				expect(lastShortcuts(memory.commands)!.pageFirst).toContain("⌘Z")
+			}),
+		"Memory",
+		{ desktop: { platform: "darwin" } },
+	))
+
+it("accepts only one unused Undo from the page that received the native press", () =>
+	withBrowserPlay(
+		({ memory }, browser) =>
+			Effect.gen(function* () {
+				const win = memory.commands.find((cmd) => cmd.op === "window")!
+				const a = browser.openTab("https://a.example/", true, "Today")
+				const b = browser.openTab("https://b.example/", true, "Today")
+				browser.move(a, "Pinned", 0)
+				browser.move(b, "Pinned", 0)
+				const pins = () =>
+					browser
+						.state()
+						.tabs.filter((tab) => tab.zone === "Pinned")
+						.map((tab) => tab.id)
+				const unused = (tab: typeof a) =>
+					memory.emit({
+						_tag: "Message",
+						id: browser.contentsOf(tab)!.id,
+						channel: Channel.link,
+						payload: { _tag: "Undo" },
+					})
+				yield* publish
+				unused(b)
+				yield* publish
+				expect(pins()).toEqual([b, a])
+				memory.emit({ _tag: "ShortcutToPage", id: win.id, key: "⌘Z" })
+				yield* publish
+				yield* TestClock.adjust(1_000)
+				unused(b)
+				yield* publish
+				expect(pins()).toEqual([b, a])
+				memory.emit({ _tag: "ShortcutToPage", id: win.id, key: "⌘Z" })
+				unused(a)
+				yield* publish
+				expect(pins()).toEqual([b, a])
+				unused(b)
+				unused(b)
+				yield* publish
+				expect(pins()).toEqual([a])
 			}),
 		"Memory",
 		{ desktop: { platform: "darwin" } },

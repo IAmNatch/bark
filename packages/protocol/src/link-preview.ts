@@ -37,6 +37,8 @@ export const LinkReport = Schema.TaggedUnion({
 	Hover: { url: Schema.String, keys: LinkKeys, top: Schema.optional(Schema.Boolean) },
 	Click: { url: Schema.String, keys: LinkKeys, top: Schema.optional(Schema.Boolean) },
 	Gesture: {},
+	/** A trusted ⌘Z in the page, outside a text editor, that no handler cancelled. */
+	Undo: {},
 })
 export type LinkReport = typeof LinkReport.Type
 

@@ -4,7 +4,7 @@
  * for an action's new keys. The shortcuts and the action listened for are in cells, so changing them sends
  * the UI the state.
  */
-import type { HostWindow, WindowOptions, WindowShortcut } from "@bark/engine"
+import type { HostWindow, Page, WindowOptions, WindowShortcut } from "@bark/engine"
 import {
 	type ActionId,
 	actionOf,
@@ -50,6 +50,7 @@ export interface ShortcutsOptions {
 	readonly runFork: <A, E>(effect: Effect.Effect<A, E>) => Fiber.Fiber<A, E>
 	/** The main window. */
 	readonly window: () => HostWindow
+	readonly active: () => Page | undefined
 	/** The Little Arcs' and the mods' windows. */
 	readonly littleWindows: () => Iterable<HostWindow>
 	readonly modWindows: () => Iterable<HostWindow>
@@ -91,6 +92,16 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 	/** What Use Both remembers between presses (`use-both.ts`). */
 	let presses = NO_PRESSES
 
+	// An isolated page report alone cannot invoke a shortcut. Pair it with a native
+	// press sent to this same page, once, while that page still has the keyboard.
+	let pendingUndo: { page: Page["id"]; at: number; run: () => void } | undefined
+	const pageLeftUndo = (page: Page) => {
+		const press = pendingUndo
+		if (!press || press.page !== page.id || page !== options.active()) return
+		pendingUndo = undefined
+		if (options.now() - press.at <= USE_BOTH_ANSWER_MS) press.run()
+	}
+
 	/**
 	 * A Use Both press went to the page in `target`. If it has not come back by `USE_BOTH_ANSWER_MS`, the page
 	 * kept it: the next press while the toast shows is Bark's ("Press ⌘W again to Close Tab").
@@ -128,9 +139,21 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 		const bind = (key: string, priority: WindowShortcut["priority"], run: () => void) =>
 			keys.set(key, {
 				priority,
-				toPage: (target) => pressedForPage(target, key),
+				toPage: (target) => {
+					if (key === "⌘Z" && role === "main") {
+						const page = options.active()
+						if (page)
+							pendingUndo = {
+								page: page.id,
+								at: options.now(),
+								run: () => keys.get(key)?.run(),
+							}
+					}
+					if (priority === "UseBoth") pressedForPage(target, key)
+				},
 				run: () => {
 					// A Use Both press the page handed back, or the one offered after it kept the last.
+					pendingUndo = undefined
 					presses = pageLeft(presses, key)
 					if (!ready) return
 					pressing = key
@@ -180,6 +203,7 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 
 	/** Keeps and applies the user's shortcuts. */
 	const change = (next: KeyBindings) => {
+		pendingUndo = undefined
 		bindings.set(next)
 		options.save(next)
 		refresh()
@@ -232,6 +256,7 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 	return {
 		/** The user's shortcuts, as the state shows them. */
 		current: bindings.get,
+		pageLeftUndo,
 		/** The action listened for, as the state shows it. */
 		recording: recording.get,
 		/** The keys of the shortcut running now. */
