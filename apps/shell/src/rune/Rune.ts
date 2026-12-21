@@ -468,6 +468,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					shell?.overPage(point !== null)
 					if (overlayId !== undefined) documents.get(overlayId)?.splitPointer(point)
 				},
+				browser.onChange,
 			)
 			// The socket agents and the `bark` command connect to, while agent control is on.
 			yield* serveControl

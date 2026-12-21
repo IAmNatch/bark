@@ -98,7 +98,8 @@ pub(crate) struct Tree {
     pub(crate) held_press: Option<(Id, rune::Mods)>,
     // The field that had the keyboard when the pointer last moved over a `holdFocus` part.
     pub(crate) kept: Option<Id>,
-    pub(crate) targets: RefCell<Vec<(Id, Rect)>>,
+    // Drop targets in drawing order, with their live bounds and the window inset they accept.
+    pub(crate) targets: RefCell<Vec<(Id, Rect, f32)>>,
     pub(crate) revision: usize,
     pub(crate) replay: std::collections::VecDeque<(f64, Patch)>,
     // A tab's parts (`matched`) a patch just brought, which may fly in: what they draw outside their

@@ -732,6 +732,10 @@ const FINISHES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 		a.top = String(CONTENT_INSET)
 		a.right = String(env.inset)
 	}),
+	// Include the thin window frame when a tab is dragged all the way to an outer page edge.
+	dress(".split-panes", ({ env }, a) => {
+		a.dropInset = String(env.inset)
+	}),
 	dress(".sidebar-edge", { top: "0", height: "100%", width: "6" }),
 	// `.sidebar-edge-drop`: out of flow down either side of the tab list while a tab is dragged, and lit
 	// while the tab is held there, on its way to the profile beside it.

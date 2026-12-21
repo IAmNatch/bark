@@ -72,13 +72,16 @@ impl Tree {
                 .get("ink-text")
                 .map_or("#222222", String::as_str)
         };
-        let target = if self.dragging && item.drop_value().is_some() {
+        // The first move and release can precede the drag's first layout. The page already
+        // tracks its drawn bounds for the dividers, so keep that target ready at rest too.
+        let target = if (self.dragging || class(cls::SPLIT_PANES)) && item.drop_value().is_some() {
             let bounds = self
                 .anchors
                 .get(&id)
                 .cloned()
                 .unwrap_or_else(|| Live::new([0.; 4]));
-            self.targets.borrow_mut().push((id, bounds.clone()));
+            let inset = number("dropInset").unwrap_or(0.);
+            self.targets.borrow_mut().push((id, bounds.clone(), inset));
             Some(bounds)
         } else {
             None
@@ -1052,6 +1055,7 @@ impl Tree {
                         s.dragging = true;
                         s.carry.take_up([d.start_x, d.start_y]);
                         s.event(source, "dragstart");
+                        s.drop_at("dragover", d.window_point());
                         tx.instant()
                     } else {
                         s.drop_at("dragover", d.window_point());

@@ -67,6 +67,14 @@ export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | L
 				else swipe(state, event.x ?? 0, event.y ?? 0)
 				return true
 			}
+			// Queue the release with StartedDraggingTab and EndedDragging. A whole gesture can arrive
+			// in one native read, before the browser has even restored the page behind the pressed tab.
+			if (event.kind === "drop" && event.value === "split-panes") {
+				const { x, y, rect } = event
+				if (x === undefined || y === undefined || !rect) return false
+				root.send(AppMessage.DroppedOnPage({ point: { x, y, width: rect[2], height: rect[3] } }))
+				return true
+			}
 			// The page handles split drops separately. Clear any sidebar insertion gap or held profile edge.
 			if (event.kind === "dragover" && (event.id === 0 || event.value === "split-panes")) {
 				root.send(AppMessage.DraggedOverNothing())

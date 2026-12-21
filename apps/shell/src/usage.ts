@@ -151,6 +151,7 @@ const COUNTED = {
 	EndedTabDrag: false,
 	HoverSplitDrop: false,
 	DropInSplit: true,
+	DropTabOnPage: true,
 	SplitWithTab: true,
 	SplitWithNewTab: true,
 	ResizeSplit: false,

@@ -78,6 +78,7 @@ export const splitDrag = Effect.fnUntraced(function* (
 	state: () => BrowserState,
 	send: (command: ShellCommand) => void,
 	move?: (pointer: SplitPointer) => void,
+	onChange?: (listener: () => void) => () => void,
 ) {
 	const delay = yield* FiberHandle.makeRuntime<never, never, void>()
 	let entering = true
@@ -87,17 +88,22 @@ export const splitDrag = Effect.fnUntraced(function* (
 		waiting = false
 	}
 	let shown: SplitDropTarget | null = null
-	return (event: typeof Input.Type) => {
+	// A move can share a native read with dragstart. Keep its position until BeganTabDrag
+	// opens the overlay, even if the pointer stops there and never sends another move.
+	let pending: typeof Input.Type | undefined
+	const route = (event: typeof Input.Type) => {
 		const { kind, x, y, rect, value } = event
-		if (kind === "dragstart" || kind === "dragend") {
+		if (kind === "dragstart" || kind === "dragend" || kind === "drop") {
+			pending = undefined
 			cancel()
 			entering = true
 			shown = null
 			move?.(null)
 		}
-		if (kind !== "dragover" && kind !== "drop") return
+		if (kind !== "dragover") return
 		const browser = state()
 		const dragged = browser.overlay?._tag === "SplitDrop" ? browser.overlay.tab : null
+		pending = dragged === null && value === "split-panes" ? event : undefined
 		const point =
 			value === "split-panes" &&
 			dragged !== null &&
@@ -108,11 +114,10 @@ export const splitDrag = Effect.fnUntraced(function* (
 				: null
 		const target = point ? dropTargetAt(browser, point) : null
 		const lone = dragged !== null && !splitOf(browser.splits, browser.activeTabId)
-		if (kind === "dragover") move?.(lone ? point : null)
+		move?.(lone ? point : null)
 		// Crossing the left edge from the sidebar should not resize the page on the way
 		// to another edge. A quick release still commits immediately.
 		if (
-			kind === "dragover" &&
 			entering &&
 			lone &&
 			target?._tag === "Insert" &&
@@ -140,13 +145,15 @@ export const splitDrag = Effect.fnUntraced(function* (
 		cancel()
 		if (!point) entering = true
 		else if (target || point.x >= SIDEBAR_DROP_BAND) entering = false
-		if (kind === "drop" && dragged !== null && target !== null) {
-			shown = null
-			send(ShellCommand.cases.DropInSplit.make({ id: dragged, target }))
-			return
-		}
 		if (dragged === null || Equal.equals(target, shown)) return
 		shown = target
 		send(ShellCommand.cases.HoverSplitDrop.make({ target }))
 	}
+	if (onChange) {
+		const stop = onChange(() => {
+			if (pending && state().overlay?._tag === "SplitDrop") route(pending)
+		})
+		yield* Effect.addFinalizer(() => Effect.sync(stop))
+	}
+	return route
 })

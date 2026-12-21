@@ -408,6 +408,8 @@ export const ShellCommand = Schema.TaggedUnion({
 	 * (`split-drop.ts`), and is focused.
 	 */
 	DropInSplit: { id: TabId, target: SplitDropTarget },
+	/** Rune reports the release in page coordinates, in order with the start and end of the drag. */
+	DropTabOnPage: { id: TabId, point: Rect },
 	/**
 	 * Shows the tab in Split View with the active tab, at the page's `side`: joining the active tab's split,
 	 * or making one with it. The tab leaves any split it was in, and is focused.

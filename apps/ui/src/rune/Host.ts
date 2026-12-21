@@ -1004,8 +1004,9 @@ export const runeHost = (
 		root,
 		// The row is behind the web view, but could still stick out over the sidebar.
 		overPage(next: boolean) {
-			if (!ghost || overPage === next) return
+			if (overPage === next) return
 			overPage = next
+			if (!ghost) return
 			dirty.add(ghost)
 			commit()
 		},
