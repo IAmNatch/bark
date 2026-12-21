@@ -1,5 +1,3 @@
-import { spawn } from "node:child_process"
-import { join } from "node:path"
 import { MOD_STATE_LIMIT, ShellCommand, type ModView, type BrowserState } from "@bark/protocol"
 import { tablerIcons } from "@bark/mod-ui/icons"
 import { Style, widgetRecipes } from "@bark/mod-ui/style"
@@ -446,50 +444,6 @@ export interface Helper {
 }
 export type Launch = (on: { line: (line: string) => void; gone: () => void }) => Helper
 
-/** One JavaScriptCore process running the mod runtime in `dir`. */
-export const helperProcess =
-	(dir: string): Launch =>
-	({ line, gone }) => {
-		const child = spawn(
-			join(dir, process.platform === "win32" ? "widget.exe" : "widget"),
-			[join(dir, "widget.js")],
-			{
-				windowsHide: true,
-				stdio: ["pipe", "pipe", "ignore"],
-				env: {},
-			},
-		)
-		child.on("error", gone)
-		child.stdin.on("error", gone)
-		child.on("exit", gone)
-		// Split by hand: a line reader would buffer a message that never ends.
-		let rest = ""
-		child.stdout.setEncoding("utf8")
-		child.stdout.on("data", (chunk: string) => {
-			rest += chunk
-			for (let end = rest.indexOf("\n"); end >= 0; end = rest.indexOf("\n")) {
-				line(rest.slice(0, end))
-				rest = rest.slice(end + 1)
-			}
-			if (rest.length > WIDGET_LIMITS.line) {
-				rest = ""
-				gone()
-			}
-		})
-		return {
-			write: (text) => {
-				if (child.stdin.writableLength > WIDGET_LIMITS.backlog || !child.stdin.writable) return false
-				child.stdin.write(text + "\n")
-				return true
-			},
-			kill: () => {
-				child.stdin.destroy()
-				child.stdout.destroy()
-				child.kill("SIGKILL")
-			},
-		}
-	}
-
 export interface WidgetNode {
 	attrs: Record<string, string>
 	input: (event: typeof Input.Type) => boolean
@@ -502,7 +456,7 @@ export interface WidgetHooks {
 	control?: (action: "focus" | "blur" | "select" | "scroll", id: string) => void
 	send: (command: ShellCommand) => void
 }
-export function attachWidget(from: string | Launch, owner: Node, browser: BrowserState, hooks: WidgetHooks) {
+export function attachWidget(launch: Launch, owner: Node, browser: BrowserState, hooks: WidgetHooks) {
 	const profile = browser.activeProfileId
 	const key = owner.attrs.get("data-mod")
 	const surface = owner.attrs.get("data-surface")
@@ -512,7 +466,7 @@ export function attachWidget(from: string | Launch, owner: Node, browser: Browse
 	const { manifest, instance } = mod
 	const source = manifest.ui?.source ?? manifest.sidebar?.widget?.source
 	if (!source) return
-	const launch = typeof from === "string" ? helperProcess(from) : from
+
 	const bar = () => owner.style?.bar ?? false
 	const room = Number(owner.attrs.get("data-height"))
 	// Native elements by the part or the host-made piece they draw: "7", "7/0", "7/0/1".

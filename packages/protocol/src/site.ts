@@ -345,6 +345,14 @@ export type SitePermissions = typeof SitePermissions.Type
 export const SiteDarkMode = Schema.Literals(["Auto", "Dark", "Light"])
 export type SiteDarkMode = typeof SiteDarkMode.Type
 
+/** Auto, the opposite of the current automatic appearance, the other choice, then Auto again. */
+export const nextSiteDarkMode = (setting: SiteDarkMode, autoDark: boolean): SiteDarkMode => {
+	const opposite = autoDark ? "Light" : "Dark"
+	if (setting === "Auto") return opposite
+	if (setting === opposite) return autoDark ? "Dark" : "Light"
+	return "Auto"
+}
+
 /** The active tab's site, as the site controls show it. */
 export const Site = Schema.Struct({
 	/** The origin permissions are kept for, or `null` for a page that has none (`about:blank`, a file). */

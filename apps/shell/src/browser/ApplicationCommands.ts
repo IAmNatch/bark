@@ -150,6 +150,9 @@ export class ApplicationCommands extends Context.Service<ApplicationCommands>()(
 				RenameProfile: ({ id, name }) => lifecycle.rename(id, name),
 				EditProfile: ({ id, x, y }) => lifecycle.edit(id, x, y),
 				TogglePinnedCollapsed: ({ id }) => {
+					// A third click can reach the header before the editor covers it.
+					const shown = overlays.current()
+					if (shown?._tag === "EditProfile" && shown.id === id) return
 					const owner = profileOf(id)
 					if (owner === undefined || owner.private || owner.pinnedTree.length === 0) return
 					owner.pinnedCollapsed = !owner.pinnedCollapsed

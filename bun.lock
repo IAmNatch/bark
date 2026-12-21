@@ -84,11 +84,14 @@
     "apps/web": {
       "name": "@bark/web",
       "dependencies": {
+        "@bark/browser-state": "workspace:*",
+        "@bark/protocol": "workspace:*",
+        "@bark/shell": "workspace:*",
+        "@bark/ui": "workspace:*",
         "@effect/ui": "catalog:ui",
         "effect": "catalog:effect",
       },
       "devDependencies": {
-        "@bark/shell": "workspace:*",
         "@types/bun": "^1.3.0",
         "marked": "^18.4.2",
         "vite": "8.3.8",

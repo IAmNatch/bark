@@ -43,7 +43,13 @@ jobs:
               run: bun run typecheck
             - name: Test
               run: bun run test:once
-            # Bark itself builds only on macOS (`bun run build`); this builds the landing page and the CLI.
+            # The interactive landing page builds Bark's Rune renderer for the browser.
+            - uses: ./.github/actions/setup-rust
+              with:
+                  targets: wasm32-unknown-unknown
+                  cache-prefix: cargo-web
+                  cache-cef: "false"
+                  target-paths: apps/ui/native/rune/target
             - name: Build
               run: bunx turbo build --only --filter=@bark/cli --filter=@bark/web
 

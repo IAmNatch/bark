@@ -98,6 +98,7 @@ export const springs = {
 	press: response(120, 0.24),
 	tilt: spring(220, 16),
 	toggle: glide(200),
+	tabAgent: glide(200),
 	widget: response(160),
 	sectionIn: enters(280, 200),
 	sectionOut: leaves(exit.SITE_EXIT_MS),

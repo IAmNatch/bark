@@ -368,6 +368,16 @@ impl Tree {
         if let Some(bounds) = target.as_ref().or_else(|| self.anchors.get(&id)) {
             el = el.drawn_rect_into(bounds);
         }
+        // The web host layers its HTML page above the canvas. Let it expose
+        // these panels at their measured size, including a changing Boost editor.
+        #[cfg(target_arch = "wasm32")]
+        if class(cls::SITE_POPOVER) || class(cls::BARK_MENU) {
+            let radius = number("radius").unwrap_or_default();
+            el = el.on_layout_tx(move |_: &mut Tree, [x, y, w, h], tx| {
+                super::write_line(&format!("panel {id} {x} {y} {w} {h} {radius}"));
+                tx.live_only();
+            });
+        }
         // The open row and the list that shows it say where they are laid out (`reveal.rs`).
         if attr("follow").is_some() || attr("followBehind").is_some() {
             el = el.on_layout_tx(move |s: &mut Tree, rect, tx| {
@@ -816,10 +826,10 @@ impl Tree {
                     tx.live_only();
                 })
         } else if handles("pointerenter") || handles("pointerleave") {
-            // `.edge-window`: the app, while the hidden sidebar can come out at the window's edge. It
-            // follows the pointer everywhere in the window, which the main window hears nowhere else, so
-            // each enter and leave says where the pointer was (`EdgeZones`).
-            if class(cls::EDGE_WINDOW) {
+            // The sidebar edge needs the exit point. Listbox options need the entry
+            // point so Tessera can distinguish a moving pointer from a row scrolling
+            // under it. An inline Rune canvas has no AppKit surface tracking the pointer.
+            if class(cls::EDGE_WINDOW) || attr("role") == Some("option") {
                 el = el.on_pointer_move_local(|s: &mut Tree, p, tx| {
                     s.pointer = [p.window_x, p.window_y];
                     tx.live_only();
@@ -895,7 +905,7 @@ impl Tree {
             // as a range input does: scrolling past one must not change it.
             if class(cls::TE_DIAL) {
                 el = el.on_wheel(move |s: &mut Tree, w, tx| {
-                    let now = std::time::Instant::now();
+                    let now = rune::time::Instant::now();
                     if let Some(next) = s.turn.wheel(value, w.dy, minimum, now) {
                         s.event_value(id, "input", &next.to_string());
                     }
@@ -1014,7 +1024,7 @@ impl Tree {
                     s.resizing = !matches!(d.phase, Phase::Up);
                     // When the pointer was read, for the drag's speed: a slow one snaps to 228
                     // (`sidebar-resize.ts`). Moves a frame takes together keep their own times.
-                    let read = tx.input_time().unwrap_or_else(std::time::Instant::now);
+                    let read = tx.input_time().unwrap_or_else(rune::time::Instant::now);
                     // The first reading starts the clock, so none comes before it.
                     let epoch = *EPOCH.get_or_init(|| read);
                     let at = read.saturating_duration_since(epoch).as_secs_f64() * 1000.;

@@ -1,3 +1,4 @@
+import { helperProcess } from "./HelperProcess.ts"
 import { waitFor } from "./wait-for.ts"
 import { chmodSync, copyFileSync, linkSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -18,7 +19,7 @@ import { runeDocument } from "./Document.ts"
 import { sidebar } from "./fixture.ts"
 import { Node, type Patch } from "./Host.ts"
 import { mountShell } from "./Shell.ts"
-import { attachWidget, helperProcess, WIDGET_LIMITS, type Launch } from "./Widgets.ts"
+import { attachWidget, WIDGET_LIMITS, type Launch } from "./Widgets.ts"
 
 const profile = testBrowser.activeProfileId
 const view = (id = "test.mod"): ModView => ({

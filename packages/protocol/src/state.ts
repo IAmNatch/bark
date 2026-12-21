@@ -104,6 +104,8 @@ export type DefaultBrowserRoute = typeof DefaultBrowserRoute.Type
  */
 export const HostFeature = Schema.Literals([
 	"DevTools",
+	/** Running a Boost script in an isolated page context. */
+	"BoostJavaScript",
 	"UiDevTools",
 	"ViewSource",
 	"PictureInPicture",

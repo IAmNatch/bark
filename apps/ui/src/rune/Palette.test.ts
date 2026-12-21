@@ -110,6 +110,35 @@ it("lays the palette out as its parts say", async () => {
 	}
 })
 
+it("moves the palette highlight across rows only when the pointer moves", async () => {
+	const { doc, patches } = documentFixture("view=overlay", {
+		...sidebar(4),
+		overlay: { _tag: "Palette", mode: "NewTab" },
+	})
+	try {
+		const rows = () => projected(patches).named("ts-item-control")
+		await waitFor(() => expect(rows().length).toBeGreaterThan(2))
+		const current = () => rows().findIndex((row) => row.attrs.states === "current")
+		const enter = (index: number, y: number) => {
+			const row = rows()[index]!
+			expect(row.attrs.role).toBe("option")
+			return doc.input({ id: row.id, kind: "pointerenter", x: 520, y })
+		}
+		expect(current()).toBe(0)
+		enter(1, 300)
+		await waitFor(() => expect(current()).toBe(1))
+		enter(2, 340)
+		await waitFor(() => expect(current()).toBe(2))
+		// A keyboard scroll can bring another result under a stationary pointer.
+		expect(enter(1, 340)).toBe(false)
+		expect(current()).toBe(2)
+		enter(1, 300)
+		await waitFor(() => expect(current()).toBe(1))
+	} finally {
+		doc.dispose()
+	}
+})
+
 it("hangs the plus menu over the plus and keeps it inside the window", async () => {
 	const anchored = (x: number) => ({
 		...testBrowser,

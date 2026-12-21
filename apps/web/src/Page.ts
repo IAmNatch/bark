@@ -1,11 +1,6 @@
 /**
- * Bark's landing page: what Bark is (a browser agents can drive, shaped like Arc), how agents use it, what
- * the browser itself does, and where to get it. The browser it shows is the browser, photographed
- * (`Shots.ts`).
- *
- * `scripts/prerender.ts` renders it into the built HTML, so every word is in the page as it arrives, and
- * `main.ts` hydrates it for the two things that are touched: the window's theme and the copy button.
- * Nothing on it moves unless the reader makes it.
+ * The hero is prerendered with the photographed window. Its interactive replacement
+ * loads separately, leaving the theme swatches usable even if it never loads.
  */
 import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html, HtmlHead } from "@effect/ui/html"
@@ -29,6 +24,8 @@ type CopyState = typeof CopyState.Type
 
 const PageMessage = UiSchema.TaggedEnum({
 	ClickedTheme: { theme: ThemeName },
+	DemoReady: {},
+	ResetDemo: {},
 	ClickedCopy: {},
 	SucceededCopyText: {},
 	FailedCopyText: {},
@@ -37,6 +34,8 @@ const PageMessage = UiSchema.TaggedEnum({
 
 const PageModel = Schema.Struct({
 	theme: ThemeName,
+	ready: Schema.Boolean,
+	session: Schema.Int,
 	copy: CopyState,
 })
 
@@ -105,7 +104,12 @@ const Ribbon = <M>(h: Html.H<M>) => h.div.class("ribbon").attr("aria-hidden", "t
 const DownloadButton = <M>(h: Html.H<M>) =>
 	h.a.class("button").attr("href", DOWNLOADS.primary.href).children(Icon(h, "apple"), "Download for Mac")
 
-const Hero = PageDef.fragment((h, theme: ThemeName, copy: CopyState) =>
+const Demo = Html.customElement({
+	tag: "bark-demo",
+	events: { mounted: Schema.Struct({}), switched: Schema.Struct({ theme: ThemeName }) },
+})
+
+const Hero = PageDef.fragment((h, { theme, copy, ready, session }: typeof PageModel.Type) =>
 	h.section
 		.class("stage-panel", "hero")
 		.attr("id", "top")
@@ -133,9 +137,20 @@ const Hero = PageDef.fragment((h, theme: ThemeName, copy: CopyState) =>
 					),
 				),
 				Requirements(h),
-				h.div.class("stage").children(WindowShot(h, theme)),
+				h.div.class("stage").children(
+					!ready && WindowShot(h, theme),
+					Demo(h)
+						.key(String(session))
+						.attrs({
+							theme,
+							role: "region",
+							"aria-label": "Interactive Bark demo with a simulated agent",
+						})
+						.on("mounted", () => PageMessage.DemoReady())
+						.on("switched", ({ theme }) => PageMessage.ClickedTheme({ theme })),
+				),
 				h.div.class("themes").children(
-					h.span.attr("id", "themes-label").children("Every profile wears its own theme. Try one."),
+					h.span.attr("id", "themes-label").children("Try a theme."),
 					h.div
 						.class("swatches")
 						.attrs({ role: "group", "aria-labelledby": "themes-label" })
@@ -152,6 +167,17 @@ const Hero = PageDef.fragment((h, theme: ThemeName, copy: CopyState) =>
 									.on("click", PageMessage.ClickedTheme({ theme: name })),
 							),
 						),
+					ready &&
+						h.span
+							.class("demo-caption")
+							.children(
+								"Demo pages and simulated agent",
+								h.button
+									.class("reset-demo")
+									.attr("type", "button")
+									.on("click", PageMessage.ResetDemo())
+									.children("Reset demo"),
+							),
 				),
 			),
 		),
@@ -453,9 +479,13 @@ const Get = <M>(h: Html.H<M>) =>
 const PageNoDeps = PageDef.make({
 	init: () => ({
 		theme: "bark" as const,
+		ready: false,
+		session: 0,
 		copy: "Idle" as const,
 	}),
 	update: {
+		DemoReady: ($) => $.evolve({ ready: true }),
+		ResetDemo: ($) => $.evolve({ session: $.model.session + 1, ready: false, theme: "bark" }),
 		ClickedTheme: ($, { theme }) => $.evolve({ theme }),
 		ClickedCopy: ($) => $.run(CopyText.make({ text: CONNECT_COMMAND })),
 		SucceededCopyText: ($) => $.evolve({ copy: "Copied" }).run(WaitBeforeReset.make({})),
@@ -498,7 +528,7 @@ const PageNoDeps = PageDef.make({
 			.class("site")
 			.children(
 				Nav(h),
-				h.main.children(Hero(h, model.theme, model.copy), Agents(h, model.copy), Browser(h), Get(h)),
+				h.main.children(Hero(h, model), Agents(h, model.copy), Browser(h), Get(h)),
 				Footer(h, "#top"),
 			),
 })

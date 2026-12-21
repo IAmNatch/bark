@@ -238,26 +238,6 @@ class WaitAtHiddenEdge extends Command.Service<WaitAtHiddenEdge>()("sidebar/Wait
 }
 
 /**
- * How long a click on a profile's header waits for a second one, which makes it a double-click: the
- * interval Rune pairs clicks within (its runtime's `double_click_interval`, 0.5 s, as macOS's default), so
- * no double-click the host reports is taken for a click first.
- */
-const DOUBLE_CLICK_MS = 500
-
-/** Waits out a double-click on a profile's header (`DOUBLE_CLICK_MS`). */
-class WaitForDoubleClick extends Command.Service<WaitForDoubleClick>()("profile/WaitForDoubleClick", {
-	args: {},
-	success: AppMessage,
-	mode: "switch",
-}) {
-	static readonly layer = this.toLayer(
-		Effect.succeed(() =>
-			Effect.sleep(DOUBLE_CLICK_MS).pipe(Effect.as(AppMessage.CompletedHeaderClick())),
-		),
-	)
-}
-
-/**
  * What keeps the floating sidebar out with the pointer gone: a tab or folder dragged from it, its edge
  * pressed, a name typed in it, or a menu, the palette or a sheet over the window.
  */
@@ -803,7 +783,6 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, offset: number) =>
 					: undefined,
 		)
 		.on("toggle", () => AppMessage.ClickedProfileHeader({ id: profile.id }))
-		.on("toggleByKey", () => AppMessage.PressedEnterOnProfileHeader({ id: profile.id }))
 		.on("renameByKey", () => AppMessage.PressedRenameOnProfileHeader({ id: profile.id }))
 		.on("renameByPointer", ({ x, y }) => AppMessage.DoubleClickedProfileName({ id: profile.id, x, y }))
 		.on("contextMenu", ({ x, y }) => AppMessage.RightClickedProfile({ id: profile.id, x, y }))
@@ -1203,7 +1182,6 @@ const AppNoDeps = AppDef.make({
 		edgeHold: null,
 		dropProfile: null,
 		landing: null,
-		headerClick: null,
 		edge: FLOATING_EDGE_IDLE,
 	}),
 	update: {
@@ -1396,31 +1374,12 @@ const AppNoDeps = AppDef.make({
 			),
 		CompletedMeasureNew: ($, { anchor }) =>
 			anchor === null ? $.model : $.run(send(ShellCommand.cases.ShowNewMenu.make({ anchor }))),
-		// As a click on a space's name in Arc: its Pinned section folds away under it, or shows again.
-		// It waits out a double-click first, so a double-click renames without folding Pinned on the way.
-		ClickedProfileHeader: ($, { id }) => {
-			const last = $.model.headerClick
-			// A second click is a double-click's: nothing folds, and the clicks after it are let go until
-			// half a second passes with none, each starting the wait again.
-			const quiet = last !== null && (last.quiet || last.id === id)
-			return $.evolve({ headerClick: { id: quiet ? last.id : id, quiet } }).run(
-				WaitForDoubleClick.make({}),
-			)
-		},
-		CompletedHeaderClick: ($) => {
-			const last = $.model.headerClick
-			if (last === null) return $.model
-			const settled = $.evolve({ headerClick: null })
-			return last.quiet
-				? settled
-				: settled.run(send(ShellCommand.cases.TogglePinnedCollapsed.make({ id: last.id })))
-		},
+		// Rune sends both clicks before dblclick. Toggle immediately on each so the second restores
+		// the original state before the name editor opens.
+		ClickedProfileHeader: ($, { id }) =>
+			$.run(send(ShellCommand.cases.TogglePinnedCollapsed.make({ id }))),
 		DoubleClickedProfileName: ($, { id, x, y }) =>
-			$.evolve({ headerClick: { id, quiet: true } })
-				.run(WaitForDoubleClick.make({}))
-				.run(send(ShellCommand.cases.EditProfile.make({ id, x: Math.round(x), y: Math.round(y) }))),
-		PressedEnterOnProfileHeader: ($, { id }) =>
-			$.evolve({ headerClick: null }).run(send(ShellCommand.cases.TogglePinnedCollapsed.make({ id }))),
+			$.run(send(ShellCommand.cases.EditProfile.make({ id, x: Math.round(x), y: Math.round(y) }))),
 		// The editor stands beside the name, so the shell is told where the name is.
 		PressedRenameOnProfileHeader: ($, { id }) =>
 			$.run(
@@ -1759,7 +1718,6 @@ export const App = AppNoDeps.pipe(
 			WaitForFolderPreview.layer,
 			WaitAtSidebarEdge.layer,
 			WaitForLanding.layer,
-			WaitForDoubleClick.layer,
 			WaitAtHiddenEdge.layer,
 			ExpireSelecting.layer,
 			SendShellCommand.layer,

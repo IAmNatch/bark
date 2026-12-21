@@ -143,7 +143,6 @@ export const ProfileHeaderBar = UI.extension({
 	}),
 	events: {
 		toggle: Empty,
-		toggleByKey: Empty,
 		renameByKey: Empty,
 		renameByPointer: PointPayload,
 		contextMenu: PointPayload,
@@ -864,7 +863,7 @@ export const chromeShellExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 											return fire("renameByKey", {}, on)
 										if (!meta && (key === "Enter" || key === " "))
 											return hasPinned
-												? fire("toggleByKey", {}, on)
+												? fire("toggle", {}, on)
 												: fire("renameByKey", {}, on)
 										return false
 									},

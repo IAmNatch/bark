@@ -29,4 +29,27 @@ if (import.meta.env.DEV && location.pathname.startsWith("/releases")) {
 				: HtmlHydrate.hydrate(Page, {}, root, JSON.parse(state)),
 		),
 	)
+	// Keep the browser out of the initial page bundle. The prerendered photo and
+	// theme controls stay usable if the extra chunk cannot be fetched.
+	const loadDemo = async () => {
+		try {
+			// An embedded Rune canvas starts on the GPU. Keep the picture on
+			// devices without an adapter and avoid downloading the Wasm there.
+			if (await navigator.gpu?.requestAdapter()) await import("./demo/index.ts")
+		} catch (error) {
+			console.warn("Bark demo could not start", error)
+		}
+	}
+	const demo = root.querySelector("bark-demo")
+	if (demo && "IntersectionObserver" in window) {
+		const observer = new IntersectionObserver((entries) => {
+			if (!entries.some((entry) => entry.isIntersecting)) return
+			observer.disconnect()
+			void loadDemo()
+		})
+		observer.observe(demo)
+	} else {
+		// In development the page may still be mounting.
+		void loadDemo()
+	}
 }

@@ -6,6 +6,9 @@
  */
 import { Schema } from "effect"
 
+/** How long the shell shows a toast before its exit starts. */
+export const TOAST_MS = 2000
+
 export const ScreenshotResult = Schema.Literals([
 	"CopiedScreenshot",
 	"ScreenshotClipboardOnly",

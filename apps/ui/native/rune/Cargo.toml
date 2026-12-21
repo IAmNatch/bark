@@ -42,6 +42,7 @@ objc2 = "0.6.5"
 objc2-metal = { version = "0.3.2", default-features = false, features = ["MTLTexture"] }
 
 [features]
+web = []
 # Chromium pages are Bark's default. `--no-default-features` builds WebKit alone.
 default = ["chromium", "settings-player"]
 chromium = ["dep:bark-chromium"]
@@ -60,7 +61,7 @@ parley_engine = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e3
 accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e" }
 accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e" }
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(not(any(target_os = "macos", target_arch = "wasm32")))'.dependencies]
 bark-desktop = { path = "../../../shell/native/desktop" }
 
 # CEF's signed Windows bootstrap loads the host as a DLL in every process.
@@ -69,3 +70,13 @@ name = "bark_windows"
 path = "src/windows.rs"
 crate-type = ["cdylib"]
 required-features = ["windows-bootstrap"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+js-sys = "0.3"
+
+[[example]]
+name = "bark_web"
+path = "src/web.rs"
+crate-type = ["cdylib"]
+required-features = ["web"]

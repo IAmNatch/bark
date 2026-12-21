@@ -6,7 +6,7 @@ use rune::{
     Anim, Color, Curve, Easing, El, ImageCache, LoopSpec, Pixels, Shadow, Spring,
     TextStyle, col, color::hex, text,
 };
-use std::time::Instant;
+use rune::time::Instant;
 
 const MARK: f32 = 144.;
 const EYE_X: f32 = 20.29 / 64.;

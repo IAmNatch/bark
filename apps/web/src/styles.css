@@ -4,7 +4,7 @@
  * light or dark as the system is. The type is the system's own (San Francisco on a Mac, which is where
  * Bark runs), so no font loads and nothing shifts.
  *
- * The browser in the hero and on the cards is the browser itself, photographed (`scripts/shots`): the
+ * The fallback window in the hero and the details on the cards are photographs of Bark. The
  * pictures are in `public/shots`, one for light and one for dark, at two image pixels a point.
  */
 :root {
@@ -440,34 +440,53 @@ p {
 	--wd: light-dark(#f8c6cb, #3c1d33);
 }
 
-/*
- * The browser's window, photographed. It is shown a point to a point where there is room, and narrow
- * screens show its left side at a size the sidebar still reads at. The picture leaves the window's shadow
- * out, so it is drawn here, round the window's own corners, for the dark stage it stands on.
- */
+/* Reserve the same window for the initial photo and the live browser. */
 .stage {
+	position: relative;
+	container-type: inline-size;
+	width: 100%;
+	aspect-ratio: 1120/700;
+	min-height: 674px;
 	margin-top: clamp(48px, 6vw, 80px);
 }
-
-.win {
+.win,
+bark-demo {
 	display: block;
-	width: max(100%, 760px);
+	position: absolute;
+	inset: 0;
 	user-select: none;
 }
-
 .win img {
 	display: block;
-	width: 100%;
-	height: auto;
+	width: auto;
+	height: 100%;
+	min-width: 100%;
 	filter: drop-shadow(0 0 0.5px rgb(255 255 255 / 40%)) drop-shadow(0 20px 30px rgb(0 0 0 / 34%))
 		drop-shadow(0 48px 80px rgb(0 0 0 / 40%));
 }
-
-/*
- * The theme swatches under the window: the one thing in the hero that is touched. Each is filled as the
- * browser fills a window in that theme: two colours run top to bottom, three blend from the corners into
- * the middle one.
- */
+bark-demo {
+	visibility: hidden;
+	color-scheme: light dark;
+	border-radius: 12px;
+	box-shadow:
+		0 0 0 0.5px rgb(255 255 255 / 40%),
+		0 20px 30px rgb(0 0 0 / 34%),
+		0 48px 80px rgb(0 0 0 / 40%);
+}
+bark-demo[ready] {
+	visibility: visible;
+}
+.demo-caption {
+	display: inline-flex;
+	align-items: center;
+	gap: 16px;
+}
+.reset-demo {
+	color: var(--ink);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	padding-block: 10px;
+}
 .themes {
 	display: flex;
 	flex-wrap: wrap;
