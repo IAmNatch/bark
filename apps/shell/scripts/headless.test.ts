@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { announce, launchMode } from "./headless.ts"
 
@@ -42,3 +46,29 @@ describe("launchMode", () => {
 		expect(launchMode([], { BARK_HEADLESS: "1" }, true).headless).toBe(true)
 	})
 })
+
+it.runIf(process.platform === "darwin")(
+	"orders a headless window in without asking AppKit to make it key",
+	() => {
+		const dir = mkdtempSync(join(tmpdir(), "bark-headless-"))
+		try {
+			const mac = join(import.meta.dirname, "../native/macos")
+			const check = join(dir, "check")
+			execFileSync("swiftc", [
+				"-parse-as-library",
+				join(mac, "Headless.swift"),
+				join(mac, "tests/HeadlessCheck.swift"),
+				"-o",
+				check,
+			])
+			const order = execFileSync(check, [], {
+				encoding: "utf8",
+				env: { ...process.env, BARK_HEADLESS: "1" },
+			})
+			expect(order.trim()).toBe("front")
+		} finally {
+			rmSync(dir, { recursive: true, force: true })
+		}
+	},
+	30_000,
+)

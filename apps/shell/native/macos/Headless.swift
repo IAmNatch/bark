@@ -41,12 +41,13 @@ public func installHeadless() {
       callPolicy(.accessory)
     } as SetPolicy)
   // Every window, as it is ordered in and whatever it is: the main window, a popup, a sheet, a panel.
-  for selector in [
-    #selector(NSWindow.makeKeyAndOrderFront(_:)), #selector(NSWindow.orderFront(_:)),
-    #selector(NSWindow.orderBack(_:)),
-  ] {
-    swapOrder(selector)
-  }
+  swapOrder(#selector(NSWindow.orderFront(_:)))
+  swapOrder(#selector(NSWindow.orderBack(_:)))
+  // Chromium calls makeKeyAndOrderFront to activate its window. Keep the display link running
+  // without requesting keyboard focus, even when the caller bypasses NSApplication.activate.
+  swap(
+    NSWindow.self, #selector(NSWindow.makeKeyAndOrderFront(_:)),
+    to: { (window: NSWindow, sender: Any?) in window.orderFront(sender) } as OrderSender)
   swap(
     NSWindow.self, #selector(NSWindow.orderFrontRegardless),
     to: { (window: NSWindow) in

@@ -749,7 +749,9 @@ machine. The virtual frame rate controls sampling and does not measure display t
 #### Native integration
 
 - `bun run test:rune:native` runs headless (see [Headless runs](../README.md#headless-runs)): its window is
-  ordered in but clear and out of reach, and every press is an event made in the process. The test switches tabs,
+  ordered in but clear and out of reach. A request to make a window key and bring it forward
+  only brings it forward, without asking for keyboard focus. Every press is an event made in the process.
+  The test switches tabs,
   checks toast animation keys and interruption, opens the palette and popovers, edits grain and theme,
   and exercises Little Arc, Peek and a script-opened window against a local site. It also replays
   [native input](../apps/ui/src/rune/gestures.ts) for drag and drop, resizing, menus and swipes.
