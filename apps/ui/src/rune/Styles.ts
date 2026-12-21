@@ -394,6 +394,23 @@ interface Computed {
 	/** Active Tessera scoped theme name inherited in O(1) down the tree. */
 	themeName?: string
 }
+/** Pairs of styles already found to draw a part alike: a list's rows share theirs. */
+const alike = new WeakMap<Computed, WeakMap<Computed, boolean>>()
+
+/** Whether two styles, of a part whose ancestors alone changed, give it the same attributes and classes. */
+export const drawsAlike = (a: Computed, b: Computed): boolean => {
+	const known = alike.get(a) ?? new WeakMap<Computed, boolean>()
+	const found = known.get(b)
+	if (found !== undefined) return found
+	const keys = Object.keys(a.attrs)
+	const result =
+		keys.length === Object.keys(b.attrs).length &&
+		keys.every((key) => a.attrs[key] === b.attrs[key]) &&
+		a.classes.join(" ") === b.classes.join(" ")
+	alike.set(a, known.set(b, result))
+	return result
+}
+
 // Resize patches only touch the width-dependent boxes. Descent through tab rows would make
 // every pointer move proportional to the number of open tabs.
 export const sidebarGeometry = (

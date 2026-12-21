@@ -9,7 +9,9 @@ its pane, and the swipe lands as the fingers lift, on the next profile or back w
 or with Shift held, over the sidebar goes to the next or previous profile as Arc's does: more than one line
 of quick notches (each within 50 ms of the last) switches once, and the wheel then rests for 0.25 s, so a
 flick goes one profile and no further (`apps/ui/src/space-switch.ts`). ⌥⌘← and ⌥⌘→, the Profiles menu
-and the icons in the bottom bar switch too.
+and the icons in the bottom bar switch too. However a profile is switched to, its pane slides in from the side
+its icon is on, one pane's travel however many profiles lie between, and a switch made mid-slide carries on
+from where the panes are. Under Reduce Motion it is there at once.
 
 ### Moving tabs between profiles
 

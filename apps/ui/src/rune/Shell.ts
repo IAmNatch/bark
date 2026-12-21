@@ -2,7 +2,14 @@ import { type BrowserState, splitOf, SPLIT_GAP } from "@bark/protocol"
 import { Renderer } from "@effect/ui"
 import { Effect, FiberHandle } from "effect"
 import { IDLE, quiet, shownOffset, wheel, SWIPE_QUIET_MS, type SwipeState, type SwipeStep } from "../swipe.ts"
-import { steppedIndex, WHEEL_IDLE, WHEEL_LINE_POINTS, wheelStep, type WheelSpaces } from "../space-switch.ts"
+import {
+	SLIDE_MS,
+	steppedIndex,
+	WHEEL_IDLE,
+	WHEEL_LINE_POINTS,
+	wheelStep,
+	type WheelSpaces,
+} from "../space-switch.ts"
 import { App } from "../App.ts"
 import { AppMessage } from "../app/def.ts"
 import { ShellBridge } from "../ShellBridge.ts"
@@ -22,6 +29,7 @@ export const mountShell = (write: (patch: Patch) => void, launchWidget?: Launch)
 		const quietly = yield* FiberHandle.makeRuntime<never, never, void>()
 		const releasing = yield* FiberHandle.makeRuntime<never, never, void>()
 		const after = (ms: number, then: () => void) => Effect.delay(Effect.sync(then), ms)
+		host.onSwitch(() => releasing(after(SLIDE_MS, () => host.slide())))
 		const swipe = (state: BrowserState, dx: number, dy: number) => {
 			const index = state.profiles.findIndex((p) => p.id === state.activeProfileId)
 			if (index < 0 || state.profiles.length < 2) return
@@ -39,7 +47,7 @@ export const mountShell = (write: (patch: Patch) => void, launchWidget?: Launch)
 				}
 				if (outcome._tag !== "Land") return
 				host.slide({ origin: index, position: outcome.index, settle: true })
-				releasing(after(380, () => host.slide()))
+				releasing(after(SLIDE_MS, () => host.slide()))
 				if (outcome.index === index) return
 				const target = state.profiles[outcome.index]
 				if (target && browser()?.activeProfileId === state.activeProfileId)

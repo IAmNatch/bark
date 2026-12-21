@@ -222,11 +222,8 @@ impl Tree {
             )
         } else if attr("select").is_some() {
             self.select(id, item, env)
-        } else if class(cls::PROFILE_TRACK)
-            && !env.reduced_motion
-            && let Some(span) = number("span")
-        {
-            self.sliding_track(item, env, span)
+        } else if class(cls::PROFILE_TRACK) {
+            self.sliding_track(item, env)
         } else if attr("virtual").is_some()
             && item.children.len()
                 > number("virtualAfter").map_or(VIRTUAL_AFTER, |after| after as usize)
@@ -441,6 +438,9 @@ impl Tree {
             el = el.pixels(pad)
         }
         el = item.with_motion(el, env.reduced_motion);
+        if self.sliding && item.tag == "root" {
+            el = el.instant_changes();
+        }
         // A tab's row, tile or carried card: when it goes and another of the same tab comes in one
         // change, the new one flies from where it was (`matched`), keeping its contents their size
         // as it changes shape.
