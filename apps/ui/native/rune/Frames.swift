@@ -7,6 +7,11 @@ extension NSWindow {
   var canDrawSurface: Bool {
     occlusionState.contains(.visible) || (isKeyWindow && isVisible && alphaValue > 0 && !isMiniaturized)
   }
+
+  /// Whether a display link may draw this window's surfaces. AppKit can call a clear window visible, as an
+  /// update's is behind the stand-in, but its links give a few frames and then none, and nothing says so
+  /// when it is shown: its surfaces are drawn on the fallback timer until then.
+  var drivesDisplayLink: Bool { alphaValue > 0 && occlusionState.contains(.visible) }
 }
 
 extension CAAnimation {
