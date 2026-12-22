@@ -165,6 +165,7 @@ export class SiteControls extends Context.Service<SiteControls>()("bark/browser/
 			focusOverlay: () => overlayView.page.focus(),
 			activeTab: () => current().activeTabId,
 			pageOf,
+			runFork,
 		})
 
 		const zoomSite = (direction: ZoomDirection, contents = active()) => {

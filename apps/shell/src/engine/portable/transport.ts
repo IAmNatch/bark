@@ -549,6 +549,8 @@ export const Event = Schema.TaggedUnion({
 		found: Schema.Boolean,
 		matches: Schema.optional(Schema.Int),
 		active: Schema.optional(Schema.Int),
+		/** Where the active match is in the page's viewport, in pixels, where the host leaves the page for the shell to scroll. */
+		rect: Schema.optional(Schema.NullOr(Schema.Struct({ top: Schema.Int, bottom: Schema.Int }))),
 	},
 	Shortcut: { id, key: Schema.String },
 	/** A Use Both shortcut's press went to the page first. */
