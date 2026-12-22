@@ -12,6 +12,8 @@ const PRESSED: f32 = 0x33 as f32 / 255.;
 /// How far down the buttons are pressed at most: where the page starts under a bar. On the bar over the page
 /// they are drawn taller, under it (`captionOf` in `Styles.ts`).
 pub(crate) const REACH: f32 = 42.;
+/// How far a press may go and still be a click, as Rune and Windows have it.
+const CLICK_SLOP: f32 = 4.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Button {
@@ -36,6 +38,12 @@ impl Captions {
     /// from the window's top. What is fitted to the page may touch their room, and leaves them in sight.
     pub fn under(&self, [x, y, w, _]: [f32; 4], width: f32) -> bool {
         y <= 0. && x + w > width - 3. * Titlebar::CAPTION_BUTTON_WIDTH
+    }
+
+    /// Whether a press at `y` in a view over them that has gone `by` moves the window: one that began in the
+    /// title bar's place, and is no longer a click.
+    pub fn moves(&self, y: f32, by: (f32, f32)) -> bool {
+        y < self.height.min(REACH) && by.0.hypot(by.1) > CLICK_SLOP
     }
 
     /// The button's fill and its glyph's ink.
@@ -125,6 +133,13 @@ mod tests {
         // On the bar over the page they are drawn past its foot, where the page covers them.
         let tall = Captions { height: 50., ..REST };
         assert!(!tall.under([260., 42., 1172., 850.], 1440.));
+    }
+
+    #[test]
+    fn a_drag_from_the_title_bar_s_place_moves_the_window_and_a_click_there_does_not() {
+        assert!(REST.moves(20., (12., 3.)) && REST.moves(20., (0., -9.)));
+        assert!(!REST.moves(20., (0., 0.)) && !REST.moves(20., (2., 2.)));
+        assert!(!REST.moves(300., (80., 40.)));
     }
 
     #[test]

@@ -671,6 +671,13 @@ impl Tree {
         if attr("glyph").is_some() {
             el = el.a11y_hidden()
         }
+        #[cfg(target_os = "windows")]
+        if fields::backdrop(item) {
+            let down = handles("pointerdown");
+            el = el.children(crate::desktop::title_strip(self, move |tree| {
+                if down { tree.event(id, "pointerdown") } else { tree.activate(id) }
+            }))
+        }
         if let Some(title) = attr("title") {
             el = el.help(title)
         }

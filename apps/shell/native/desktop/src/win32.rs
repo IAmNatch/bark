@@ -14,11 +14,11 @@ use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetKeyState, ReleaseCapture, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::Win32::Foundation::POINT;
-use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 thread_local! {static PRESS: RefCell<Option<crate::Press>> = const { RefCell::new(None) };}
@@ -127,6 +127,36 @@ pub fn on_caption(heard: Box<dyn Fn(Option<(crate::CaptionButton, bool)>)>) {
     // SAFETY: the main window is this thread's, and the procedure takes itself off as it goes.
     unsafe {
         SetWindowSubclass(PARENT.get() as _, Some(captioned), CAPTIONED, 0);
+    }
+}
+/// Two halves of a mouse message's point.
+fn lparam_of(point: POINT) -> LPARAM {
+    ((point.y as u16 as u32) << 16 | point.x as u16 as u32) as LPARAM
+}
+pub fn toggle_maximized() {
+    let main = PARENT.get() as HWND;
+    // SAFETY: a live window of this thread's.
+    unsafe {
+        let command = if IsZoomed(main) != 0 { SC_RESTORE } else { SC_MAXIMIZE };
+        PostMessageW(main, WM_SYSCOMMAND, command as WPARAM, 0);
+    }
+}
+pub fn move_window(pressed: Option<usize>) {
+    // SAFETY: windows of this thread's, on it.
+    unsafe {
+        let mut at = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut at);
+        // The press is the overlay's. Windows' move takes its release, so it is given one first.
+        ReleaseCapture();
+        if let Some(child) = pressed {
+            let mut in_child = at;
+            ScreenToClient(child as _, &mut in_child);
+            PostMessageW(child as _, WM_LBUTTONUP, 0, lparam_of(in_child));
+        }
+        // Posted, as the move keeps the thread until the button is up: it runs from the message loop, not
+        // from the overlay's own handling of the drag.
+        let main = PARENT.get() as HWND;
+        PostMessageW(main, WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, lparam_of(at));
     }
 }
 const CAPTIONED: usize = 0x424B_4331;
@@ -527,7 +557,7 @@ pub fn popup_close(window: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{in_room, point_of};
+    use super::{POINT, in_room, lparam_of, point_of};
 
     #[test]
     fn the_caption_room_is_the_window_s_top_right_and_no_more() {
@@ -539,8 +569,8 @@ mod tests {
 
     #[test]
     fn a_point_on_a_display_left_of_the_main_one_is_negative() {
-        let at = |x: i16, y: i16| ((i32::from(y) << 16) | i32::from(x as u16)) as isize;
-        assert_eq!(point_of(at(-1200, 30)), (-1200, 30));
-        assert_eq!(point_of(at(40, -600)), (40, -600));
+        let there_and_back = |x, y| point_of(lparam_of(POINT { x, y }));
+        assert_eq!(there_and_back(-1200, 30), (-1200, 30));
+        assert_eq!(there_and_back(40, -600), (40, -600));
     }
 }

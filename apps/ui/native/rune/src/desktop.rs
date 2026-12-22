@@ -220,6 +220,47 @@ fn show_captions() {
         }
     })
 }
+/// The top of an overlay's empty space, where the title bar it covers would be: a drag there moves the window.
+/// A click is still the overlay's (`press`), but as the button comes up, where the rest of a backdrop may
+/// close the overlay as it goes down: until then it may yet be a drag. None on what does not cover the bar.
+#[cfg(target_os = "windows")]
+pub(super) fn title_strip(tree: &Tree, press: impl Fn(&mut Tree) + 'static) -> Option<rune::El> {
+    let height = tree.captions?.height.min(REACH);
+    Some(
+        rune::col()
+            .key("title-strip")
+            .pin(Some(0.), Some(0.), Some(0.), None)
+            .h(height)
+            .on_press_tx(move |tree: &mut Tree, tx| {
+                if !std::mem::take(&mut tree.window_moved) {
+                    press(tree)
+                }
+                tx.live_only()
+            })
+            .on_drag(|tree: &mut Tree, drag, tx| {
+                tx.live_only();
+                let Some(captions) = tree.captions else { return };
+                match drag.phase {
+                    rune::Phase::Down => tree.window_moved = false,
+                    rune::Phase::Move
+                        if !tree.window_moved
+                            && captions.moves(drag.start_y, (drag.dx, drag.dy)) =>
+                    {
+                        // Once: from here the pointer is Windows'.
+                        tree.window_moved = true;
+                        bark_desktop::move_window(tree.surface.into())
+                    }
+                    // As the button comes up: Windows maximizes nothing while the press has the mouse.
+                    rune::Phase::Up
+                        if drag.clicks == 2 && !tree.window_moved && !drag.cancelled() =>
+                    {
+                        bark_desktop::double_click_title()
+                    }
+                    _ => (),
+                }
+            }),
+    )
+}
 /// The pointer came on to one of them, or left.
 #[cfg(target_os = "windows")]
 fn point_at_caption(pointed: Option<(bark_desktop::CaptionButton, bool)>) {

@@ -689,6 +689,16 @@ impl Scene {
             .fill(base)
             .clip_rounded(0.)
             .instant_changes();
+        #[cfg(target_os = "windows")]
+        {
+            // While it builds a press anywhere goes on to the end, as the page's own does.
+            let skips = self.welcome.is_some() && self.building();
+            page = page.children(super::desktop::title_strip(tree, move |tree| {
+                if skips {
+                    tree.event(id, "pointerdown")
+                }
+            }))
+        }
         if let Some(art) = &self.welcome
             && self.phase != "Opening"
         {
