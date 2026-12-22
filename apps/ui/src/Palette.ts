@@ -153,6 +153,7 @@ const GLYPHS = {
 	ReloadWithoutCache: "reload",
 	ClearCache: "clear",
 	ClearCacheAndReload: "reload",
+	StopLoading: "close",
 	GoBack: "back",
 	GoForward: "forward",
 	ZoomIn: "zoom",

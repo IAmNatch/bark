@@ -44,6 +44,26 @@ it("reopens the last closed tab with its history and navigates to both boundarie
 		}),
 	))
 
+it("offers Stop Loading in the palette while the page loads, and stops it", () =>
+	withBrowserPlay(({ play, memory }, browser) =>
+		Effect.gen(function* () {
+			const id = browser.openTab("https://slow.example/", true, "Today")
+			yield* publish
+			const page = browser.contentsOf(id)!
+			const stop = HtmlLocator.role("option", { name: /Stop Loading/ })
+			const field = HtmlLocator.role("combobox", { name: "Search or enter URL" })
+			browser.runUserAction("NewTab", "Ui")
+			yield* publish
+			yield* play.type(field, "stop load")
+			yield* play.expect(stop).toBeAbsent()
+			memory.emit({ _tag: "Start", id: page.id })
+			yield* publish
+			yield* play.click(stop)
+			yield* publish
+			expect(memory.commands).toContainEqual({ op: "stop", id: page.id })
+		}),
+	))
+
 it("renames a pinned tab on Enter or blur, cancels on Escape and restores its page title", () =>
 	withBrowserPlay(({ app }, browser) =>
 		Effect.gen(function* () {

@@ -121,7 +121,7 @@ describe("Browser on the portable host", () => {
 					memory.emit({ _tag: "Shortcut", id: main.id, key: "⌃⌥⌘N" })
 					const little = windows().find((cmd) => cmd.role === "little")!
 					expect([...little.shortcuts].sort()).toEqual(
-						["⌘O", "⇧⌘O", "⌘W", "⌘R", "⇧⌘C", "⌘[", "⌘]", "⌘+", "⌘-", "⌘0"].sort(),
+						["⌘O", "⇧⌘O", "⌘W", "⌘R", "⌘.", "⇧⌘C", "⌘[", "⌘]", "⌘+", "⌘-", "⌘0"].sort(),
 					)
 					const target = memory.commands.findLast((cmd) => cmd.op === "create")!.id
 					expect(target).not.toBe(page.id)
@@ -1584,6 +1584,28 @@ describe("What a portable host cannot do", () => {
 				expect([tab()?.canGoBack, tab()?.canGoForward]).toEqual([true, false])
 				memory.emit({ _tag: "Favicon", id: page.id, icon: "" })
 				while (tab()?.favicon !== null) yield* Effect.sleep(1)
+			}),
+		))
+
+	it("stops a load under way with ⌘., and offers it only then", () =>
+		withBrowser((browser, memory) =>
+			Effect.gen(function* () {
+				const id = browser.openTab("https://slow.example/", true, "Today")
+				const page = browser.contentsOf(id)!
+				yield* Effect.yieldNow
+				const stops = () => memory.commands.filter((each) => each.op === "stop")
+				memory.emit({ _tag: "Start", id: page.id })
+				yield* Effect.yieldNow
+				expect(actionAvailable("StopLoading", browser.state())).toBe(true)
+				browser.runUserAction("StopLoading", "Menu")
+				expect(stops()).toEqual([{ op: "stop", id: page.id }])
+				memory.emit({ _tag: "Failed", id: page.id, message: "Stopped", code: -3 })
+				while (browser.state().tabs.some((tab) => tab.loading)) yield* Effect.sleep(1)
+				// It stays where it was stopped, with no error page over it.
+				expect(browser.state().tabs.find((tab) => tab.id === id)?.problem).toBeNull()
+				expect(actionAvailable("StopLoading", browser.state())).toBe(false)
+				browser.runUserAction("StopLoading", "Menu")
+				expect(stops()).toHaveLength(1)
 			}),
 		))
 

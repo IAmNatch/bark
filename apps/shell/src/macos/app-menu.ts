@@ -210,6 +210,7 @@ export const appMenuOf = (state: BrowserState): ReadonlyArray<NativeMenu> => {
 				...item("ReloadWithoutCache"),
 				...item("ClearCacheAndReload"),
 				...item("ClearCache"),
+				...item("StopLoading"),
 				...item("GoBack"),
 				...item("GoForward"),
 				separator,

@@ -67,6 +67,7 @@ const LAYOUT: ReadonlyArray<{ readonly title: string; readonly entries: Readonly
 			"Reload",
 			"ReloadWithoutCache",
 			"ClearCacheAndReload",
+			"StopLoading",
 			"GoBack",
 			"GoForward",
 			"FindInPage",

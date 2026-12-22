@@ -21,6 +21,9 @@ in Settings ▸ General, or from the palette) and kept in `layout.json`:
   Settings ▸ General ▸ Show window buttons is off, see [Settings](settings.md#window-buttons)); Favorites
   start flush with the page's top edge and hiding the sidebar leaves the bar steady.
 
+Stop Loading (⌘., in the View menu and the palette while the page loads) ends the load: the page that was there,
+or what came of the new one, stays. A page that has ⌘. for itself gets it first.
+
 With no tab on screen, the page's place is a blank tab with a field that opens the palette, and Reopen
 Closed Tab when there is one.
 

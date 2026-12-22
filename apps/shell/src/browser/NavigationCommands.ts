@@ -26,6 +26,7 @@ const PageAction = Schema.Literals([
 	"Reload",
 	"ReloadWithoutCache",
 	"ClearCacheAndReload",
+	"StopLoading",
 	"GoBack",
 	"GoForward",
 	"ZoomIn",
@@ -158,6 +159,7 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 					Match.when("Reload", () => contents.reload()),
 					Match.when("ReloadWithoutCache", () => contents.reloadIgnoringCache()),
 					Match.when("ClearCacheAndReload", () => clearCache(owner, contents)),
+					Match.when("StopLoading", () => contents.stop()),
 					Match.when("GoBack", () => {
 						if (contents.canGoBack()) contents.goBack()
 					}),
@@ -221,6 +223,7 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 					const page = tab ?? (shown === undefined ? undefined : wake(shown).page)
 					if (page !== undefined) clearCache(current(), page)
 				},
+				StopLoading: (tab) => tab?.stop(),
 				GoBack: (tab, reopenable) => {
 					const id = tab === undefined ? undefined : tabIdOf(tab)
 					const open = id === undefined ? undefined : tabs.get(id)

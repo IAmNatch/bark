@@ -116,6 +116,7 @@ const KEYWORDS = new Map<ActionId, ReadonlyArray<string>>([
 	["ReloadWithoutCache", ["hard refresh", "hard reload"]],
 	["ClearCache", ["empty cache", "purge cache"]],
 	["ClearCacheAndReload", ["empty cache", "hard refresh", "hard reload"]],
+	["StopLoading", ["cancel load"]],
 	["ZoomIn", ["bigger", "larger"]],
 	["ZoomOut", ["smaller"]],
 	["ActualSize", ["reset zoom"]],

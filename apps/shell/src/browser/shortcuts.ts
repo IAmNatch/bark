@@ -31,6 +31,7 @@ const littleArcShortcuts: ReadonlySet<ActionId> = new Set([
 	"OpenLittleArcIn",
 	"CloseTab",
 	"Reload",
+	"StopLoading",
 	"CopyUrl",
 	"GoBack",
 	"GoForward",

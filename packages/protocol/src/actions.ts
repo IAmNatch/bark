@@ -37,6 +37,7 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "ReloadWithoutCache", title: "Reload Without Cache", shortcut: "⇧⌘R" },
 	{ id: "ClearCache", title: "Clear Cache", shortcut: null },
 	{ id: "ClearCacheAndReload", title: "Clear Cache and Hard Reload", shortcut: "⌥⇧⌘R" },
+	{ id: "StopLoading", title: "Stop Loading", shortcut: "⌘." },
 	{ id: "GoBack", title: "Back", shortcut: "⌘[" },
 	{ id: "GoForward", title: "Forward", shortcut: "⌘]" },
 	{ id: "ZoomIn", title: "Zoom In", shortcut: "⌘+" },
@@ -271,6 +272,7 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 		.pipe(
 			// A Little Arc's own, which it answers before this is asked.
 			Match.when("OpenLittleArcIn", () => false),
+			Match.when("StopLoading", () => tab?.loading === true),
 			// Nothing installed while the Private profile is open would stay.
 			Match.when("AddExtension", () => !inPrivate),
 			Match.when(

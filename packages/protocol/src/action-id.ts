@@ -17,6 +17,7 @@ export const ActionId = Schema.Literals([
 	"ReloadWithoutCache",
 	"ClearCache",
 	"ClearCacheAndReload",
+	"StopLoading",
 	"GoBack",
 	"GoForward",
 	"ZoomIn",

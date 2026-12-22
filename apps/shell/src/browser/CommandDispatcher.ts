@@ -50,8 +50,14 @@ const bindActions = Effect.fn("Browser.bindActions")(function* (
 			Match.orElse(() => overlays.closeIfShowing("Palette")),
 		)
 		Match.value(id).pipe(
-			Match.whenOr("GoBack", "GoForward", "Reload", "ReloadWithoutCache", "ClearCacheAndReload", () =>
-				linkRouting.stopWatchingPage(active()),
+			Match.whenOr(
+				"GoBack",
+				"GoForward",
+				"Reload",
+				"ReloadWithoutCache",
+				"ClearCacheAndReload",
+				"StopLoading",
+				() => linkRouting.stopWatchingPage(active()),
 			),
 			Match.orElse(constVoid),
 		)
