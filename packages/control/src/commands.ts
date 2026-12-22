@@ -264,6 +264,43 @@ export const COMMANDS = {
 		title: "Delete boost",
 		description: "Delete a site's boost (asks the user)",
 	},
+	theme_list: {
+		...read,
+		...browser,
+		group: "core",
+		title: "List themes",
+		description: "Bark's themes, and the one the window shows",
+	},
+	theme_preview: {
+		...read,
+		...browser,
+		group: "core",
+		title: "Preview theme",
+		description:
+			"Pictures of a window in a theme you are designing, light and dark, without saving it. Look, adjust, then theme_save",
+	},
+	theme_save: {
+		...write,
+		...browser,
+		group: "core",
+		title: "Save theme",
+		description:
+			"Make a theme for Bark's window, or change one, and show it. Colors, a texture and grain, or a shader of your own (theme_preview says how to write one). Asks before changing a theme the user made",
+	},
+	theme_select: {
+		...setting,
+		...browser,
+		group: "core",
+		title: "Wear theme",
+		description: "Show a theme on the window",
+	},
+	theme_delete: {
+		...destroy,
+		...browser,
+		group: "manage",
+		title: "Delete theme",
+		description: "Delete a theme (asks the user, unless an agent made it since Bark started)",
+	},
 	snapshot: {
 		...read,
 		...page,

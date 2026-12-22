@@ -31,6 +31,8 @@ bark screenshot --tab 7 -o page.png             # a background tab, without swit
 bark screenshots example.com -d mobile,ipad,laptop,desktop --full -o shots/
 bark shot example.com -o launch.png             # a picture to post: framed, on a background, shadowed
 bark shot example.com -d iphone -c story -b aurora --overlay palm
+bark theme --name Dusk --colors "#ffb59a,#8f7bd9" --texture Silk
+bark theme-preview --colors "#cfe8f5" --shader rings.wgsl -o rings.png
 bark run task.js                                # a script against bark.<request>(…); --reference
 bark skills --ref commands                      # MCP names alongside their CLI commands
 bark mcp                                        # MCP on stdio: claude mcp add bark -- bark mcp
@@ -126,6 +128,13 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
   The script runs in Bark in a hidden page of its own, in memory, that loads nothing; each call is the
   agent's request, logged and asked about like any other. Pictures in what it returns come back as
   images. The MCP tool's description carries the API as TypeScript, made from the requests' schemas.
+- **Themes**: an agent can design the window's [theme](themes.md). `theme_preview` (`bark theme-preview`) answers
+  with pictures of a window in a design, light and dark, without keeping it; `theme_save` (`bark theme`) keeps it and
+  shows it. A design is one to three colours, and if it likes a texture, grain, intensity, a light or dark mode, or
+  a shader of its own in WGSL, which `theme_preview`'s description says how to write; a mistake in one comes back
+  with its line. With an `id` they start from that theme. `theme_list`, `theme_select` (`bark wear`) and
+  `theme_delete` (`bark untheme`) do as they say. It may change and delete the themes agents made since Bark started;
+  one of the user's it asks about first, and Bark's own never change.
 - **Groups**: `group_create` and friends put tabs in a named, coloured group the sidebar draws as one
   block, which collapses or closes from its header; `tab_open --group` opens straight into one.
 
@@ -139,7 +148,8 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
   under it, with refs that work like any other. `text` and `wait --text` read the main frame only.
 - **Asking first**: running JavaScript (`eval`), uploading files, typing into password or card fields
   (however the typing gets there), clearing a site's data, granting a site a permission, downloads a
-  driven tab starts, installing or removing extensions, making, changing or deleting a boost and opening
+  driven tab starts, installing or removing extensions, making, changing or deleting a boost, changing or
+  deleting a theme the user made, and opening
   a password manager's popup or reading its logs ask the user in a dialog (Deny, Allow Once, Allow Until
   Stopped; unanswered, it is refused after a minute). JavaScript (`eval`, and a boost whose JavaScript changes) and uploads ask
   every time, without Allow Until Stopped, since allowing one script or file says nothing of the next, and

@@ -1,0 +1,174 @@
+import { ControlRpcs, MAX_MESSAGE_CHARS } from "@bark/control"
+import { discoveryFile, DiscoveryJson } from "@bark/control/paths"
+import * as NodeSocket from "@effect/platform-node/NodeSocket"
+import { DEFAULT_THEME_ID, ThemeId, type ThemeLook } from "@bark/protocol"
+import { Effect, FileSystem, Layer, Option, Schedule, Schema } from "effect"
+import { RpcClient, RpcSerialization } from "effect/rpc"
+import { expect, it } from "vitest"
+import type { Browser } from "../browser.ts"
+import type { HostDesktop } from "../engine/portable/desktop.ts"
+import { withBrowser } from "../engine/portable/test-browser.ts"
+import { savedAgent } from "../saved.ts"
+import { serveControl } from "./Control.ts"
+
+const client = (profile: string) =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem
+		const { socket } = yield* fs.readFileString(discoveryFile(profile)).pipe(
+			Effect.flatMap(Schema.decodeEffect(DiscoveryJson)),
+			// It is written once the socket listens.
+			Effect.retry({ times: 200, schedule: Schedule.spaced("10 millis") }),
+		)
+		const context = yield* Layer.build(
+			RpcClient.layerProtocolSocket().pipe(
+				Layer.provide(NodeSocket.layerNet({ path: socket })),
+				Layer.provide(RpcSerialization.layerNdjsonWith({ maxBufferSize: MAX_MESSAGE_CHARS })),
+			),
+		)
+		return yield* RpcClient.make(ControlRpcs, { flatten: true }).pipe(Effect.provide(context))
+	})
+type Client = Effect.Success<ReturnType<typeof client>>
+
+/** An agent connected to a browser over its real socket, whose dialogs are answered with `answer`. */
+const withAgent = <E>(
+	steps: (
+		agent: Client,
+		browser: Browser["Service"],
+		asked: ReadonlyArray<string>,
+	) => Effect.Effect<void, E>,
+	{ answer = 0, ...desktop }: HostDesktop & { answer?: number } = {},
+) => {
+	const asked: Array<string> = []
+	return withBrowser(
+		(browser, _memory, _engine, root) =>
+			Effect.gen(function* () {
+				yield* serveControl
+				yield* steps(yield* client(root), browser, asked)
+			}).pipe(Effect.scoped),
+		{
+			// An engine an agent can drive, or agent control has nothing to offer and stays off.
+			engines: ["Chromium", "WebKit"],
+			files: { [savedAgent.name]: savedAgent.write({ enabled: true }) },
+			desktop: {
+				ask: (_window, { message }) => {
+					asked.push(message)
+					return Effect.succeed(answer)
+				},
+				...desktop,
+			},
+		},
+	)
+}
+
+const shader = "fn shade(p: vec2f, t: f32, aspect: f32) -> vec2f { return p; }"
+const looks = (look: ThemeLook) => (look._tag === "Adaptive" ? [look.light, look.dark] : [look.backdrop])
+
+it("makes a theme with a shader, shows it, and lets the agent change and delete its own unasked", () =>
+	withAgent((agent, browser, asked) =>
+		Effect.gen(function* () {
+			const made = yield* agent("theme_save", {
+				name: " Tide ",
+				colors: ["#cfe8f5", "#9fc4ff"],
+				shader,
+			})
+			expect(made).toMatchObject({ name: "Tide", origin: "Custom" })
+			// Auto, with a dark version made from the light one, drawn by the same shader.
+			expect(looks(made.look)).toMatchObject([
+				{ scheme: "Light", texture: "Custom", shader, colors: ["#cfe8f5", "#9fc4ff"] },
+				{ scheme: "Dark", texture: "Custom", shader },
+			])
+			expect(browser.state().themeId).toBe(made.id)
+
+			const grainy = yield* agent("theme_save", { id: made.id, grain: 0.9, texture: "Silk" })
+			expect(grainy.id).toBe(made.id)
+			expect(looks(grainy.look)).toMatchObject([
+				{ grain: 0.9, texture: "Silk", colors: ["#cfe8f5", "#9fc4ff"] },
+				{ grain: 0.9 },
+			])
+
+			yield* agent("theme_select", { id: DEFAULT_THEME_ID })
+			const listed = yield* agent("theme_list", {})
+			expect(listed.wearing).toBe(DEFAULT_THEME_ID)
+			expect(listed.themes.map((each) => each.id)).toContain(made.id)
+			yield* agent("theme_delete", { id: made.id })
+			expect(browser.state().themes.map((each) => each.id)).not.toContain(made.id)
+			expect(asked).toEqual([])
+		}),
+	))
+
+it("asks before an agent changes or deletes a theme of the user's, and leaves it when told no", () =>
+	withAgent((agent, browser, asked) =>
+		Effect.gen(function* () {
+			const id = ThemeId.make("mine")
+			const backdrop = { colors: ["#f2a0c0"], intensity: 1, grain: 0.2, scheme: "Light" } as const
+			const mine = { id, name: "Mine", origin: "Custom", look: { _tag: "Fixed", backdrop } } as const
+			browser.saveTheme(mine, true)
+			const denied = [
+				yield* Effect.flip(agent("theme_save", { id, grain: 1 })),
+				yield* Effect.flip(agent("theme_delete", { id })),
+			]
+			expect(denied).toMatchObject([{ reason: "Denied" }, { reason: "Denied" }])
+			expect(asked).toEqual([
+				"Let an agent change your theme “Mine”?",
+				"Let an agent delete your theme “Mine”?",
+			])
+			expect(browser.state().themes.find((each) => each.id === id)).toEqual(mine)
+		}),
+	))
+
+it("refuses a shader that is wrong, a preset, a theme that is not there and one with nothing to go on", () =>
+	withAgent((agent, browser, asked) =>
+		Effect.gen(function* () {
+			const before = browser.state().themes
+			const refused = yield* Effect.forEach(
+				[
+					{ name: "Broken", colors: ["#cfe8f5"], shader: "fn shad() {}" },
+					{ id: DEFAULT_THEME_ID, grain: 1 },
+					{ id: ThemeId.make("gone"), grain: 1 },
+					{ name: "Bare" },
+					{ colors: ["#cfe8f5"] },
+				] as const,
+				(design) => Effect.flip(agent("theme_save", design)),
+			)
+			expect(refused.every((error) => "reason" in error && error.reason === "Invalid")).toBe(true)
+			expect(refused.map((error) => error.message)).toEqual([
+				"The shader: write `fn shade(p: vec2f, t: f32, aspect: f32) -> vec2f`",
+				expect.stringContaining("never changes: leave id out"),
+				"No theme gone: theme_list names them",
+				"A new theme needs colors",
+				"A new theme needs a name",
+			])
+			expect(yield* Effect.flip(agent("theme_delete", { id: DEFAULT_THEME_ID }))).toMatchObject({
+				reason: "Invalid",
+			})
+			expect(browser.state().themes).toEqual(before)
+			expect(asked).toEqual([])
+		}),
+	))
+
+it("pictures a design in light and dark without keeping it", () => {
+	const drawn: Array<string> = []
+	return withAgent(
+		(agent, browser) =>
+			Effect.gen(function* () {
+				const before = browser.state().themes
+				const pictures = yield* agent("theme_preview", { colors: ["#cfe8f5"], texture: "Aurora" })
+				expect(pictures.map((each) => [each.scheme, [...each.image]])).toEqual([
+					["Light", [1]],
+					["Dark", [2]],
+				])
+				expect(yield* agent("theme_preview", { id: DEFAULT_THEME_ID, mode: "Dark" })).toHaveLength(1)
+				expect(drawn.slice(0, 2)).toEqual(["Light Aurora", "Dark Aurora"])
+				expect(browser.state().themes).toEqual(before)
+			}),
+		{
+			texture: ({ scheme, texture }) => {
+				drawn.push(`${scheme} ${texture}`)
+				return Effect.succeed({
+					problem: null,
+					picture: Option.some(Uint8Array.of(scheme === "Light" ? 1 : 2)),
+				})
+			},
+		},
+	)
+})
