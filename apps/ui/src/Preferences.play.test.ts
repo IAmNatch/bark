@@ -502,6 +502,28 @@ it("slides a shader's numbers, in its code too, and follows the theme when an ag
 		}),
 	))
 
+it("asks for no shader once its theme is not the one worn", () =>
+	run(
+		Effect.gen(function* () {
+			const { shell, play } = yield* mount
+			const typed = `${mine}\n`
+			for (const away of ["Silk", custom.name, `Delete ${custom.name}`]) {
+				yield* shell.state(editingTheme({ texture: "Custom", shader: mine }))
+				yield* play.click(button("Custom"))
+				yield* play.type(shaderCode, typed)
+				yield* play.click(button(away))
+				yield* TestClock.adjust(SHADER_WAIT_MS * 2)
+				yield* TestHost.settle
+				yield* shell.state(testBrowser)
+				yield* TestClock.adjust(THEME_EDITOR_EXIT_MS)
+			}
+			expect(tags(shell.sent)).toEqual(
+				expect.arrayContaining(["EditTheme", "SelectTheme", "DeleteTheme"]),
+			)
+			expect(shell.sent).not.toContainEqual({ _tag: "EditThemeShader", shader: typed })
+		}),
+	))
+
 it("moves a colour handle only between a pad press and release", () =>
 	run(
 		Effect.gen(function* () {

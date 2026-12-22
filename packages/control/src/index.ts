@@ -553,13 +553,5 @@ export {
 	ToolGroup,
 	untrusted,
 } from "./commands.ts"
-export {
-	designedLook,
-	MAX_THEME_NAME,
-	ThemeDesign,
-	themeLine,
-	ThemeList,
-	ThemePicture,
-	versionsOf,
-} from "./theme.ts"
+export { designedLook, MAX_THEME_NAME, ThemeDesign, themeLine, ThemeList, ThemePicture } from "./theme.ts"
 export { diffSnapshots, type SnapshotDiff, type SnapshotDiffOptions } from "./diff.ts"

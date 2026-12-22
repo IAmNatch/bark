@@ -64,7 +64,12 @@ fn picture(studio: &mut Option<Studio>, look: &Value) -> Option<Vec<u8>> {
 }
 
 fn answer(studio: &mut Option<Studio>, cmd: &Value) -> Value {
-    let problem = cmd["shader"].as_str().and_then(shader::problem);
+    let problem = cmd["shader"].as_str().and_then(|source| {
+        shader::problem(source).or_else(|| {
+            studio.get_or_insert_with(Studio::new).build(source);
+            shader::problem(source)
+        })
+    });
     let png = (problem.is_none() && cmd["look"].is_object()).then(|| picture(studio, &cmd["look"])).flatten();
     json!({"problem": problem, "png": png.map(|png| STANDARD.encode(png))})
 }
@@ -150,8 +155,29 @@ mod tests {
         let wild = "fn shade(p: vec2f, t: f32, aspect: f32) -> vec2f { let z = p.x - p.x; return vec2f(z / z, 1e30 * p.y); }";
         let picture = drawn(&answer(&mut None, &json!({"look": look(json!({"texture": "custom", "shader": wild}))})));
         // At its lightest, `paint` lifts a dark theme's colour by a twentieth.
-        let [_, g, b, _] = picture.get_pixel(240, 580).0;
-        assert!(g <= 0x8a + 10 && b <= 0x8c + 10, "{g} {b}");
+        let [r, g, b, _] = picture.get_pixel(240, 580).0;
+        assert!((0x3b..=0xff).contains(&r) && (0x2a..=0x8a + 10).contains(&g) && (0x5c..=0x8c + 10).contains(&b), "{r} {g} {b}");
+    }
+
+    #[test]
+    fn a_shader_the_graphics_card_cannot_build_is_a_problem_and_draws_as_mesh() {
+        // Valid, and with more brackets in one another than Metal's compiler follows.
+        let shade = |lines: String| format!("fn shade(p: vec2f, t: f32, aspect: f32) -> vec2f {{\n{lines}\n}}");
+        let mut studio = None;
+        let mesh = answer(&mut studio, &json!({"look": look(json!({"texture": "mesh"}))}));
+        for deep in [
+            format!("return vec2f(t{}, p.y);", "+t".repeat(390)),
+            format!("return vec2f(f32({}i32(t)), p.y);", "~".repeat(390)),
+            format!("let a = t > 1.; if a {{}} {} return p;", "else if a{} ".repeat(480)),
+        ] {
+            let source = shade(deep);
+            let custom = look(json!({"texture": "custom", "shader": source}));
+            let first = answer(&mut studio, &json!({"shader": source, "look": custom}));
+            assert!(first["problem"]["message"].as_str().is_some_and(|why| why.contains("cannot build")), "{first}");
+            assert_eq!(first["png"], Value::Null);
+            // One a theme was saved with, on a card that could.
+            assert_eq!(answer(&mut studio, &json!({"look": custom}))["png"], mesh["png"]);
+        }
     }
 
     #[test]

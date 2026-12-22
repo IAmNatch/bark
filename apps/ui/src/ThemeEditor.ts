@@ -136,9 +136,12 @@ class RollDice extends Command.Service<RollDice>()("theme/RollDice", {
 /** How long typing pauses before the window tries what was typed. */
 export const SHADER_WAIT_MS = 200
 
-/** Asks the shell to draw the theme with a shader after `wait`, unless another is asked for first. */
+/**
+ * Asks the shell to draw the theme with a shader after `wait`, unless another is asked for first. None asks
+ * for nothing: the theme it was written for is no longer the one worn.
+ */
 class DrawShader extends Command.Service<DrawShader>()("theme/DrawShader", {
-	args: { shader: ThemeShader, wait: Schema.Int },
+	args: { shader: Schema.NullOr(ThemeShader), wait: Schema.Int },
 	success: Component.Noop,
 	mode: "switch",
 }) {
@@ -146,10 +149,12 @@ class DrawShader extends Command.Service<DrawShader>()("theme/DrawShader", {
 		Effect.gen(function* () {
 			const bridge = yield* ShellBridge
 			return ({ shader, wait }) =>
-				Effect.sleep(wait).pipe(
-					Effect.andThen(bridge.send(ShellCommand.cases.EditThemeShader.make({ shader }))),
-					Effect.as(Component.noop),
-				)
+				shader === null
+					? Effect.succeed(Component.noop)
+					: Effect.sleep(wait).pipe(
+							Effect.andThen(bridge.send(ShellCommand.cases.EditThemeShader.make({ shader }))),
+							Effect.as(Component.noop),
+						)
 		}),
 	)
 }
@@ -161,6 +166,8 @@ const shaderOf = (browser: BrowserState | null) => {
 	const { backdrop } = shownTheme(browser)
 	return textureOf(backdrop) === "Custom" ? (backdrop.shader ?? null) : null
 }
+
+const drawNoShader = DrawShader.make({ shader: null, wait: 0 })
 
 /** What the panel shows: the starters and what the user wrote, the shader and its sliders. */
 const shaderPanel = (browser: BrowserState, shader: string, written: string | null) => {
@@ -318,7 +325,7 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 					? $.evolve({ shader }).run(DrawShader.make({ shader, wait: 0 }))
 					: $.evolve({ shader: null })
 			}
-			const closed = $.evolve({ shader: null })
+			const closed = $.evolve({ shader: null }).run(drawNoShader)
 			return textureOf(backdrop) === texture
 				? closed
 				: closed.run(editBackdrop($.model, (each) => withTexture(each, texture)))
@@ -339,8 +346,9 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 		},
 		SlidShader: ($, { name, value }) => {
 			if ($.model.shader === null) return $.model
-			const shader = withShaderSlider($.model.shader, name, value).slice(0, MAX_SHADER_LENGTH)
-			return shader === $.model.shader
+			const shader = withShaderSlider($.model.shader, name, value)
+			// A longer number may be one the shader has no room for.
+			return shader === $.model.shader || shader.length > MAX_SHADER_LENGTH
 				? $.model
 				: $.evolve({ shader, written: shader }).run(DrawShader.make({ shader, wait: 0 }))
 		},
@@ -369,8 +377,11 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 				? $.model
 				: $.evolve({ page: clampPage($.model.browser, $.model.page + 1) }),
 		ClickedTheme: ($, { id }) =>
-			$.evolve({ shader: null }).run(send(ShellCommand.cases.SelectTheme.make({ id }))),
-		ClickedDeleteTheme: ($, { id }) => $.run(send(ShellCommand.cases.DeleteTheme.make({ id }))),
+			$.evolve({ shader: null })
+				.run(drawNoShader)
+				.run(send(ShellCommand.cases.SelectTheme.make({ id }))),
+		ClickedDeleteTheme: ($, { id }) =>
+			$.run(drawNoShader).run(send(ShellCommand.cases.DeleteTheme.make({ id }))),
 		ClickedImportArcThemes: ($) => $.run(runAction("ImportArcThemes")),
 	},
 	subscriptions: ({ model }) => [

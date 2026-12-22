@@ -1,11 +1,13 @@
 import {
 	DEFAULT_THEME_ID,
 	type FolderId,
+	mapLook,
 	PRESET_THEMES,
 	type ProfileId,
 	type TabId,
 	type Theme,
 	type ThemeId,
+	versionsOf,
 } from "@bark/protocol"
 import { Match, Predicate } from "effect"
 import { randomUUID } from "node:crypto"
@@ -17,6 +19,24 @@ import { type Mutation, Item, portableUrl, validate } from "./items.ts"
 
 /** The address a Pinned tab syncs as: its pinned page, not wherever it has wandered since. */
 const pinnedUrlOf = (tab: OpenTab) => tab.pin?.url ?? urlOf(tab)
+
+/**
+ * A theme as it syncs, without its texture and shader. A Bark from before textures drops what it does not
+ * know of an item, sees that the item is not what was signed, and stops syncing altogether.
+ */
+const sharedTheme = (theme: Theme): Theme => ({
+	...theme,
+	look: mapLook(theme.look, ({ texture: _, shader: __, ...plain }) => plain),
+})
+
+/** A synced theme in the texture and shader this device has for it, which its item does not say. */
+export const withLocalTexture = (synced: Theme, local: Theme | undefined): Theme => {
+	const own = local && versionsOf(local.look)[0]
+	if (own === undefined || versionsOf(synced.look).some((each) => each.texture !== undefined)) return synced
+	const { texture, shader } = own
+	const kept = { ...(texture !== undefined && { texture }), ...(shader !== undefined && { shader }) }
+	return { ...synced, look: mapLook(synced.look, (backdrop) => ({ ...backdrop, ...kept })) }
+}
 
 export interface Model {
 	readonly profiles: ReadonlyArray<Profile>
@@ -30,7 +50,7 @@ export const snapshot = ({ profiles, tabs, themes, prefs }: Model) => {
 		{ _tag: "AddressBar", place: prefs.addressBar },
 		{ _tag: "ConfirmQuit", confirm: prefs.confirmQuit },
 	]
-	for (const theme of themes) items.push({ _tag: "Theme", theme })
+	for (const theme of themes) items.push({ _tag: "Theme", theme: sharedTheme(theme) })
 	for (const owner of profiles) {
 		if (owner.private) continue
 		const { id: profile, name, icon, themeId } = owner

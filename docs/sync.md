@@ -26,7 +26,9 @@ data you want to keep. Bark cannot recover a lost passphrase.
 
 ## What travels
 
-- Public profile names, icons and theme selections, plus custom and imported themes.
+- Public profile names, icons and theme selections, plus custom and imported themes. A theme's texture
+  and shader stay on the device they were made on, and the theme shows as a plain gradient on the others:
+  a Bark from before textures would stop syncing over an item that names one.
 - Pinned HTTP and HTTPS addresses (each tab's pinned page, not where it has gone since) and
   user-assigned names, ordinary nested folders, their order and collapsed state. Bark skips
   embedded usernames and passwords and common authentication parameters. Addresses and

@@ -38,9 +38,11 @@ export interface ShaderSlider {
 }
 
 const NUMBER = String.raw`-?(?:\d+\.?\d*|\.\d+)`
+/** An end of a range. `1...5` is from 1 to .5: a dot that ends a number is not read as part of one. */
+const END = String.raw`-?(?:\d+(?:\.\d+)?|\.\d+)`
 /** `const SCALE = 2.4; // 0.5..6`: a number and the range it may take, on a line of its own. */
 const SLIDER = new RegExp(
-	String.raw`^(\s*const\s+([A-Za-z]\w*)\s*(?::\s*f32\s*)?=\s*)(${NUMBER})(\s*;\s*//\s*(${NUMBER})\.\.(${NUMBER})(?:\s.*)?)$`,
+	String.raw`^(\s*const\s+([A-Za-z]\w*)\s*(?::\s*f32\s*)?=\s*)(${NUMBER})(\s*;\s*//\s*(${END})\.\.(${END})(?:\s.*)?)$`,
 )
 
 const labelOf = (name: string) => {

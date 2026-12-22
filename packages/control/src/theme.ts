@@ -99,13 +99,6 @@ export const designedLook = (design: ThemeDesign, base: Theme | undefined): Them
 	)
 }
 
-/** Each version a look has. */
-export const versionsOf = (look: ThemeLook): ReadonlyArray<Backdrop> =>
-	ThemeLook.match(look, {
-		Fixed: ({ backdrop }) => [backdrop],
-		Adaptive: ({ light, dark }) => [light, dark],
-	})
-
 /** One line for a theme: `custom-1 "Dusk" · Custom · Auto · Silk · #ff8a5c #3b2a8c`. */
 export const themeLine = (theme: Theme): string => {
 	const backdrop = backdropOf(theme, "Light")

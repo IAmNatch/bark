@@ -27,9 +27,10 @@ import {
 	shaderProblemText,
 	ShellCommand,
 	type TabId,
-	type Theme,
+	Theme,
 	type ThemeId,
 	shortcutOf,
+	versionsOf,
 } from "@bark/protocol"
 import {
 	atLeastLevel,
@@ -46,7 +47,6 @@ import {
 	PROTOCOL_VERSION,
 	type ThemeDesign,
 	themeLine,
-	versionsOf,
 } from "@bark/control"
 import { NOT_IN_CODE } from "@bark/control/reference"
 import { boostJsOf } from "@bark/protocol/boost"
@@ -104,6 +104,7 @@ const alive = (pid: number) => {
 	}
 }
 
+const sameTheme = Schema.toEquivalence(Theme)
 const encodeDiscovery = Schema.encodeSync(DiscoveryJson)
 const decodeDiscovery = Schema.decodeUnknownOption(DiscoveryJson)
 
@@ -450,8 +451,13 @@ export const serveControl = Effect.gen(function* () {
 				})
 			: Effect.void
 
-	/** The themes agents made since Bark started, which they change and delete without asking. */
-	const madeThemes = new Set<ThemeId>()
+	/** The themes agents made since Bark started, as they last saved them. */
+	const madeThemes = new Map<ThemeId, Theme>()
+	/** Whether a theme is all an agent's doing, which it changes and deletes without asking. */
+	const isAgents = (theme: Theme) => {
+		const made = madeThemes.get(theme.id)
+		return made !== undefined && sameTheme(made, theme)
+	}
 
 	/** The theme with this id, but not the Private profile's. */
 	const themeNamed = (id: ThemeId) =>
@@ -942,22 +948,23 @@ export const serveControl = Effect.gen(function* () {
 				const look = yield* lookFrom(design, base)
 				// The versions share a shader, so the first says what is wrong with it.
 				yield* Effect.forEach(versionsOf(look).slice(0, 1), (backdrop) => drawn(backdrop, false))
-				if (base !== undefined && !madeThemes.has(base.id)) {
+				if (base !== undefined && !isAgents(base))
 					yield* ask(
 						"themes",
 						`Let an agent change your theme “${base.name}”?`,
 						themeLine({ ...base, look }),
 					)
-					yield* samePublicProfile(profile)
-					yield* themeNamed(base.id)
-				}
+				yield* samePublicProfile(profile)
+				// Changed meanwhile, it is not what the person or the agent decided on.
+				if (base !== undefined && !sameTheme(yield* themeNamed(base.id), base))
+					return yield* fail("NotAvailable", `${base.name} changed meanwhile. Try again.`)
 				const theme: Theme = {
 					id: base?.id ?? browser.newThemeId(),
 					name: called,
 					origin: base?.origin ?? "Custom",
 					look,
 				}
-				if (base === undefined) madeThemes.add(theme.id)
+				if (base === undefined || isAgents(base)) madeThemes.set(theme.id, theme)
 				browser.saveTheme(theme, wear ?? true)
 				return theme
 			}),
@@ -976,7 +983,7 @@ export const serveControl = Effect.gen(function* () {
 				const theme = yield* themeNamed(id)
 				if (theme.origin === "Preset")
 					return yield* fail("Invalid", `${theme.name} is Bark's own and cannot be deleted`)
-				if (!madeThemes.has(id)) {
+				if (!isAgents(theme)) {
 					yield* ask("themes", `Let an agent delete your theme “${theme.name}”?`, themeLine(theme))
 					yield* samePublicProfile(profile)
 				}

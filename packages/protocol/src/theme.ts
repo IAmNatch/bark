@@ -61,6 +61,21 @@ export const textureOf = (backdrop: Backdrop): ThemeTexture => backdrop.texture 
 export const withTexture = ({ texture: _, ...plain }: Backdrop, texture: ThemeTexture): Backdrop =>
 	texture === "Smooth" ? plain : { ...plain, texture }
 
+/** Each version a look has. */
+export const versionsOf = (look: ThemeLook): ReadonlyArray<Backdrop> =>
+	ThemeLook.match(look, {
+		Fixed: ({ backdrop }) => [backdrop],
+		Adaptive: ({ light, dark }) => [light, dark],
+	})
+
+/** The look with each of its backdrops changed by `change`. */
+export const mapLook = (look: ThemeLook, change: (backdrop: Backdrop) => Backdrop): ThemeLook =>
+	ThemeLook.match(look, {
+		Fixed: ({ backdrop }) => ThemeLook.cases.Fixed.make({ backdrop: change(backdrop) }),
+		Adaptive: ({ light, dark }) =>
+			ThemeLook.cases.Adaptive.make({ light: change(light), dark: change(dark) }),
+	})
+
 /** The backdrop drawn by `shader`. */
 export const withShader = (backdrop: Backdrop, shader: string): Backdrop => ({
 	...backdrop,

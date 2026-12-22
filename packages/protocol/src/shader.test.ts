@@ -23,6 +23,13 @@ describe("shaderSliders", () => {
 		])
 	})
 
+	it("reads a line only where the native side does", () => {
+		const names = (line: string) => shaderSliders(line).map((slider) => slider.name)
+		expect(names("const\tA = 2.; // .5..3")).toEqual(["A"])
+		for (const line of ["const A = 2.; // 1...5", "const A = 2.; // 0..5.", "constA = 2.; // 0..3"])
+			expect(names(line)).toEqual([])
+	})
+
 	it("moves one within its range and leaves the rest of the source alone", () => {
 		expect(withShaderSlider(SOURCE, "FOLD_DEPTH", 2.3456)).toBe(SOURCE.replace("= 1.5;", "= 2.35;"))
 		expect(withShaderSlider(SOURCE, "N", 40)).toBe(SOURCE.replace("= -2;", "= 3;"))

@@ -1,7 +1,7 @@
 import { ControlRpcs, MAX_MESSAGE_CHARS } from "@bark/control"
 import { discoveryFile, DiscoveryJson } from "@bark/control/paths"
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
-import { DEFAULT_THEME_ID, ThemeId, type ThemeLook } from "@bark/protocol"
+import { DEFAULT_THEME_ID, ShellCommand, ThemeId, type ThemeLook } from "@bark/protocol"
 import { Effect, FileSystem, Layer, Option, Schedule, Schema } from "effect"
 import { RpcClient, RpcSerialization } from "effect/rpc"
 import { expect, it } from "vitest"
@@ -114,6 +114,24 @@ it("asks before an agent changes or deletes a theme of the user's, and leaves it
 			])
 			expect(browser.state().themes.find((each) => each.id === id)).toEqual(mine)
 		}),
+	))
+
+it("asks about a theme of its own once the user has changed it, and does as it is allowed", () =>
+	withAgent(
+		(agent, browser, asked) =>
+			Effect.gen(function* () {
+				const { id } = yield* agent("theme_save", { name: "Tide", colors: ["#cfe8f5"], shader })
+				const [backdrop] = looks(browser.state().themes.find((each) => each.id === id)!.look)
+				browser.run(ShellCommand.cases.EditTheme.make({ backdrop: { ...backdrop!, grain: 0.7 } }))
+				const saved = yield* agent("theme_save", { id, texture: "Halo" })
+				expect(asked).toEqual(["Let an agent change your theme “Tide”?"])
+				// What the user changed stays, and the theme stays theirs.
+				expect(looks(saved.look)[0]).toMatchObject({ grain: 0.7, texture: "Halo" })
+				yield* agent("theme_delete", { id })
+				expect(asked).toHaveLength(2)
+				expect(browser.state().themes.map((each) => each.id)).not.toContain(id)
+			}),
+		{ answer: 1 },
 	))
 
 it("refuses a shader that is wrong, a preset, a theme that is not there and one with nothing to go on", () =>

@@ -15,6 +15,7 @@ use rune::compose::{DeviceKey, Frame};
 use rune::render::{CLIP_WGSL, EffectSite, Instance, KIND_EFFECT};
 use rune::{El, col, color::hex};
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 /// The slot's `El::effect` mark.
@@ -397,30 +398,40 @@ impl Gpu {
         self.told.clear();
     }
 
-    /// The pass that draws `program`'s shapes, built the first time.
-    fn own(&mut self, device: &wgpu::Device, program: &Arc<Program>) -> &wgpu::RenderPipeline {
+    /// The pass that draws `program`'s shapes, built the first time; none when the graphics card's compiler
+    /// turns it down, as it may a valid one with more brackets than it can follow. Rune's device ends the
+    /// window over that, and nobody's theme is worth one.
+    fn own(&mut self, device: &wgpu::Device, program: &Arc<Program>) -> Option<wgpu::RenderPipeline> {
+        if program.failed() {
+            return None;
+        }
         let entry = match self.own.iter().position(|(each, _)| Arc::ptr_eq(each, program)) {
             Some(at) => self.own.remove(at),
             None => {
                 if self.own.len() == OWN {
                     self.own.remove(0);
                 }
-                let built = pipeline(device, None, &module(device, program.wgsl.clone()), FIELD.into());
+                let build = || pipeline(device, None, &module(device, program.wgsl.clone()), FIELD.into());
+                let Ok(built) = catch_unwind(AssertUnwindSafe(build)) else {
+                    program.fails();
+                    return None;
+                };
                 (program.clone(), built)
             }
         };
+        let built = entry.1.clone();
         self.own.push(entry);
-        &self.own[self.own.len() - 1].1
+        Some(built)
     }
 
-    /// The picture of `shape`, a theme's own `shader`'s if it has one, drawn into `encoder` if none is kept.
+    /// The picture of `shape`, drawn into `encoder` if none is kept; by a theme's `own` shader if it has one.
     fn shapes(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         shape: Shape,
-        shader: Option<&Shader>,
+        own: Option<(&Shader, wgpu::RenderPipeline)>,
     ) -> usize {
         if let Some(at) = self.fields.iter().position(|field| field.shape == shape) {
             self.fields[at].seen = true;
@@ -472,11 +483,9 @@ impl Gpu {
             0.,
             0.,
         ];
-        words.extend(shader.map_or([0.; KNOBS], |shader| shader.knobs));
-        let pipe = match shader {
-            Some(shader) => self.own(device, &shader.program).clone(),
-            None => self.field.clone(),
-        };
+        let (knobs, pipe) =
+            own.map_or_else(|| ([0.; KNOBS], self.field.clone()), |(shader, pipe)| (shader.knobs, pipe));
+        words.extend(knobs);
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("theme texture shapes"),
             size: words.len() as u64 * 4,
@@ -520,10 +529,11 @@ impl Gpu {
         time: f32,
     ) -> usize {
         let shader = shader::of(look.kind);
-        // Its place on the shelf was given to another since the part was laid out.
-        let look = if look.kind >= shader::FIRST && shader.is_none() { Look { kind: 1, ..look } } else { look };
-        let shape = Shape::of(look, shader.as_ref().map_or(0, |shader| shader.id), size, scale, time);
-        self.shapes(device, queue, encoder, shape, shader.as_ref())
+        let own = shader.as_ref().and_then(|shader| Some((shader, self.own(device, &shader.program)?)));
+        // It cannot be drawn, or its place on the shelf was given to another since the part was laid out.
+        let look = if look.kind >= shader::FIRST && own.is_none() { Look { kind: 1, ..look } } else { look };
+        let shape = Shape::of(look, own.as_ref().map_or(0, |(shader, _)| shader.id), size, scale, time);
+        self.shapes(device, queue, encoder, shape, own)
     }
 
     /// Draws `look` at `site`, over the shapes of `fields[field]`, told what it needs in `slot`.
@@ -594,6 +604,13 @@ impl Studio {
         let on = rune::render::Gpu::headless();
         let gpu = Gpu::new(&on.device);
         Self { on, gpu }
+    }
+
+    /// Has the graphics card build `source`, which says whether it can (`shader::problem`).
+    pub fn build(&mut self, source: &str) {
+        if let Some(shader) = shader::kind(source).and_then(shader::of) {
+            self.gpu.own(&self.on.device, &shader.program);
+        }
     }
 
     /// A look at rest, `w` by `h` points and as many pixels, as RGBA.
