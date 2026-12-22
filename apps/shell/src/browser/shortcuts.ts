@@ -92,14 +92,41 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 	/** What Use Both remembers between presses (`use-both.ts`). */
 	let presses = NO_PRESSES
 
-	// An isolated page report alone cannot invoke a shortcut. Pair it with a native
-	// press sent to this same page, once, while that page still has the keyboard.
-	let pendingUndo: { page: Page["id"]; at: number; run: () => void } | undefined
-	const pageLeftUndo = (page: Page) => {
-		const press = pendingUndo
-		if (!press || press.page !== page.id || page !== options.active()) return
-		pendingUndo = undefined
-		if (options.now() - press.at <= USE_BOTH_ANSWER_MS) press.run()
+	// ⌘Z goes to the page in front first (the native host, `offerUndo`), and Bark's script there answers
+	// it once the site's handlers ran (`link-page.ts`). An answer alone cannot run a shortcut: it is paired
+	// once with a native press sent to that same page while it was in front. Quick presses all reach the
+	// page before the first restores a tab, so the answer still counts once another tab is in front. A press
+	// no answer meets by `USE_BOTH_ANSWER_MS` reached no script of Bark's (a page still loading, a renderer
+	// not yet given the keyboard, a page Bark cannot run in), so nothing on the page can have used it.
+	// Answers come back in the order of the presses, so quick presses are settled one each, oldest first.
+	interface PendingUndo {
+		readonly page: Page["id"]
+		readonly at: number
+		readonly run: () => void
+	}
+	let pendingUndos: ReadonlyArray<PendingUndo> = []
+	const settle = (press: PendingUndo) => {
+		const before = pendingUndos.length
+		pendingUndos = pendingUndos.filter((each) => each !== press)
+		return pendingUndos.length < before
+	}
+	const pageAnsweredUndo = (page: Page, kept: boolean) => {
+		const press = pendingUndos.find((each) => each.page === page.id)
+		if (!press || !settle(press)) return
+		if (!kept && options.now() - press.at <= USE_BOTH_ANSWER_MS) press.run()
+	}
+	const offerUndo = (page: Page, run: () => void) => {
+		const press: PendingUndo = { page: page.id, at: options.now(), run }
+		pendingUndos = [...pendingUndos, press]
+		options.runFork(
+			Effect.sleep(USE_BOTH_ANSWER_MS).pipe(
+				Effect.andThen(
+					Effect.sync(() => {
+						if (settle(press)) press.run()
+					}),
+				),
+			),
+		)
 	}
 
 	/**
@@ -142,18 +169,12 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 				toPage: (target) => {
 					if (key === "⌘Z" && role === "main") {
 						const page = options.active()
-						if (page)
-							pendingUndo = {
-								page: page.id,
-								at: options.now(),
-								run: () => keys.get(key)?.run(),
-							}
+						if (page) offerUndo(page, () => keys.get(key)?.run())
 					}
 					if (priority === "UseBoth") pressedForPage(target, key)
 				},
 				run: () => {
 					// A Use Both press the page handed back, or the one offered after it kept the last.
-					pendingUndo = undefined
 					presses = pageLeft(presses, key)
 					if (!ready) return
 					pressing = key
@@ -203,7 +224,7 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 
 	/** Keeps and applies the user's shortcuts. */
 	const change = (next: KeyBindings) => {
-		pendingUndo = undefined
+		pendingUndos = []
 		bindings.set(next)
 		options.save(next)
 		refresh()
@@ -256,7 +277,8 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 	return {
 		/** The user's shortcuts, as the state shows them. */
 		current: bindings.get,
-		pageLeftUndo,
+		/** Bark's page script answered the ⌘Z offered to the page in front (`offerUndo`). */
+		pageAnsweredUndo,
 		/** The action listened for, as the state shows it. */
 		recording: recording.get,
 		/** The keys of the shortcut running now. */

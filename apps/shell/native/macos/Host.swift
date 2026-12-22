@@ -21,9 +21,14 @@ public protocol PageHost {
   /// Captures `view` in-process without Screen Recording permission, returning `true` when this engine
   /// owns `view` and will invoke `done` once on the main thread.
   func captureView(_ view: NSView, done: @escaping (CGImage?) -> Void) -> Bool
+  /// Before a key goes to the page that has the keyboard in `window`: an engine whose own container can
+  /// hold the keyboard while the view that hands keys to the page is not yet drawn gives it to that view
+  /// now, so the key reaches the page.
+  func settleKeyboard(_ window: NSWindow?)
 }
 
 extension PageHost {
+  public func settleKeyboard(_ window: NSWindow?) {}
   public func receive(_ command: Object, line: Data) { receive(command) }
   public func captureView(_ view: NSView, done: @escaping (CGImage?) -> Void) -> Bool { false }
 }
@@ -184,6 +189,7 @@ public struct EnginePages: PageHost {
     engines.lazy.compactMap { $0.pages.view(id) }.first
   }
   public func isPage(_ view: NSView) -> Bool { engines.contains { $0.pages.isPage(view) } }
+  public func settleKeyboard(_ window: NSWindow?) { engines.forEach { $0.pages.settleKeyboard(window) } }
   public func receive(_ command: Object) {
     let tag = command["engine"] as? String
     engines.first { $0.tag == tag }?.pages.receive(command)

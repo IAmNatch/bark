@@ -21,6 +21,7 @@ interface FakeEvent extends Held {
 	readonly timeStamp?: number
 	readonly key?: string
 	readonly repeat?: boolean
+	readonly isComposing?: boolean
 }
 /** How a click's press went, where it differs from the click: none, held otherwise, or long before. */
 interface Press {
@@ -405,17 +406,25 @@ describe("installLinks", () => {
 	})
 })
 
-it("reports only a trusted ⌘Z left unused outside an editor after the site's handlers run", () => {
+it("answers each trusted ⌘Z once the site's handlers ran: left unused only outside editors, uncancelled", () => {
 	const page = frame()
 	const undos = () => page.payloads().filter((each) => each._tag === "Undo")
 	page.undo().defaultPrevented = true
 	page.tick(0)
 	page.undo(page.editor())
+	page.tick(0)
+	page.undo(null, { isComposing: true })
+	page.tick(0)
 	page.undo(null, { isTrusted: false })
 	page.undo(null, { shiftKey: true })
 	page.tick(0)
-	expect(undos()).toEqual([])
+	expect(undos()).toEqual([
+		{ _tag: "Undo", kept: true },
+		{ _tag: "Undo", kept: true },
+		{ _tag: "Undo", kept: true },
+	])
 	page.undo()
 	page.tick(0)
-	expect(undos()).toEqual([{ _tag: "Undo" }])
+	expect(undos().at(-1)).toEqual({ _tag: "Undo", kept: false })
+	expect(undos()).toHaveLength(4)
 })

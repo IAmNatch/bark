@@ -178,9 +178,9 @@ const listenToPages = Effect.fn("Browser.listenToPages")(function* () {
 		publish()
 	})
 
-	// BOUNDARY: link hover, gesture, unused Undo and modified-click reports from injected page scripts.
+	// BOUNDARY: link hover, gesture, Undo and modified-click reports from injected page scripts.
 	yield* onMessages(Channel.link, ({ page, payload }) =>
-		handleLinkMessage(page, payload, shortcuts.pageLeftUndo),
+		handleLinkMessage(page, payload, shortcuts.pageAnsweredUndo),
 	)
 	yield* onMessages(Channel.splitLink, splitView.receiveLink)
 	yield* onMessages(Channel.backToTab, ({ page }) => {

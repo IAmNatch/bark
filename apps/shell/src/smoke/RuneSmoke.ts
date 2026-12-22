@@ -329,9 +329,18 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 				"⌘Z to restore the closed website",
 			)
 			const restored = browser.state().tabs.find((tab) => !before.has(tab.id))
-			if (!restored || restored.url !== page.url() || browser.activeTabId() !== previous)
-				return yield* Effect.die("Undo did not restore the closed website in the background")
+			if (!restored || restored.url !== page.url())
+				return yield* Effect.die("Undo did not restore the closed website")
+			yield* until(
+				() =>
+					browser.activeTabId() === restored.id &&
+					browser.contentsOf(restored.id)?.url() === page.url() &&
+					!browser.contentsOf(restored.id)?.isLoading(),
+				"⌘Z to show the restored website",
+			)
 			browser.close(restored.id)
+			if (previous !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: previous }))
+			yield* until(() => browser.activeTabId() === previous, "the previous tab back in front")
 		})
 		yield* checkUndoClose
 		console.log("⌘Z restored a website with another website in front")
@@ -340,6 +349,88 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		yield* checkUndoClose
 		console.log("⌘Z restored a website with a blank tab in front")
 		browser.close(empty)
+		// A person closes several websites, then presses ⌘Z once per tab without
+		// waiting for each restored page to load: every press must restore one more.
+		const checkUndoSeveral = (quick: boolean) =>
+			Effect.gen(function* () {
+				const previous = browser.activeTabId()
+				const closed = browser.state().closedTabs
+				const before = new Set(browser.state().tabs.map((tab) => tab.id))
+				const urls = [1, 2, 3].map(
+					(n) => `${page.url().split("#")[0]}#undo-${quick ? "quick-" : ""}${n}`,
+				)
+				for (const url of urls) {
+					const opened = browser.openTab(url, true, "Today")
+					yield* until(() => browser.contentsOf(opened)?.isLoading() === false, `${url} to load`)
+				}
+				for (const n of [1, 2, 3]) {
+					typeKey("w", 13, "⌘")
+					yield* until(
+						() => browser.state().closedTabs === closed + n,
+						`⌘W ${n} to close a website`,
+					)
+				}
+				const restored = () => browser.state().tabs.filter((tab) => !before.has(tab.id))
+				const shownUrl = () => restored().find((tab) => tab.id === browser.activeTabId())?.url
+				if (quick) {
+					// Pressed back to back, before any restored page has loaded.
+					for (const _ of urls) typeKey("z", 6, "⌘")
+					yield* until(() => restored().length === 3, "three quick ⌘Z to restore three websites")
+					yield* until(() => shownUrl() === urls[2], "the last ⌘Z to show the first closed website")
+				} else
+					for (const n of [1, 2, 3]) {
+						typeKey("z", 6, "⌘")
+						yield* until(() => restored().length === n, `⌘Z ${n} to restore a website`)
+						yield* until(
+							() => shownUrl() === urls[n - 1],
+							`⌘Z ${n} to show the website it restored`,
+						)
+					}
+				yield* ask({ op: "testKeysHandled", id: windowId })
+				if (restored().length !== 3)
+					return yield* Effect.die("⌘Z restored more websites than were closed")
+				for (const tab of restored()) {
+					const contents = browser.contentsOf(tab.id)
+					yield* until(() => contents?.isLoading() !== true, "a restored website to settle")
+					browser.close(tab.id)
+				}
+				if (previous !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: previous }))
+				yield* until(() => browser.activeTabId() === previous, "the previous tab back in front")
+			})
+		yield* checkUndoSeveral(false)
+		console.log("⌘Z restored three closed websites, one per press, each shown")
+		yield* checkUndoSeveral(true)
+		console.log("Three quick ⌘Z restored three closed websites")
+		// Clear Today keeps the website in front, which still has the keyboard: ⌘Z
+		// goes to that page first, then brings every cleared tab back in place.
+		const checkUndoClear = Effect.gen(function* () {
+			const before = new Set(browser.state().tabs.map((tab) => tab.id))
+			const base = page.url().split("#")[0]
+			for (const n of [1, 2, 3]) {
+				const opened = browser.openTab(`${base}#clear-${n}`, true, "Today")
+				yield* until(() => browser.contentsOf(opened)?.isLoading() === false, `clear-${n} to load`)
+			}
+			const front = browser.activeTabId()
+			// The check page stays live for the checks after this one: pinned, Clear Today leaves it.
+			const zoneOf = (tab: typeof id) => browser.state().tabs.find((each) => each.id === tab)?.zone
+			const checkZone = zoneOf(id)
+			if (checkZone === "Today") browser.move(id, "Pinned", 0)
+			yield* until(() => zoneOf(id) !== "Today", "the check page pinned")
+			const today = () => browser.state().tabs.filter((tab) => tab.zone === "Today").length
+			const count = today()
+			browser.runUserAction("ClearToday", "Ui")
+			yield* until(() => today() === 1, "Clear Today")
+			typeKey("z", 6, "⌘")
+			yield* until(() => today() === count, "⌘Z to bring back the cleared tabs")
+			if (browser.activeTabId() !== front) return yield* Effect.die("⌘Z after Clear Today moved focus")
+			browser.run(ShellCommand.cases.SelectTab.make({ id }))
+			yield* until(() => browser.activeTabId() === id, "the check page back in front")
+			for (const tab of browser.state().tabs.filter((tab) => !before.has(tab.id))) browser.close(tab.id)
+			if (checkZone === "Today") browser.move(id, "Today", 0)
+			yield* until(() => zoneOf(id) === checkZone, "the check page back in Today")
+		})
+		yield* checkUndoClear
+		console.log("⌘Z brought back Clear Today in place")
 		yield* checkAgent(page)
 		yield* checkContentBlocking(page)
 		const pageClick = (target: Page, x: number, y: number, keys?: Readonly<Record<string, unknown>>) =>

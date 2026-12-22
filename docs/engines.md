@@ -357,10 +357,13 @@ none. ⌃'s release after a ⌃ shortcut (`ControlReleased`) lets the tab switch
 
 On macOS the Edit menu can take ⌘Z even when there is no text to undo. When a page gets first
 refusal, the keyboard monitor sends ⌘Z directly to its renderer and tells the shell (`ShortcutToPage`).
-Bark's [isolated script](../apps/shell/src/engine/link-page.ts) reports a trusted press outside an
-editor only after the site's handlers have run and left it uncancelled. The shell matches that report
-once to a recent press on the same active page. The engine's usual return path handles only text Undo
-for that key, so a press cannot run sidebar Undo twice.
+Bark's [isolated script](../apps/shell/src/engine/link-page.ts) answers each trusted press after the
+site's handlers have run: kept (in an editor, or cancelled) or left unused. The shell pairs each answer
+once with a press sent to that page, oldest first, and runs sidebar Undo for one left unused. A
+press nothing answers within 500 ms reached no script of Bark's, as on a page still loading, so the
+shell runs sidebar Undo for it too. The engine's usual return path handles only text Undo for that key,
+so a press cannot run sidebar Undo twice. ⌘Z that reopens one closed tab shows it; a batch such as
+Clear Today comes back in place.
 
 Embedded editors send marked text and selections through Rune's
 input method support. A display link advances the sidebar and page together, starting a reversal

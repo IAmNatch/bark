@@ -129,27 +129,30 @@ export const installLinks = () => (post: Post) => {
 	window.addEventListener(
 		"keydown",
 		(event) => {
-			// Both engines can consume the native Undo command even when the page has
-			// no edits. Wait until all site handlers have had a chance to preventDefault.
+			// Both engines can consume the native Undo command even when the page has no edits, so
+			// every person's ⌘Z is answered once all site handlers have had their chance to cancel it.
+			// A press in a text editor is the editor's. The shell runs its own Undo only when told the
+			// page left the key, or when no answer comes at all (a page not yet running this script).
 			if (
 				event.isTrusted &&
 				event.metaKey &&
 				!event.altKey &&
 				!event.ctrlKey &&
 				!event.shiftKey &&
-				event.key.toLowerCase() === "z" &&
-				!event.isComposing &&
-				!event
-					.composedPath()
-					.some(
-						(target) =>
-							editable(target) ||
-							(target instanceof HTMLElement &&
-								(target.tagName === "INPUT" || target.tagName === "TEXTAREA")),
-					)
+				event.key.toLowerCase() === "z"
 			) {
+				const editing =
+					event.isComposing ||
+					event
+						.composedPath()
+						.some(
+							(target) =>
+								editable(target) ||
+								(target instanceof HTMLElement &&
+									(target.tagName === "INPUT" || target.tagName === "TEXTAREA")),
+						)
 				window.setTimeout(() => {
-					if (!event.defaultPrevented) post("link", { _tag: "Undo" })
+					post("link", { _tag: "Undo", kept: editing || event.defaultPrevented })
 				}, 0)
 			}
 			// A key held down from the palette (Enter) repeats into the page it opened: not the person's.

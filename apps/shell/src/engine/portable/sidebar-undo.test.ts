@@ -24,7 +24,7 @@ it("offers ⌘Z to the page first and undoes Clear Today in place without steali
 		{ desktop: { platform: "darwin" } },
 	))
 
-it("undoes moves and closes in order, leaving ⇧⌘T to reopen and select a closed tab", () =>
+it("undoes moves and closes in order, showing a tab ⌘Z reopens, leaving ⇧⌘T to reopen and select", () =>
 	withBrowser(
 		(browser, memory) =>
 			Effect.gen(function* () {
@@ -43,7 +43,9 @@ it("undoes moves and closes in order, leaving ⇧⌘T to reopen and select a clo
 				const active = browser.activeTabId()
 				press("⌘Z")
 				expect(rows()).toEqual(moved)
-				expect(browser.activeTabId()).toBe(active)
+				const shown = browser.activeTabId()
+				expect(browser.state().tabs.find((tab) => tab.id === shown)?.url).toBe("https://b.example/")
+				browser.run({ _tag: "SelectTab", id: active! })
 				press("⌘Z")
 				expect(rows()).toEqual(before)
 				const added = browser.openTab("https://d.example/", true, "Today")

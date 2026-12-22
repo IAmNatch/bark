@@ -687,6 +687,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			sidebarUndo?.reopened(cur, closed, open.id)
 			if (focus || cur.activeTabId === null) select(open.id)
 			else publish()
+			return open.id
 		}
 
 		const selectShown = (id: TabId) =>
@@ -969,9 +970,15 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 
 		const undoSidebar = () => {
 			const owner = current()
+			// Undoing one close shows that tab, as ⇧⌘T does. A batch (Clear Today, a
+			// multi-tab close) comes back in place: no one tab of it was the one in view.
+			const reopened: Array<TabId> = []
 			sidebarUndo?.undo(
 				owner,
-				() => reopen(false),
+				() => {
+					const id = reopen(false)
+					if (id !== undefined) reopened.push(id)
+				},
 				({ id, zone, index, folder, inFolder, name, pin }) => {
 					const open = tabs.get(id)
 					if (!open) return
@@ -984,6 +991,8 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 					else moveWithin(owner, [id], zone, index)
 				},
 			)
+			const [only] = reopened
+			if (reopened.length === 1 && only !== undefined && tabs.get(only)?.profile === owner) select(only)
 		}
 
 		const toggleActiveZone = (zone: TabZone) => {

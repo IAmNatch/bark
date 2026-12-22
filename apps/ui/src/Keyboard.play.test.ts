@@ -4,6 +4,7 @@ import { Locator } from "@effect/ui/testing"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
+import { USE_BOTH_ANSWER_MS } from "../../shell/src/use-both.ts"
 import { publish, withBrowserPlay } from "./test-browser-play.ts"
 
 const button = (name: string) => HtmlLocator.role("button", { name })
@@ -447,45 +448,65 @@ it("remaps, disables and resets Undo Sidebar Action in Shortcuts", () =>
 		{ desktop: { platform: "darwin" } },
 	))
 
-it("accepts only one unused Undo from the page that received the native press", () =>
+it("pairs each ⌘Z offered to the page with one answer from it, and takes a press nothing answers", () =>
 	withBrowserPlay(
 		({ memory }, browser) =>
 			Effect.gen(function* () {
 				const win = memory.commands.find((cmd) => cmd.op === "window")!
-				const a = browser.openTab("https://a.example/", true, "Today")
-				const b = browser.openTab("https://b.example/", true, "Today")
-				browser.move(a, "Pinned", 0)
-				browser.move(b, "Pinned", 0)
+				const [a, b, c, d] = ["a", "b", "c", "d"].map((name) =>
+					browser.openTab(`https://${name}.example/`, true, "Today"),
+				)
+				for (const tab of [a, b, c, d]) browser.move(tab!, "Pinned", 0)
 				const pins = () =>
 					browser
 						.state()
 						.tabs.filter((tab) => tab.zone === "Pinned")
 						.map((tab) => tab.id)
-				const unused = (tab: typeof a) =>
+				const answer = (tab: typeof a, kept: boolean) =>
 					memory.emit({
 						_tag: "Message",
-						id: browser.contentsOf(tab)!.id,
+						id: browser.contentsOf(tab!)!.id,
 						channel: Channel.link,
-						payload: { _tag: "Undo" },
+						payload: { _tag: "Undo", kept },
 					})
+				const press = () => memory.emit({ _tag: "ShortcutToPage", id: win.id, key: "⌘Z" })
 				yield* publish
-				unused(b)
+				expect(pins()).toEqual([d, c, b, a])
+				// An answer no press asked for is a page's own.
+				answer(d, false)
 				yield* publish
-				expect(pins()).toEqual([b, a])
-				memory.emit({ _tag: "ShortcutToPage", id: win.id, key: "⌘Z" })
-				yield* publish
+				expect(pins()).toEqual([d, c, b, a])
+				// The page kept it: its editor or the site undid.
+				press()
+				answer(d, true)
 				yield* TestClock.adjust(1_000)
-				unused(b)
+				expect(pins()).toEqual([d, c, b, a])
+				// Only the page the press went to answers it, once.
+				press()
+				answer(a, false)
 				yield* publish
+				expect(pins()).toEqual([d, c, b, a])
+				answer(d, false)
+				answer(d, false)
+				yield* publish
+				expect(pins()).toEqual([c, b, a])
+				yield* TestClock.adjust(1_000)
+				expect(pins()).toEqual([c, b, a])
+				// No script heard it (a page still loading): Bark's, once the answer is late.
+				press()
+				yield* TestClock.adjust(USE_BOTH_ANSWER_MS - 1)
+				expect(pins()).toEqual([c, b, a])
+				yield* TestClock.adjust(2)
 				expect(pins()).toEqual([b, a])
-				memory.emit({ _tag: "ShortcutToPage", id: win.id, key: "⌘Z" })
-				unused(a)
+				// Two quick presses the page left: two undos.
+				press()
+				press()
+				answer(d, false)
+				answer(d, false)
 				yield* publish
-				expect(pins()).toEqual([b, a])
-				unused(b)
-				unused(b)
-				yield* publish
-				expect(pins()).toEqual([a])
+				expect(pins()).toEqual([])
+				yield* TestClock.adjust(1_000)
+				expect(pins()).toEqual([])
 			}),
 		"Memory",
 		{ desktop: { platform: "darwin" } },

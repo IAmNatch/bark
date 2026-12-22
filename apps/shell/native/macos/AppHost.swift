@@ -248,6 +248,7 @@ private final class DesktopHost {
   /// other key the page leaves comes back from its engine (`afterPage`), and Bark runs it then: so ⌘F finds
   /// in Google Docs, and ⌘Z undoes on a canvas.
   func beforePage(_ event: NSEvent, window id: Int) -> Bool {
+    pageHost.settleKeyboard(event.window)
     guard let binding = binding(event) else {
       if recording.contains(id), event.keyCode == 53 || event.keyCode == 51 {
         emit("Keys", id, ["key": event.keyCode == 53 ? "⎋" : "⌫"])
