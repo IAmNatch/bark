@@ -124,6 +124,10 @@ final class SurfaceView: NSView {
   /// Long enough that a palette closed and opened again draws at once.
   private static let restAfter = 2.0
   private var link: SurfaceClock?
+  /// When the running link was started, or last gave a frame.
+  private var ticked = 0.0
+  /// Far longer than a frame at any rate a display has.
+  private static let stalledAfter = 0.5
   private var tracking: NSTrackingArea?
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { true }
@@ -179,6 +183,11 @@ final class SurfaceView: NSView {
     // worker wake here can exhaust Metal's drawables and block the main queue.
     guard !closed, window != nil, !isHidden, !fadingPalette else { return }
     guard !pending else { return }
+    // A running link that gives no frames would swallow every request from here on: start another.
+    if link?.isPaused == false, CACurrentMediaTime() - ticked > Self.stalledAfter {
+      link?.invalidate()
+      link = nil
+    }
     let resize = configuredSize != bounds.size || configuredScale != window?.backingScaleFactor
     guard
       resize || link?.isPaused != false
@@ -236,12 +245,10 @@ final class SurfaceView: NSView {
       requestFallback()
     }
   }
-  /// Whether a display link draws this surface: in a window on screen, except a headless one. A
-  /// headless window is clear, and with nothing covering it (CI's runner) its display link gave a
-  /// surface a few frames and then none: the palette never took what a reader typed. It is drawn as a
-  /// covered window is, on a timer.
+  /// Whether a display link draws this surface: in a window on screen, except a clear one
+  /// (`drivesDisplayLink`), as a headless one always is. That is drawn as a covered window is, on a timer.
   private static func displayLinked(_ window: NSWindow) -> Bool {
-    !headless && window.occlusionState.contains(.visible)
+    !headless && window.drivesDisplayLink
   }
   // On macOS 13 (and when exercising a covered window), nextDrawable can
   // block for an entire refresh. Keep one request in flight and fold any
@@ -289,7 +296,10 @@ final class SurfaceView: NSView {
         }
         display.add(to: .main, forMode: .common)
         link = display
+        ticked = CACurrentMediaTime()
       }
+      // One already running keeps its last frame's time: asking again is no sign of life.
+      if link?.isPaused != false { ticked = CACurrentMediaTime() }
       link?.isPaused = false
     }
   }
@@ -736,7 +746,9 @@ extension SurfaceView {
 @available(macOS 14.0, *)
 extension SurfaceView: CAMetalDisplayLinkDelegate {
   func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
-    guard !closed, link === self.link, !link.isPaused, !pending else { return }
+    guard !closed, link === self.link, !link.isPaused else { return }
+    ticked = CACurrentMediaTime()
+    guard !pending else { return }
     let drawable = update.drawable
     // A resize can race with a drawable already queued at the previous size.
     guard drawable.texture.width == Int(metal.drawableSize.width),

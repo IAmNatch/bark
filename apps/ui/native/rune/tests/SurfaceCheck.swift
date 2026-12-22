@@ -28,6 +28,14 @@ struct SurfaceCheck {
     precondition(!window.canDrawSurface)
     window.covered = false
     precondition(window.canDrawSurface)
+    // The stand-in is not opaque, so AppKit may call the clear window behind it visible all along. No
+    // display link is to start there: it would stall, with no occlusion change to start it again.
+    window.alphaValue = 0
+    precondition(window.canDrawSurface && !window.drivesDisplayLink)
+    window.alphaValue = 1
+    precondition(window.drivesDisplayLink)
+    window.covered = true
+    precondition(!window.drivesDisplayLink)
     restingLayer()
     restingWindow()
   }
