@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { Effect } from "effect"
-import { actionAvailable, actionOf, actionSupported } from "@bark/protocol"
-import { withBrowser } from "../engine/portable/test-browser.ts"
-import { appMenuOf, type NativeMenuItem } from "./app-menu.ts"
+import { actionAvailable, actionOf, actionSupported, APP_MENUS } from "@bark/protocol"
+import type { MenuItem } from "@bark/engine/desktop"
+import { withBrowser } from "./engine/portable/test-browser.ts"
+import { appMenuOf, type AppMenuRuns, drawnAppMenu, type NativeMenuItem } from "./app-menu.ts"
 
 /** Every item, in submenus too. */
 const everyItem = (items: ReadonlyArray<NativeMenuItem>): ReadonlyArray<NativeMenuItem> =>
@@ -16,6 +17,79 @@ const straySeparator = (items: ReadonlyArray<NativeMenuItem>): boolean =>
 				(at === 0 || at === items.length - 1 || items[at - 1]?.kind === "separator")) ||
 			(item.kind === "submenu" && straySeparator(item.items)),
 	)
+
+/** Every row a person can choose, by the menus it is under. */
+const choices = (items: ReadonlyArray<MenuItem>, under = ""): ReadonlyMap<string, () => void> =>
+	new Map(
+		items.flatMap((item) =>
+			item._tag === "Submenu"
+				? [...choices(item.items, `${under}${item.label} > `)]
+				: item._tag === "Action"
+					? [[under + item.label, item.run] as const]
+					: [],
+		),
+	)
+
+describe("The drawn app menu", () => {
+	it("has every menu under one button, the Bark menu's items among them, and runs what is chosen", () =>
+		withBrowser((browser) =>
+			Effect.sync(() => {
+				const ran: Array<string> = []
+				const runs: AppMenuRuns = {
+					action: (id) => void ran.push(id),
+					select: (target, index) => void ran.push(`${target} ${index}`),
+					minimize: () => void ran.push("minimize"),
+					zoom: () => void ran.push("zoom"),
+					quit: () => void ran.push("quit"),
+				}
+				const all = drawnAppMenu(browser.state(), null, runs)
+				expect(all.map((item) => (item._tag === "Submenu" ? item.label : item._tag))).toEqual([
+					"File",
+					"Edit",
+					"View",
+					"Profiles",
+					"Tabs",
+					"Archive",
+					"Extensions",
+					"Window",
+					"Help",
+				])
+				const rows = choices(all)
+				for (const row of [
+					"File > New Tab",
+					"File > Settings…",
+					"File > Quit Bark",
+					"Tabs > Go to Tab > Last Tab",
+					"Window > Minimize",
+				]) {
+					expect([...rows.keys()]).toContain(row)
+					rows.get(row)?.()
+				}
+				expect(ran).toEqual(["NewTab", "ShowSettings", "quit", "tab -1", "minimize"])
+				// They act where the keyboard is, which is in the menu by then.
+				for (const row of ["Edit > Cut", "Edit > Copy", "Edit > Paste", "File > Hide Bark"])
+					expect(rows.has(row)).toBe(false)
+			}),
+		))
+
+	it("opens one menu alone, with no separator left at either end or beside another", () =>
+		withBrowser((browser) =>
+			Effect.sync(() => {
+				const idle = () => {}
+				const runs = { action: idle, select: idle, minimize: idle, zoom: idle, quit: idle }
+				for (const menu of APP_MENUS) {
+					const items = drawnAppMenu(browser.state(), menu, runs)
+					expect(items.length, menu).toBeGreaterThan(0)
+					const lines = items.map((item) => item._tag === "Separator")
+					expect(lines[0] || lines.at(-1), menu).toBe(false)
+					expect(
+						lines.some((line, at) => line && lines[at - 1] === true),
+						menu,
+					).toBe(false)
+				}
+			}),
+		))
+})
 
 describe("The macOS menu bar", () => {
 	it("is Bark's menus, of the actions this host runs, with their shortcuts and whether they can run now", () =>

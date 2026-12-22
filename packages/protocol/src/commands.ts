@@ -333,6 +333,8 @@ export const ShellCommand = Schema.TaggedUnion({
 		y: Schema.optionalKey(Schema.Int),
 	},
 	OpenDownloadsFolder: {},
+	/** Empties the list but for what is still arriving. The files stay. */
+	ClearDownloads: {},
 	/** Disconnects every agent driving the browser; agent control stays on for the next one. */
 	StopAgents: {},
 	/** The "Bark updated!" card's ✕: it goes until the next update. */

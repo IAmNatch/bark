@@ -60,7 +60,7 @@ main window as a Today tab; so do ⌘O and making the window big (its green butt
 title bar). ⌘W, ⌘R, ⌘[ and ⇧⌘C act on its page, and a copied link (⇧⌘C, ⌥⇧⌘C or Copy Link) is said in the
 toolbar for a moment, in place of the title; any other shortcut brings the main window forward. Links arrive from macOS (`open-url`, while Bark is the default browser, and `open-file` for a web
 page on disk it opens with Bark, such as `open page.html`), from the command line
-(`bunx electron . https://example.com`) and from a second launch, which hands them to the running Bark. The
+(`bun run dev https://example.com`) and from a second launch, which hands them to the running Bark. The
 link that launches Bark is caught before the app is ready (`apps/shell/src/links.ts`). Windows hands a link
 over on the command line too, after `--`, so a link can never pass for one of Chromium's switches.
 
@@ -92,17 +92,14 @@ tab's is, and kept, then asked again 10 minutes on.
 to confirm. A packaged app declares both schemes in its `Info.plist`. The development executable cannot register
 itself, so Bark opens Desktop & Dock instead.
 
-Windows lets no app make itself the default browser, so there it goes another way
-(`apps/shell/src/default-browser.ts`). Bark says it is a browser in the registry, for the user alone: a
-`StartMenuInternet` entry with its `Capabilities`, the `BarkURL` ProgID its links open with, and a line in
-`RegisteredApplications`. The installer writes these (`scripts/installer.nsh`) and takes them away again
-when Bark is uninstalled; Bark writes them again before it asks, with `reg import`, so a copy from the zip,
-or one moved since, points at where it is now. Then it opens Settings ▸ Default apps at its own page
-(`ms-settings:defaultapps?registeredAppUser=Bark`), where the user picks it for web links; Settings and the
-onboarding say so before the button is pressed. Whether Bark is the default is read from the user's choice
-for https, again each time the window has the focus back. On Linux it also runs
-`xdg-settings set default-web-browser bark.desktop`, the `.desktop` file the packages install (or the one
-in `CHROME_DESKTOP`), since the desktop's web browser is what most apps open links with.
+Windows lets no app make itself the default browser, so there it goes another way. The installer
+(`apps/shell/native/desktop/bark.iss`) says Bark is a browser in the registry, for the user alone: the
+`BarkURL` ProgID its links open with, its `Capabilities`, and a line in `RegisteredApplications`. Uninstalling
+Bark takes them away again. Bark then opens Settings ▸ Default apps (`ms-settings:defaultapps`), where the
+user picks it for web links; Settings and the onboarding say so before the button is pressed. Bark is the
+default when the user's choice for both http and https is `BarkURL`. On Linux it runs
+`xdg-settings set default-web-browser bark.desktop`, the `.desktop` file the package installs. Bark looks
+again at whether it is the default each time the window has the focus back.
 
 ## The link preview and modified clicks
 

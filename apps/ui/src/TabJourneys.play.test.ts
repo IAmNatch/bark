@@ -1,8 +1,11 @@
+import { linksIn } from "@bark/protocol"
 import { HtmlLocator } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { Effect } from "effect"
+import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
 import { FOLDER_DRAG } from "./app/def.ts"
+import { PALETTE_EXIT_MS } from "./overlay-exit.ts"
 import { TAB_DRAG } from "./SplitDrop.ts"
 import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 
@@ -41,6 +44,53 @@ it("reopens the last closed tab with its history and navigates to both boundarie
 			yield* app.click(button("Reload"))
 			yield* publish
 			expect(memory.commands).toContainEqual({ op: "reload", id: page.id })
+		}),
+	))
+
+it("offers Stop Loading in the palette while the page loads, and stops it", () =>
+	withBrowserPlay(({ play, memory }, browser) =>
+		Effect.gen(function* () {
+			const id = browser.openTab("https://slow.example/", true, "Today")
+			yield* publish
+			const page = browser.contentsOf(id)!
+			const stop = HtmlLocator.role("option", { name: /Stop Loading/ })
+			const field = HtmlLocator.role("combobox", { name: "Search or enter URL" })
+			browser.runUserAction("NewTab", "Ui")
+			yield* publish
+			yield* play.type(field, "stop load")
+			yield* play.expect(stop).toBeAbsent()
+			memory.emit({ _tag: "Start", id: page.id })
+			yield* publish
+			yield* play.click(stop)
+			yield* publish
+			expect(memory.commands).toContainEqual({ op: "stop", id: page.id })
+		}),
+	))
+
+it("copies the URL without its trackers, and offers to only where there are some", () =>
+	withBrowserPlay(({ play, memory }, browser) =>
+		Effect.gen(function* () {
+			const copy = HtmlLocator.role("option", { name: /Copy Clean URL/ })
+			const typed = Effect.fnUntraced(function* () {
+				browser.runUserAction("NewTab", "Ui")
+				yield* publish
+				yield* play.type(HtmlLocator.role("combobox", { name: "Search or enter URL" }), "copy clean")
+			})
+			browser.openTab("https://news.example/story?id=7", true, "Today")
+			yield* publish
+			yield* typed()
+			yield* play.expect(copy).toBeAbsent()
+			browser.run({ _tag: "CloseOverlay" })
+			yield* TestClock.adjust(PALETTE_EXIT_MS)
+			yield* publish
+			browser.openTab("https://news.example/story?id=7&utm_source=mail&fbclid=x#top", true, "Today")
+			yield* publish
+			yield* typed()
+			yield* play.click(copy)
+			yield* publishUntil("the toast", () => browser.state().toast?.kind === "CopiedCleanUrl")
+			expect(memory.commands.flatMap((each) => (each.op === "clipboard" ? [each.value] : []))).toEqual([
+				"https://news.example/story?id=7#top",
+			])
 		}),
 	))
 
@@ -160,6 +210,31 @@ it("keeps the folders of a collapsed folder collapsed when it is removed and its
 				collapsed: true,
 			})
 			yield* app.expect(button("deep.example")).toBeAbsent()
+		}),
+	))
+
+it("copies a folder's links, in order and with its folders', which pasted at once make a folder again", () =>
+	withBrowserPlay(({ app, play, memory }, browser) =>
+		Effect.gen(function* () {
+			const links = ["https://a.example/", "https://b.example/", "https://c.example/"]
+			browser.run({ _tag: "OpenLinksInFolder", urls: links })
+			yield* publish
+			const trip = browser.state().folders[0]!.id
+			browser.run({ _tag: "RenameFolder", id: trip, name: "Trip" })
+			const tabs = browser.state().tabs.filter((tab) => tab.folder === trip)
+			// The last two go in a folder of their own inside it.
+			browser.run({ _tag: "CreateFolder", at: tabs[1]!.id, add: tabs[2]!.id })
+			// A tab that has moved on is copied as the page it is pinned to.
+			yield* browser.contentsOf(tabs[0]!.id)!.loadAndWait("https://a.example/elsewhere")
+			yield* publish
+			yield* app.fire(button("Trip"), "contextmenu", { x: 40, y: 120 })
+			yield* publish
+			yield* play.click(HtmlLocator.role("menuitem", { name: "Copy Links" }))
+			yield* publish
+			const copied = memory.commands.flatMap((cmd) => (cmd.op === "clipboard" ? [cmd.value] : []))
+			expect(copied).toEqual([links.join("\n")])
+			expect(linksIn(links.join("\n"))).toEqual(links)
+			yield* publishUntil("the toast", () => browser.state().toast?.kind === "CopiedLinks")
 		}),
 	))
 

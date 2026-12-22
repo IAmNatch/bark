@@ -51,7 +51,7 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
 
 - **MCP tools** answer in short text, not JSON with a schema: a page's status is one line
   (`"Title" — url (tab 4) · navigated`), a request that returns nothing says `ok`, `state` lists only the
-  tabs, their groups and who is connected, and a failure reads `StaleRef: …`. Each tool carries MCP's
+  tabs, their groups, the profiles and who is connected, and a failure reads `StaleRef: …`. Each tool carries MCP's
   read-only, destructive, idempotent and open-world hints, from `COMMANDS`; closing tabs or groups,
   clearing site data and uninstalling extensions are the destructive ones.
 - **Your own tabs**: an agent should open its tabs with `tab_open` (`background: true`) and pass their ids.
@@ -59,6 +59,11 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
   the user is looking at; once that tab is gone, a read falls back to the active tab and anything else
   fails. The CLI acts on `--tab`, else the tab it last opened or acted on in that profile (kept in
   `cli-last-tab`), else the active tab.
+- **Another profile's sign-ins**: `tab_open` with `profile` (`bark open --in Work`) opens the tab in that
+  profile, by its name or its id from `state`, instead of the one on screen. With `background` it stays
+  behind, and the user keeps the profile they are in; without it, Bark switches to that profile. `state`
+  lists the tabs of the profile on screen, so keep the id `tab_open` gives. The Private profile cannot be
+  named, and `--profile` is something else: the directory of the Bark to drive.
 - **Devices**: `screenshot_devices` (`bark screenshots`) pictures a page on several devices at once:
   `mobile`, `mobile-small`, `mobile-landscape`, `tablet`, `tablet-landscape`, `laptop`, `desktop`,
   `desktop-wide` (also `iphone`, `ipad`, `macbook`), or sizes of your own. Each renders in a hidden

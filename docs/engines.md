@@ -270,11 +270,19 @@ key handlers and Metal layer. The [panel recipes](../apps/ui/src/rune/Panels.ts)
 from Rune's hit rectangles. WebKit draws website content including the live page inside a Little Arc
 or Peek window. Two seconds after a surface last showed anything (a palette that closed, a hidden view),
 its layer [gives back its drawables](../apps/ui/native/rune/Frames.swift), each the size of the window, but
-for the one it last showed, and takes them again with its next frame.
+for the one it last showed, and takes them again with its next frame. The window's own layer does the same
+two seconds after the window last drew (`WindowRest`), while it goes on showing its last frame.
 
 Nothing in a window at rest should draw: every frame is one of the whole window, for Bark and for
 WindowServer. The open Favorite's [ring](../apps/ui/native/rune/src/metal.rs) turns twice as the Favorite
-opens and then rests. Start Bark with `BARK_RUNE_FPS=1` to print how many frames the window and each
+opens and then rests. An agent's [orb](../apps/ui/native/rune/Orb.swift) moves for as long as the agent holds
+its tab, so its motion is no frame of Rune's: a Metal shader draws one six-second round of it, once for each
+accent and size, as the frames of one small image, and Core Animation plays them at 30 a second in a layer of
+its own. The layer is over Rune's and under the pages and panels, where Rune last drew the orb and cut to its
+list ([orb.rs](../apps/ui/native/rune/src/orb.rs)). With Reduce Motion it shows the first frame. A part that
+breathes for long (`breathe`: a download's arrow) is stepped at 10 to 30 frames a second, the fewest that
+look smooth ([dress.rs](../apps/ui/native/rune/src/dress.rs)). Start Bark with `BARK_RUNE_FPS=1` to print how
+many frames the window and each
 surface drew in every second.
 
 [Native toasts](../apps/ui/native/rune/Toast.swift) sit above the page, pass clicks
@@ -341,7 +349,7 @@ where it goes, so a file the person has yet to be asked about writes nothing. It
 itself (Retry) goes to the address out of sight in the profile's store, as a tab would, so the site
 gets its cookies. The macOS desktop handles file dragging and Dock progress.
 
-Bark builds window shortcuts and the [macOS menu bar](../apps/shell/src/macos/app-menu.ts)
+Bark builds window shortcuts and the [macOS menu bar](../apps/shell/src/app-menu.ts)
 from the [action registry](../packages/protocol/src/actions.ts). The [native menu](../apps/shell/native/macos/Menu.swift)
 sends choices to Bark, which handles them for the focused window.
 AppKit matches only the keys registered for that window.

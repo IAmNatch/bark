@@ -654,6 +654,11 @@ pub(crate) fn page_command(envelope: &Envelope, browser: &Browser) {
                 }
             }
         }
+        Command::Stop => {
+            // A reload waiting on its site's blocking rules is stopped too.
+            with(|state| state.pages.get_mut(&id).map(|page| page.blocking_reload = None));
+            browser.stop_load()
+        }
         Command::Focus => {
             if let Some(host) = host {
                 host.set_focus(1)

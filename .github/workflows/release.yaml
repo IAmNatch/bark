@@ -97,7 +97,7 @@ jobs:
                     [[ $tagged == "$VERSION $BETA" ]] || { echo "$TAG has a different version or channel"; exit 1; }
                     echo "tagged=true" >> "$GITHUB_OUTPUT"
                   fi
-            # The release commit only bumps apps/shell/package.json, so the commit under it is the code that
+            # The release commit only bumps Bark's version, so the commit under it is the code that
             # ships. When the Rune workflow's Smoke step passed on it (on the same macOS image, with the same
             # CEF), the macOS job packs without smoking it again; otherwise (a beta from a branch, or Rune not
             # done or failed) it runs the smoke itself, as before.
@@ -153,6 +153,9 @@ jobs:
               run: |
                   sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" apps/shell/package.json
                   sed -i "s/\"beta\": [a-z]*/\"beta\": $BETA/" apps/shell/package.json
+                  # The lockfile names each workspace's version too: left behind, it changes in every checkout that
+                  # runs `bun install`.
+                  sed -i "/\"name\": \"@bark\/shell\"/{n;s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/;}" bun.lock
                   git config user.name "github-actions[bot]"
                   git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
                   git commit -q -am "Release $VERSION"

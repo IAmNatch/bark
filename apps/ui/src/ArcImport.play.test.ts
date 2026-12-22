@@ -1,8 +1,17 @@
 import { HtmlLocator } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { Effect } from "effect"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { expect, it } from "vitest"
-import { ARC_SPLITS, ARC_TODAY, arcFrom } from "../../shell/src/engine/trial/arc-fixture.ts"
+import {
+	ARC_PROFILES,
+	ARC_SPLITS,
+	ARC_TODAY,
+	arcFrom,
+	writeArcCookies,
+} from "../../shell/src/engine/trial/arc-fixture.ts"
 import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 
 it("preserves the orientation and sizes of Arc's pinned splits, and its file and extension pages", () =>
@@ -209,3 +218,39 @@ it("brings nothing twice when imported again, nor a Today tab cleared into the A
 		"Memory",
 		{ services: { arc: arcFrom(ARC_TODAY.sidebar, ARC_TODAY.archive) } },
 	))
+
+it("signs each space in with the cookies of its own Arc profile, never another space's", async () => {
+	const arcDir = mkdtempSync(join(tmpdir(), "bark-arc-profiles-"))
+	writeArcCookies(arcDir, "Default", { "mail.example": "me" })
+	writeArcCookies(arcDir, "Profile 5", { "mail.example": "work" })
+	try {
+		await withBrowserPlay(
+			({ play, memory }, browser) =>
+				Effect.gen(function* () {
+					browser.runUserAction("ImportFromArc", "Ui")
+					yield* publishUntil("Arc's library", () => browser.state().arcImport?._tag === "Ready")
+					yield* play.click(HtmlLocator.role("button", { name: /^Import 2 Tabs & Sign-ins/ }))
+					yield* publishUntil("the import", () => browser.state().arcImport?._tag === "Done")
+					expect(browser.state().arcImport).toMatchObject({ cookies: 2, profiles: 1, problems: [] })
+					// Home goes to the profile on screen, and Work to a new one.
+					const signIns = browser
+						.state()
+						.profiles.filter((profile) => !profile.private)
+						.map(({ id, name }) => [
+							name,
+							[...memory.jars].flatMap(([jar, cookies]) =>
+								jar === id ? cookies.map(({ value }) => value) : [],
+							),
+						])
+					expect(signIns).toEqual([
+						[expect.any(String), ["me"]],
+						["Work", ["work"]],
+					])
+				}),
+			"Memory",
+			{ services: { arc: arcFrom(ARC_PROFILES, undefined, arcDir) } },
+		)
+	} finally {
+		rmSync(arcDir, { recursive: true })
+	}
+})

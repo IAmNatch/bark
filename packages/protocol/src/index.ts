@@ -13,6 +13,7 @@ export * from "./commands.ts"
 export { BlockingSubscription, ContentBlocking, SiteBlocking } from "./content-blocking.ts"
 
 export {
+	cleanUrl,
 	DEFAULT_SEARCH_ENGINE,
 	isSearchTemplate,
 	linksIn,

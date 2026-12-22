@@ -3,6 +3,7 @@
  * from these and the command palette lists them, so the two cannot drift. The shell runs one by its id.
  */
 import { Match, Schema } from "effect"
+import { cleanUrl } from "./address.ts"
 import type { BrowserState, Tab } from "./index.ts"
 import { offersUnified, hasOverlay, type HostFeature, supports } from "./state.ts"
 import { updateBusy, UpdateStatus } from "./updates.ts"
@@ -29,6 +30,7 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "DuplicateTab", title: "Duplicate Tab", shortcut: null },
 	{ id: "CopyUrl", title: "Copy URL", shortcut: "⇧⌘C" },
 	{ id: "CopyMarkdownUrl", title: "Copy URL as Markdown", shortcut: "⌥⇧⌘C" },
+	{ id: "CopyCleanUrl", title: "Copy Clean URL", shortcut: null },
 	{ id: "OpenInOtherEngine", title: "Open in Other Browser Engine", shortcut: null },
 	{ id: "ToggleSiteEngine", title: "Change Site Engine", shortcut: null },
 	{ id: "OpenInTab", title: "Open in Tab", shortcut: "⌘O" },
@@ -37,6 +39,7 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "ReloadWithoutCache", title: "Reload Without Cache", shortcut: "⇧⌘R" },
 	{ id: "ClearCache", title: "Clear Cache", shortcut: null },
 	{ id: "ClearCacheAndReload", title: "Clear Cache and Hard Reload", shortcut: "⌥⇧⌘R" },
+	{ id: "StopLoading", title: "Stop Loading", shortcut: "⌘." },
 	{ id: "GoBack", title: "Back", shortcut: "⌘[" },
 	{ id: "GoForward", title: "Forward", shortcut: "⌘]" },
 	{ id: "ZoomIn", title: "Zoom In", shortcut: "⌘+" },
@@ -76,6 +79,7 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "ClearBrowsingData", title: "Clear Browsing Data…", shortcut: "⇧⌘⌫" },
 	{ id: "ToggleFullScreen", title: "Toggle Full Screen", shortcut: "⌃⌘F" },
 	{ id: "PictureInPicture", title: "Picture in Picture", shortcut: "⌥⌘P" },
+	{ id: "ToggleMute", title: "Mute or Unmute Tab", shortcut: null },
 	{ id: "PauseAllMedia", title: "Pause All Media", shortcut: null },
 	{ id: "OpenDevTools", title: "Developer Tools", shortcut: "⌥⌘I" },
 	{ id: "OpenUiDevTools", title: "Browser UI Developer Tools", shortcut: "⌥⇧⌘I" },
@@ -199,6 +203,7 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 				"Print",
 				"TakeScreenshot",
 				"PictureInPicture",
+				"ToggleMute",
 				"OpenDevTools",
 				"FindInPage",
 				"FindNext",
@@ -271,6 +276,13 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 		.pipe(
 			// A Little Arc's own, which it answers before this is asked.
 			Match.when("OpenLittleArcIn", () => false),
+			// Peek's page, which these act on while it is shown.
+			Match.when("StopLoading", () => (state.peek ?? tab)?.loading === true),
+			// Only where Copy URL would copy more.
+			Match.when("CopyCleanUrl", () => {
+				const url = (state.peek ?? tab)?.url
+				return url !== undefined && cleanUrl(url) !== url
+			}),
 			// Nothing installed while the Private profile is open would stay.
 			Match.when("AddExtension", () => !inPrivate),
 			Match.when(
@@ -313,6 +325,10 @@ export const actionTitle = Match.fn((action: Action, _state: BrowserState) => ac
 	),
 	Match.when("ToggleFavorite", (_id, _action, state) =>
 		activeTabOf(state)?.zone === "Favorite" ? "Remove from Favorites" : "Add to Favorites",
+	),
+	// Peek's page is the one muted while it is shown, and nothing here says whether it is.
+	Match.when("ToggleMute", (_id, action, state) =>
+		state.peek !== null ? action.title : activeTabOf(state)?.muted === true ? "Unmute Tab" : "Mute Tab",
 	),
 	Match.when("SwitchAddressBar", (_id, _action, state) =>
 		Match.value(nextAddressBar(state.addressBar, offersUnified(state.windowButtons))).pipe(

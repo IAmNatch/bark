@@ -223,6 +223,7 @@ const recipes = new Map<string, ShellStyle>(
 			windowDrag: true,
 		},
 		"unified-start": { ...strip, expand: true },
+		"app-menus": strip,
 		"unified-center": { layout: "row", width: 440 },
 		"unified-end": { ...strip, gap: 4, expand: true, justify: "end" },
 		// As wide as each other, so the site's name is in the pill's middle.
@@ -772,8 +773,9 @@ const DRESSES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	dress(".extension-action > img", { width: "16", height: "16" }),
 	// `anchor`: its click says where it is, so the extension's popup hangs from it (`HtmlCommand.measure`
 	// has nothing else to read, and an unmeasured button would put the popup in the window's corner).
-	// The narrow sidebar's "…" opens its menu where it is, so its click says where that is.
-	dress(".extension-action, .navigation-more", { anchor: "1" }),
+	// The narrow sidebar's "…" and the app menu's button open their menu where they are, so their click says
+	// where that is.
+	dress(".extension-action, .navigation-more, .all-menus", { anchor: "1" }),
 	dress(".extension-badge", ({ el }, a) =>
 		Object.assign(a, EXTENSION_BADGE, { fill: el.attrs.get("data-color") || EXTENSION_BADGE_FILL }),
 	),

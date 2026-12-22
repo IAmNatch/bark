@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+	cleanUrl,
 	DEFAULT_SEARCH_ENGINE,
 	isSearchTemplate,
 	resolveInput,
@@ -20,6 +21,9 @@ describe("resolveInput", () => {
 		["news.ycombinator.com/item?id=1", "https://news.ycombinator.com/item?id=1"],
 		["localhost:5173", "http://localhost:5173"],
 		["192.168.1.10:8080/x", "http://192.168.1.10:8080/x"],
+		["localhost:3000?debug", "http://localhost:3000?debug"],
+		["localhost:5173#/route", "http://localhost:5173#/route"],
+		["example.com?token=abc", "https://example.com?token=abc"],
 		["chrome-extension://abc/popup.html", "chrome-extension://abc/popup.html"],
 		["about:blank", "about:blank"],
 		["  example.com  ", "https://example.com"],
@@ -28,6 +32,22 @@ describe("resolveInput", () => {
 		["data:text/plain;charset=utf-8,hi", "data:text/plain;charset=utf-8,hi"],
 		["data:application/pdf;base64,JVBERi0=", "data:application/pdf;base64,JVBERi0="],
 		["münchen.de", "https://münchen.de"],
+		["nodejs.org", "https://nodejs.org"],
+		["main.rs", "https://main.rs"],
+		["https://node.js/", "https://node.js/"],
+		["1.1.1.1", "http://1.1.1.1"],
+		// Names no certificate can be had for, which a home server or a dev server answers over http.
+		["homeassistant.local:8123", "http://homeassistant.local:8123"],
+		["app.localhost:3000/a", "http://app.localhost:3000/a"],
+		["shop.test", "http://shop.test"],
+		["192.168.0.1.nip.io:3000", "http://192.168.0.1.nip.io:3000"],
+		["router.home.arpa", "http://router.home.arpa"],
+		["localhost.example.com", "https://localhost.example.com"],
+		["local.example.com", "https://local.example.com"],
+		["[::1]:3000/x", "http://[::1]:3000/x"],
+		["[fe80::1]", "http://[fe80::1]"],
+		["macbook:3000", "http://macbook:3000"],
+		["my-host:8080/x", "http://my-host:8080/x"],
 		["例え.jp/パス", "https://例え.jp/パス"],
 		["file:///etc/hosts", "file:///etc/hosts"],
 	])("opens %s as %s", (input, url) => {
@@ -41,6 +61,25 @@ describe("resolveInput", () => {
 		["https://"],
 		["http://"],
 		["https:///path"],
+		// A name or a number with a dot, whose end is no domain's.
+		["node.js"],
+		["Next.js"],
+		["package.json"],
+		["index.ts:42"],
+		["3.14"],
+		["v1.2"],
+		// What reads as an address and is none.
+		["999.1.1.1"],
+		["localhost:99999"],
+		["10:30"],
+		["ratio:5"],
+		["John3:16"],
+		["error:404"],
+		["tel:5550100"],
+		["http:8080"],
+		["192.168.1"],
+		["[draft]"],
+		["[1:2]"],
 	])("searches for %s", (input) => {
 		expect(resolveInput(input, google)).toBe(googled(input))
 	})
@@ -76,6 +115,30 @@ describe("resolveInput", () => {
 		expect(resolveInput("effect ui", SearchEngine.cases.DuckDuckGo.make({}))).toBe(
 			"https://duckduckgo.com/?q=effect%20ui",
 		)
+	})
+})
+
+describe("cleanUrl", () => {
+	it("drops what tracks who follows the link, and keeps the rest as written", () => {
+		const page = "https://shop.example/a%20b"
+		expect(cleanUrl(page + "?utm_source=news&utm_medium=email")).toBe(page)
+		expect(cleanUrl(page + "?id=7&fbclid=x&q=a+b%26c&UTM_Campaign=y#part")).toBe(
+			page + "?id=7&q=a+b%26c#part",
+		)
+		expect(cleanUrl(page + "?gclid=x&")).toBe(page)
+		expect(cleanUrl(page + "?gclid=x&&id=1")).toBe(page + "?id=1")
+		expect(cleanUrl(page + "?gclid=x#/route?utm_source=kept")).toBe(page + "#/route?utm_source=kept")
+	})
+
+	it("leaves a link that tracks nothing exactly as it is", () => {
+		for (const url of [
+			"https://shop.example/",
+			"https://shop.example/?",
+			"https://shop.example/?a&&b=1#x",
+			"https://shop.example/?ref=utm_source&my_utm_source=1",
+			"about:blank",
+		])
+			expect(cleanUrl(url)).toBe(url)
 	})
 })
 

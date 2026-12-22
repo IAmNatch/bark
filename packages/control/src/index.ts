@@ -228,6 +228,10 @@ export const ControlRpcs = RpcGroup.make(
 			background: optional(Schema.Boolean, "Open without switching the user to it"),
 			zone: optional(TabZone, "Sidebar section, default Today"),
 			group: optional(GroupId, "Put the tab in this group, an id from group_create"),
+			profile: optional(
+				Schema.String,
+				"Open it in this profile, with its sign-ins: a name or id from state, default the one on screen",
+			),
 		},
 		PageStatus,
 	),
