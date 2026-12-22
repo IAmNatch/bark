@@ -230,6 +230,14 @@ const features = [
 	...(ship ? [] : ["offscreen"]),
 	...(settingsPlayer ? ["settings-player"] : []),
 ]
+// cef-dll-sys builds CEF's C++ wrapper with CMake's Ninja generator. Without either, Cargo stops deep in its
+// output with a CMake error that names neither.
+const missingTools = chromium ? ["cmake", "ninja"].filter((tool) => Bun.which(tool) === null) : []
+if (missingTools.length > 0)
+	throw new Error(
+		`Building Chromium's C++ wrapper needs ${missingTools.join(" and ")} on the PATH` +
+			(mac ? ` (brew install ${missingTools.join(" ")})` : ""),
+	)
 run([
 	"cargo",
 	"build",

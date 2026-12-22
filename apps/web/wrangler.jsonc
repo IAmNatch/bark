@@ -8,7 +8,8 @@
 	"compatibility_date": "2026-12-03",
 	"assets": {
 		"directory": "./dist",
-		"not_found_handling": "none",
+		// An address with nothing at it gets `404.html` (`src/NotFound.ts`) with a 404, not an empty body.
+		"not_found_handling": "404-page",
 	},
 	// The domain, and its www, which serves the same page (the page names the bare domain as canonical).
 	"routes": [

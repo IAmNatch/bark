@@ -124,7 +124,8 @@ const KEYWORDS = new Map<ActionId, ReadonlyArray<string>>([
 	["TogglePin", ["pin", "unpin"]],
 	["ToggleFavorite", ["bookmark", "star", "favorite"]],
 	["ClearToday", ["close all", "archive tabs"]],
-	["ShowArchive", ["closed tabs"]],
+	// It holds how long Today tabs wait for it, Never among them.
+	["ShowArchive", ["closed tabs", "auto archive", "auto-archive", "tabs disappear", "keep tabs"]],
 	["ShowHistory", ["history", "visits", "browsing history"]],
 	["NewProfile", ["new space", "workspace"]],
 	["NextProfile", ["switch space", "switch profile"]],
