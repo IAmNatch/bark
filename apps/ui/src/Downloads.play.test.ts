@@ -61,6 +61,29 @@ it("says so when the file of a finished download is no longer there", () =>
 		}),
 	))
 
+it("says how long the rest takes once its pace is known, and stops saying so once it is whole", () =>
+	withBrowserPlay(({ app, play, memory }, browser) =>
+		Effect.gen(function* () {
+			const { profile } = browser.session()
+			const id = memory.downloads.start({ profile, url, content: "x".repeat(100_000) })
+			yield* app.click(button("Downloads"))
+			memory.downloads.arrive(id, 1000)
+			yield* publish
+			yield* play.expect(Locator.text("1.0 KB of 100 KB")).toExist()
+			for (let second = 0; second < 3; second++) {
+				yield* TestClock.adjust("1 second")
+				memory.downloads.arrive(id, 1000)
+				yield* publish
+			}
+			// 96 KB more, at a kilobyte a second.
+			yield* play.expect(Locator.text("2 min left · 100 KB")).toExist()
+			memory.downloads.arrive(id)
+			yield* publishUntil("the file to land", () => browser.state().downloads[0]?.state === "Completed")
+			expect(browser.state().downloads[0]).not.toHaveProperty("secondsLeft")
+			yield* play.expect(Locator.text("left")).toBeAbsent()
+		}),
+	))
+
 it("expands the five most recent downloads to reveal older files", () =>
 	withBrowserPlay(({ app, play, memory }, browser) =>
 		Effect.gen(function* () {

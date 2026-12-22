@@ -1863,6 +1863,28 @@ describe("A portable host's downloads", () => {
 		)
 	})
 
+	it("say how long they still take until nothing more of them arrives", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const id = memory.downloads.start({
+						profile: browser.session().profile,
+						url,
+						content: "x".repeat(100),
+					})
+					yield* TestClock.adjust("1 second")
+					for (const _ of [1, 2, 3, 4]) {
+						memory.downloads.arrive(id, 10)
+						yield* TestClock.adjust("1 second")
+					}
+					expect(browser.state().downloads[0]?.secondsLeft).toBe(6)
+					yield* TestClock.adjust("20 seconds")
+					expect(browser.state().downloads[0]?.receivedBytes).toBe(40)
+					expect(browser.state().downloads[0]?.secondsLeft).toBeUndefined()
+				}),
+			{ runtime: memoryBrowser().pipe(Layer.provideMerge(TestClock.layer())) },
+		))
+
 	it("stop and lose their file when cancelled from the bucket", () =>
 		withBrowser((browser, memory, _engine, root) =>
 			Effect.gen(function* () {
