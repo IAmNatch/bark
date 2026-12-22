@@ -526,7 +526,10 @@ export const runeHost = (
 			if (!dirty.delete(node) || parked(node)) return
 			if (
 				surface &&
-				(node.has(NativeClass.obPart) || node.has(NativeClass.obDots) || node.has("ob-tick"))
+				(node.has(NativeClass.obPart) ||
+					node.has(NativeClass.obDots) ||
+					node.has("ob-tick") ||
+					node.has("ob-part-swatch"))
 			)
 				node.children.forEach((c) => dirty.add(c))
 			// What is in a card is drawn by whether the card is ticked, which no class says.
