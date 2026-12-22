@@ -489,6 +489,8 @@ export const serveControl = Effect.gen(function* () {
 						: yield* Effect.fromResult(browser.agentProfile(profile)).pipe(
 								Effect.mapError((why) => fail("NotAvailable", why)),
 							)
+				if (group !== undefined && owner !== undefined && !browser.groupTakes(group, owner))
+					return yield* fail("NotAvailable", `Group ${group} is in another profile than ${profile}`)
 				const tab = browser.openTab("about:blank", background !== true, zone ?? "Today", owner)
 				if (group !== undefined) browser.addToGroup(group, [tab])
 				// A tab that could not be made the agent's is not left behind empty.

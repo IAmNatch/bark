@@ -538,6 +538,11 @@ const makeAgentAccess = Effect.fn("Browser.makeAgentAccess")(function* () {
 			const group = groups.all().find((each) => each.id === id)
 			return group !== undefined && !group.tabs.some((tab) => tabs.get(tab)?.profile.private === true)
 		},
+		/** Whether a tab of `profile` can join the group: it is empty, or its tabs are that profile's. */
+		groupTakes: (id: GroupId, profile: (typeof profiles)[number]) =>
+			(groups.all().find((each) => each.id === id)?.tabs ?? []).every(
+				(tab) => tabs.get(tab)?.profile === profile,
+			),
 		sessionOf: (id: TabId | undefined) => {
 			const owner = (id === undefined ? undefined : tabs.get(id)?.profile) ?? current()
 			return (owner.private ? publicProfile() : owner).session

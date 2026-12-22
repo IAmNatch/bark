@@ -664,6 +664,14 @@ describe("Browser on the portable host", () => {
 				expect(browser.state().activeProfileId).toBe(shown)
 				expect(browser.state().tabs.map((each) => each.id)).not.toContain(tab)
 
+				// A group is one profile's: another's tab has to be refused, as it would be left out of it.
+				const here = Result.getOrThrow(browser.agentProfile(shown))
+				const group = browser.createGroup("Research", "Purple", [])
+				expect(browser.groupTakes(group, here)).toBe(true)
+				browser.addToGroup(group, [tab])
+				expect(browser.groupTakes(group, owner)).toBe(true)
+				expect(browser.groupTakes(group, here)).toBe(false)
+
 				// Opened to be seen, it brings its profile with it.
 				const seen = browser.openTab("https://work.example/seen", true, "Today", owner)
 				expect(browser.state()).toMatchObject({ activeProfileId: home, activeTabId: seen })
