@@ -48,8 +48,10 @@ is touched; the footer links it, the changelog (the releases) and support (the r
 `public/` also has `robots.txt` and the PNG icons for what does not take `favicon.svg`,
 drawn from `assets/brand` by `scripts/icons.sh`.
 
-It is served from Cloudflare at [barkbrowser.com](https://barkbrowser.com/), as static assets with no
-Worker code in front (`apps/web/wrangler.jsonc`). `bun run deploy` in `apps/web` builds it and publishes
+It is served from Cloudflare at [barkbrowser.com](https://barkbrowser.com/), as static assets
+(`apps/web/wrangler.jsonc`). A small Worker (`apps/web/worker/index.ts`) stands in front of the Wasm alone.
+It sends the copy the build compressed as far as Brotli goes, a fifth smaller than what Cloudflare makes of
+it on the way out. Its calls count towards the account's limit, which files' do not. `bun run deploy` in `apps/web` builds it and publishes
 it, with Wrangler signed in to the account the domain is in (`wrangler login`, or `CLOUDFLARE_API_TOKEN`
 and `CLOUDFLARE_ACCOUNT_ID`). `public/_headers` sets how long the built files and the pictures are kept,
 and `public/og.jpg` is the hero at 1200 by 630, the picture a link to the page is shared with.

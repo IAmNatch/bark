@@ -1,13 +1,17 @@
 {
-	// The landing page on Cloudflare: `dist`, as `bun run build` leaves it, served as static assets with no
-	// Worker code in front. `bun run deploy` builds and publishes it.
+	// The landing page on Cloudflare: `dist`, as `bun run build` leaves it, served as static assets.
+	// `bun run deploy` builds and publishes it.
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "bark-web",
+	"main": "worker/index.ts",
 	// The account barkbrowser.com is in, so a login that reaches several publishes to this one.
 	"account_id": "189f0e30f67d42ffb26513efbc104cf1",
 	"compatibility_date": "2026-12-03",
 	"assets": {
 		"directory": "./dist",
+		"binding": "ASSETS",
+		// Files are free to serve and calls to the Worker are counted, so it is given only the one it is for.
+		"run_worker_first": ["/rune/*.wasm"],
 		// An address with nothing at it gets `404.html` (`src/NotFound.ts`) with a 404, not an empty body.
 		"not_found_handling": "404-page",
 	},
@@ -16,4 +20,7 @@
 		{ "pattern": "barkbrowser.com", "custom_domain": true },
 		{ "pattern": "www.barkbrowser.com", "custom_domain": true },
 	],
+	// No request logs, as for the events proxy: they would keep each visitor's address.
+	"observability": { "enabled": false },
+	"workers_dev": false,
 }

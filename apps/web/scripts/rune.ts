@@ -2,6 +2,7 @@
 import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
+import { brotliCompressSync, constants } from "node:zlib"
 import { $ } from "bun"
 
 const root = resolve(import.meta.dir, "../../ui/native/rune")
@@ -72,6 +73,18 @@ const versioned = join(out, hash)
 mkdirSync(versioned, { recursive: true })
 await Bun.write(join(versioned, "bark.js"), code)
 copyFileSync(join(bound, "bark_bg.wasm"), join(versioned, "bark_bg.wasm"))
+// What the site's Worker sends (`worker/index.ts`). The dev server has no use for it.
+if (!process.argv.includes("--dev")) {
+	const plain = readFileSync(join(bound, "bark_bg.wasm"))
+	const packed = brotliCompressSync(plain, {
+		params: {
+			[constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY,
+			[constants.BROTLI_PARAM_LGWIN]: constants.BROTLI_MAX_WINDOW_BITS,
+			[constants.BROTLI_PARAM_SIZE_HINT]: plain.length,
+		},
+	})
+	await Bun.write(join(versioned, "bark_bg.wasm.br"), packed)
+}
 for (const weight of ["Regular", "Medium", "SemiBold"]) {
 	const face = `Inter-${weight}.ttf`
 	copyFileSync(join(dirname(rune.manifest_path), "assets/web", face), join(versioned, face))
