@@ -28,5 +28,25 @@ struct SurfaceCheck {
     precondition(!window.canDrawSurface)
     window.covered = false
     precondition(window.canDrawSurface)
+    restingLayer()
+  }
+
+  /// A surface with nothing to show gives its window-sized drawables back, and gets their size again
+  /// before it draws: Rune sizes a layer only when the window's own size changes.
+  @MainActor static func restingLayer() {
+    let layer = SurfaceLayer()
+    let full = CGSize(width: 3456, height: 2168)
+    layer.drawableSize = full
+    layer.rest()
+    precondition(layer.resting && layer.drawableSize == CGSize(width: 1, height: 1))
+    // Asked twice, it still remembers the size it drew at.
+    layer.rest()
+    layer.wake()
+    precondition(!layer.resting && layer.drawableSize == full)
+    // Awake, a size Rune gave it stays.
+    let resized = CGSize(width: 800, height: 600)
+    layer.drawableSize = resized
+    layer.wake()
+    precondition(layer.drawableSize == resized)
   }
 }

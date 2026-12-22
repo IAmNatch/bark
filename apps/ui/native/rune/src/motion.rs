@@ -488,6 +488,12 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
     }
     #[cfg(feature = "settings-player")]
     tree.settings.get_mut().poll(now, tx);
+    // A ring that has turned its rounds is drawn at rest. No wake is asked for that: a turning ring
+    // draws frames of its own, and one that draws none has nothing to stop.
+    let ringing = tree.rings.len();
+    tree.rings
+        .retain(|_, began| now - *began.get_or_insert(now) < super::metal::SHOW);
+    let rested = tree.rings.len() < ringing;
     let turns = due > 0 || ended;
     tree.sliding = tree.moving == Some(Pace::Slides);
     match tree.moving.take() {
@@ -529,7 +535,7 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
             tx.color_motion(Spring::NONE)
         }
         None if keyed => tx.instant(),
-        None => return revealed,
+        None => return revealed || rested,
     }
     // What is left was drawn anew this frame, turned back: it goes round on the next.
     tree.turned = tree.turning.len();

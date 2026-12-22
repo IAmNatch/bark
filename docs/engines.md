@@ -268,7 +268,15 @@ The [AppKit adapter](../apps/shell/native/macos/AppHost.swift) stacks website vi
 detached command gets a [document](../apps/ui/src/rune/Document.ts) with its own Effect UI subscriptions,
 key handlers and Metal layer. The [panel recipes](../apps/ui/src/rune/Panels.ts) position popovers
 from Rune's hit rectangles. WebKit draws website content including the live page inside a Little Arc
-or Peek window.
+or Peek window. Two seconds after a surface last showed anything (a palette that closed, a hidden view),
+its layer [gives back its drawables](../apps/ui/native/rune/Frames.swift), each the size of the window, but
+for the one it last showed, and takes them again with its next frame.
+
+Nothing in a window at rest should draw: every frame is one of the whole window, for Bark and for
+WindowServer. The open Favorite's [ring](../apps/ui/native/rune/src/metal.rs) turns twice as the Favorite
+opens and then rests. Start Bark with `BARK_RUNE_FPS=1` to print how many frames the window and each
+surface drew in every second.
+
 [Native toasts](../apps/ui/native/rune/Toast.swift) sit above the page, pass clicks
 through, announce their text to assistive technology and respect Reduce Motion.
 On macOS 26 and later, toasts, the zoom readout and [link previews](../apps/ui/native/rune/LinkPreview.swift)

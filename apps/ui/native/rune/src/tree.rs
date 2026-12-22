@@ -122,6 +122,9 @@ pub(crate) struct Tree {
     pub(crate) bobs: Vec<Id>,
     // `bob` parts playing their once, and when it is over.
     pub(crate) bobbing: HashMap<Id, f64>,
+    // `metal` rings that turn, and when each began: `None` until the next frame starts it. One that
+    // has turned its rounds leaves, and is drawn at rest (`metal.rs`).
+    pub(crate) rings: HashMap<Id, Option<f64>>,
     // Where the keyboard is, and the row or hidden part drawn open for it.
     pub(crate) keyed: pseudo::Keyed,
     // What a part draws over the whole window while it is open: a select's menu.
@@ -174,6 +177,7 @@ impl Tree {
             self.echoes.remove(&id);
             self.lengths.remove(&id);
             self.anchors.remove(&id);
+            self.rings.remove(&id);
             // A dropped row is no longer the open one: if it comes back, it is a new one to show.
             if self.follow == Some(id) {
                 self.follow = None;
@@ -310,6 +314,15 @@ impl Tree {
                     );
                 }
                 images::forget(&mut item);
+            }
+            if !item.attrs.contains_key("metal") {
+                self.rings.remove(&item.id);
+            } else if self
+                .nodes
+                .get(&item.id)
+                .is_none_or(|was| !was.attrs.contains_key("metal"))
+            {
+                self.rings.insert(item.id, None);
             }
             if item.attrs.get("tabindex").is_some_and(|order| order == "0")
                 && self
