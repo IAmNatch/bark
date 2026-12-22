@@ -250,20 +250,20 @@ public func presentGlass(
   CATransaction.commit()
 }
 
-/// An agent's orb, after each frame that drew the window (`orb.rs`); an empty box when it has gone.
+/// An agent's orb, after each frame that drew the window (`orb.rs`): its ball and what it is cut to, each
+/// as x, y, width and height. An empty ball when it has gone.
 @_cdecl("bark_orb")
 public func presentOrb(
-  _ key: UInt64, _ x: Float, _ y: Float, _ width: Float, _ height: Float, _ cutX: Float, _ cutY: Float,
-  _ cutWidth: Float, _ cutHeight: Float, _ alpha: Float, _ size: Float, _ accent: UInt32, _ light: Bool
+  _ key: UInt64, _ ball: UnsafePointer<Float>, _ cut: UnsafePointer<Float>, _ alpha: Float, _ size: Float,
+  _ accent: UInt32, _ light: Bool
 ) {
-  func rect(_ x: Float, _ y: Float, _ width: Float, _ height: Float) -> CGRect {
-    CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
+  func rect(_ from: UnsafePointer<Float>) -> CGRect {
+    CGRect(x: CGFloat(from[0]), y: CGFloat(from[1]), width: CGFloat(from[2]), height: CGFloat(from[3]))
   }
   CATransaction.begin()
   CATransaction.setDisableActions(true)
   orbStage.show(
-    key, box: rect(x, y, width, height), cut: rect(cutX, cutY, cutWidth, cutHeight), alpha: CGFloat(alpha),
-    size: CGFloat(size), accent: accent, light: light)
+    key, box: rect(ball), cut: rect(cut), alpha: CGFloat(alpha), size: CGFloat(size), accent: accent, light: light)
   CATransaction.commit()
 }
 

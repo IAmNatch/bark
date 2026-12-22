@@ -10,18 +10,18 @@ var pages = [Int: Tab]()
 
 /// When the lists are compiled: the bundled one at once, the downloaded ones for the first WebKit page.
 @main struct BlockingCheck {
-  @MainActor static func main() {
+  @MainActor static func main() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("bark-blocking-\(getpid())")
-    try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let rule = #"[{"trigger":{"url-filter":"tracker"},"action":{"type":"block"}}]"#
-    func list(_ name: String) -> Object {
+    func list(_ name: String) throws -> Object {
       let path = root.appendingPathComponent(name + ".json")
-      try! rule.write(to: path, atomically: true, encoding: .utf8)
+      try rule.write(to: path, atomically: true, encoding: .utf8)
       return ["id": "bark-blocking-" + name, "path": path.path]
     }
-    let bundled: Object = ["lists": [list("bundled")], "prune": false]
-    let full: Object = ["lists": [list("full")], "prune": true, "keep": ["bark-blocking-bundled"]]
+    let bundled: Object = ["lists": [try list("bundled")], "prune": false]
+    let full: Object = ["lists": [try list("full")], "prune": true, "keep": ["bark-blocking-bundled"]]
 
     let blocking = Blocking()
     let store = WKContentRuleListStore(url: root.appendingPathComponent("store"))!
@@ -50,7 +50,7 @@ var pages = [Int: Tab]()
     precondition(tab.changes == 1)
 
     // With a page open, a new list is compiled at once, and what it replaced goes.
-    blocking.apply(["lists": [list("newer")], "prune": true, "keep": ["bark-blocking-bundled"]])
+    blocking.apply(["lists": [try list("newer")], "prune": true, "keep": ["bark-blocking-bundled"]])
     wait("a newer list") { using("newer") }
     wait("the replaced list to go") { compiled() == ["bark-blocking-bundled", "bark-blocking-newer"] }
 

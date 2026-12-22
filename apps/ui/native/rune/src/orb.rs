@@ -4,10 +4,8 @@
 use super::{Id, Tree, contract::cls};
 
 unsafe extern "C" {
-    #[allow(clippy::too_many_arguments)]
     fn bark_orb(
-        key: u64, x: f32, y: f32, w: f32, h: f32, cut_x: f32, cut_y: f32, cut_w: f32, cut_h: f32, alpha: f32,
-        size: f32, accent: u32, light: bool,
+        key: u64, ball: *const f32, cut: *const f32, alpha: f32, size: f32, accent: u32, light: bool,
     );
 }
 
@@ -88,9 +86,9 @@ pub(super) fn present(rt: &rune::Runtime<Tree>) {
     let (accent, light) = (accent(tree), tree.palette.get("scheme").is_none_or(|s| s != "dark"));
     tree.orbs.borrow_mut().retain_mut(|orb| {
         let pose = orb.pose(rt);
-        let ([x, y, w, h], [cx, cy, cw, ch], alpha) = pose.unwrap_or_default();
-        // SAFETY: the frame hook runs on AppKit's main thread. The view takes only values.
-        unsafe { bark_orb(orb.id, x, y, w, h, cx, cy, cw, ch, alpha, orb.size, accent, light) }
+        let (ball, cut, alpha) = pose.unwrap_or_default();
+        // SAFETY: the frame hook runs on AppKit's main thread. The view reads both rectangles before it returns.
+        unsafe { bark_orb(orb.id, ball.as_ptr(), cut.as_ptr(), alpha, orb.size, accent, light) }
         // One out of its list's sight for now is drawn again without being laid out anew.
         pose.is_some() || tree.nodes.contains_key(&orb.id)
     });
