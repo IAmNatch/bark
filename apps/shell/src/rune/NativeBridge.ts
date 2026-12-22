@@ -4,6 +4,7 @@ import { RunePlatform } from "./Platform.ts"
  * (`pages`), what the shell writes to it, what it asks of it, and what it says that is the shell's, decoded
  * (`Lines.ts`). The process is the run's: it goes as the run's scope closes.
  */
+import { join } from "node:path"
 import { Context, Effect, Exit, Layer, Option, type Scope } from "effect"
 import type { ProcessExit } from "../engine/process.ts"
 import type { ChromeTransportDefinition, Event, RequestFailed } from "../engine/portable/transport.ts"
@@ -13,6 +14,7 @@ import { linkFromOtherApp } from "../links.ts"
 import { parseLine, type RuneLine } from "@bark/ui/rune/Lines"
 import { CrashReports } from "./Supervisor.ts"
 import { RuneHandoff } from "./Handoff.ts"
+import { ProfileLock } from "./profile.ts"
 
 export interface NativeBridgeDefinition {
 	/**
@@ -45,6 +47,7 @@ export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefi
 			const { binary, incoming } = yield* RunePlatform
 			const reports = yield* CrashReports
 			const handoff = (yield* RuneHandoff).take()
+			const { directory } = yield* ProfileLock
 			let listener: ((line: RuneLine) => void) | undefined
 			let buffered: Array<RuneLine> | undefined = []
 			const { pages, quit, exit, write, chromeEvents, ask } = yield* nativeProcess(
@@ -75,9 +78,13 @@ export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefi
 						}),
 					})
 				},
-				handoff === undefined
-					? { BARK_RUNE_NATIVE: "1" }
-					: { BARK_RUNE_NATIVE: "1", BARK_HANDOFF: handoff },
+				{
+					BARK_RUNE_NATIVE: "1",
+					// Where the Windows host keeps its window's place (`place.rs`): it opens there before the shell
+					// can say anything to it.
+					BARK_WINDOW_FILE: join(directory, "window.json"),
+					...(handoff !== undefined && { BARK_HANDOFF: handoff }),
+				},
 			)
 			return NativeBridge.of({
 				pages,

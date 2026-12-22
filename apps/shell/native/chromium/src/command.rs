@@ -52,6 +52,7 @@ pub(crate) enum Command {
     Reload {
         from_origin: bool,
     },
+    Stop,
     Focus,
     Print,
     DevTools {
@@ -390,6 +391,7 @@ fn command(op: &str, f: &Fields) -> Read<Command> {
         "reload" => Command::Reload {
             from_origin: f.flag("fromOrigin")?,
         },
+        "stop" => Command::Stop,
         "focus" => Command::Focus,
         "print" => Command::Print,
         "devtools" => Command::DevTools {

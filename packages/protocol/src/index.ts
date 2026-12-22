@@ -13,6 +13,7 @@ export * from "./commands.ts"
 export { BlockingSubscription, ContentBlocking, SiteBlocking } from "./content-blocking.ts"
 
 export {
+	cleanUrl,
 	DEFAULT_SEARCH_ENGINE,
 	isSearchTemplate,
 	linksIn,
@@ -369,6 +370,7 @@ export {
 	CONTENT_INSET,
 	TOP_BAR_HEIGHT,
 	UNIFIED_BAR_HEIGHT,
+	CAPTION_WIDTH,
 	AddressBarPlace,
 	nextAddressBar,
 	normalizeAddressBar,

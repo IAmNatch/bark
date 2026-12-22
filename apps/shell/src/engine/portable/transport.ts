@@ -112,7 +112,7 @@ const viewCommands = [
 	}),
 	/** `fromOrigin` loads the page again from its server, past what the cache holds of it. */
 	Schema.Struct({ op: Schema.Literal("reload"), id, fromOrigin: Schema.optional(Schema.Boolean) }),
-	Schema.Struct({ op: Schema.Literals(["focus", "print"]), id }),
+	Schema.Struct({ op: Schema.Literals(["stop", "focus", "print"]), id }),
 	/** Inspect a specific element even when the inspector is already open. */
 	Schema.Struct({
 		op: Schema.Literal("devtools"),

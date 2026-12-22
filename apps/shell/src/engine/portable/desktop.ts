@@ -45,6 +45,7 @@ export type HostDesktop = Partial<
 		DesktopDefinition,
 		| "platform"
 		| "drawsWindowButtons"
+		| "drawsCaption"
 		| "revealLabel"
 		| "reportsAppResignation"
 		| "floatsSidebar"
@@ -179,6 +180,7 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 			return Desktop.of({
 				platform,
 				drawsWindowButtons: host.drawsWindowButtons ?? platform !== "darwin",
+				drawsCaption: host.drawsCaption ?? false,
 				revealLabel: host.revealLabel ?? "Show in Folder",
 				reportsAppResignation: host.reportsAppResignation ?? false,
 				// A host that puts no native page over the UI, as in tests, has nothing to cut.

@@ -3,6 +3,8 @@
 use super::*;
 use rune::{AppHandle, WindowHandle, WindowSpec};
 use serde_json::{Value, json};
+#[cfg(target_os = "windows")]
+use super::place::{Place, Room};
 use std::cell::Cell;
 
 struct Secondary {
@@ -111,6 +113,82 @@ thread_local! {
     static SHELL: std::cell::OnceCell<AppHandle<Tree>> = const {std::cell::OnceCell::new()};
 }
 
+/// The main window's place (`place.rs`): its file, where it was when last looked at, and what the file says.
+#[cfg(target_os = "windows")]
+#[derive(Default)]
+struct Kept {
+    file: Option<std::path::PathBuf>,
+    now: Option<Place>,
+    written: Option<Place>,
+}
+#[cfg(target_os = "windows")]
+thread_local! { static KEPT: RefCell<Kept> = RefCell::default(); }
+
+/// Opens the main window where it was last time, on a display that is still there.
+#[cfg(target_os = "windows")]
+pub(super) fn reopen(app: App<Tree>) -> App<Tree> {
+    let Some(file) = std::env::var_os("BARK_WINDOW_FILE").map(std::path::PathBuf::from) else {
+        return app;
+    };
+    let saved = Place::read(&file);
+    KEPT.set(Kept {
+        file: Some(file),
+        now: saved,
+        written: saved,
+    });
+    let Some(saved) = saved else { return app };
+    let Some(([x, y, width, height], reached)) =
+        bark_desktop::room(saved.x, saved.y, saved.width as i32)
+    else {
+        return app;
+    };
+    let place = saved.within(Room {
+        x,
+        y,
+        width: width as u32,
+        height: height as u32,
+        reached,
+    });
+    app.window_options(WindowOptions {
+        position: Some((place.x, place.y)),
+        physical_size: Some((place.width, place.height)),
+        ..WindowOptions::default()
+    })
+    .maximized(place.maximized)
+}
+
+/// Looks at where the main window is. Minimized or full screen it is nowhere to reopen, and keeps the last.
+#[cfg(target_os = "windows")]
+fn look_at_place() {
+    let place = PRIMARY.with_borrow(|window| {
+        window
+            .as_ref()
+            .and_then(WindowHandle::placement)
+            .and_then(|at| Place::of(&at))
+    });
+    if place.is_some() {
+        KEPT.with_borrow_mut(|kept| kept.now = place)
+    }
+}
+
+/// Writes where the main window is for the next launch, when that is not what the file says already.
+#[cfg(target_os = "windows")]
+pub(super) fn keep_place() {
+    look_at_place();
+    KEPT.with_borrow_mut(|kept| {
+        let (Some(file), Some(now)) = (&kept.file, kept.now) else {
+            return;
+        };
+        if kept.written == Some(now) {
+            return;
+        }
+        match now.write(file) {
+            Ok(()) => kept.written = Some(now),
+            Err(error) => eprintln!("Could not keep the window's place: {error}"),
+        }
+    })
+}
+
 pub(super) fn attach(window: &WindowHandle, app: AppHandle<Tree>) {
     window
         .with_raw_handle(|h| bark_desktop::attach(h.as_raw()))
@@ -134,8 +212,23 @@ fn size(id: i32, width: f32, height: f32) {
         json!({"_tag":"Size","id":id,"width":width,"height":height})
     );
 }
+/// How far down the caption buttons are pressed at most: where the page starts under a bar. On the bar over
+/// the page they are drawn taller, under it (`captionOf` in `Styles.ts`).
+#[cfg(target_os = "windows")]
+const CAPTION_REACH: f64 = 42.;
 pub(super) fn frame(rt: &rune::Runtime<Tree>) {
     let (w, h) = rt.viewport;
+    #[cfg(target_os = "windows")]
+    bark_desktop::caption(
+        rt.state
+            .palette
+            .get("caption-height")
+            .and_then(|height| height.parse::<f64>().ok())
+            .map(|height| {
+                let width = 3. * f64::from(rune::Titlebar::CAPTION_BUTTON_WIDTH);
+                (width, height.min(CAPTION_REACH))
+            }),
+    );
     if MOTION.replace(Some(rt.system_reduced_motion())) != Some(rt.system_reduced_motion()) {
         println!(
             "motion {}",
@@ -150,6 +243,9 @@ pub(super) fn frame(rt: &rune::Runtime<Tree>) {
     if FRAME.replace(Some(now)) == Some(now) {
         return;
     }
+    // Each size it takes, so one minimized or full screen as Bark quits reopens as it was before.
+    #[cfg(target_os = "windows")]
+    look_at_place();
 
     println!(
         "appearance {}",
@@ -359,8 +455,8 @@ pub(super) fn command(line: &std::ffi::CStr, tx: &mut rune::Tx) {
                 tx.copy(text)
             }
         }
-        "terminate" if cmd["value"] == true => tx.quit(),
-        "close" if MAIN.get() == Some(id) => tx.quit(),
+        "terminate" if cmd["value"] == true => quit(tx),
+        "close" if MAIN.get() == Some(id) => quit(tx),
         _ => {
             if let Some(serial) = cmd["serial"].as_i64() {
                 println!(
@@ -370,6 +466,12 @@ pub(super) fn command(line: &std::ffi::CStr, tx: &mut rune::Tx) {
             }
         }
     }
+}
+
+fn quit(tx: &mut rune::Tx) {
+    #[cfg(target_os = "windows")]
+    keep_place();
+    tx.quit()
 }
 
 pub(super) fn activate_main() {

@@ -218,7 +218,7 @@ once for the keychain item.) The bare executable of a workspace run uses a stand
 ## VMP for Widevine
 
 Chromium's pages play Widevine's protected media with Google's CDM, which Chromium's component updater
-fetches on first launch ([Chromium in Rune](rune-chromium.md#stage-4-widevine)). Widevine's license servers
+fetches on first launch ([Chromium in Rune](rune-chromium.md#stage-4-widevine-done-with-two-limits)). Widevine's license servers
 give their better streams only to a browser whose CDM host is signed for Verified Media Path (VMP), which
 castlabs' EVS does. Without it Widevine still plays at its lowest level (L3, software, unverified), and a
 site decides what that gets: many give it a lower resolution, and some (Netflix among them) refuse it. When

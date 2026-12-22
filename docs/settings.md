@@ -7,7 +7,7 @@ opacity, whether sites are darkened in Dark appearance ([Dark Mode](site-control
 pages), edit theme, on macOS the app icon, the active profile's theme and importing themes from Arc), Profiles (rename, switch, and
 each one's menu for its icon, colour and delete, plus [encrypted folder sync](sync.md)), Extensions (browse the [Bark Store](mods.md), manage mods, and, on a host that runs Chrome extensions,
 open the Chrome Web Store, paste a store link or id to install it, add a popular one in a click, pin or
-remove what is installed; the Rune app does not run them yet, so it has no Chrome tab there), Privacy ([ad and tracker blocking](content-blocking.md) and its lists, share anonymous
+remove what is installed; a host that runs none has no Chrome tab there), Privacy ([ad and tracker blocking](content-blocking.md) and its lists, share anonymous
 usage, privacy policy and clear browsing data), [Shortcuts](#shortcuts), Agents (agent control, connected agents, the `bark` command)
 and About (version, [updates and beta opt-in](updates.md), help). It keeps no settings of its own: each control sends the command its menu item or the sidebar
 already sends (installing is `InstallExtension`, which reports how it goes in `extensionInstall`), so it always shows what `BrowserState` says (`apps/ui/src/Settings.ts`).
@@ -31,7 +31,12 @@ and every window take it at once (`packages/protocol/src/shortcuts.ts`).
 
 ## Window buttons
 
-On Linux and Windows Bark has no system title bar: it draws the window's minimize, maximize and close itself,
+On Windows the main window has no title bar of its own, and Windows' minimize, maximize and close are over its
+top right, with Snap Layouts on maximize: in the unified top bar or the bar over the page, or in a strip above
+the page with the address in the sidebar. They stay in reach while Settings or the palette is open, and go in
+full screen (F11), as in every browser there. A Little Arc keeps the system's title bar.
+
+Where Bark draws the buttons itself, it draws the window's minimize, maximize and close
 at the top of the sidebar (and at the start of the top bar while the sidebar is hidden), or at the right end
 of the unified top bar. **Show window
 buttons** in General ▸ Layout turns them off, for tiling window managers such as niri, Hyprland or sway, where
@@ -42,7 +47,8 @@ loses its buttons and keeps its height, its navigation and its pinned extensions
 centred in the window. Everything else is unchanged: the
 sidebar's empty space and the top bar still drag the window, and every keyboard shortcut still works (they
 are the app menu's accelerators, which work with its bar hidden). The choice is kept in `layout.json`
-(`windowButtonsShown`, shown when missing). macOS keeps its traffic lights and does not offer the switch.
+(`windowButtonsShown`, shown when missing). macOS keeps its traffic lights and Windows its own buttons, and
+neither offers the switch.
 
 `BARK_DRAWN_BUTTONS=1` makes a Bark run from this workspace on macOS draw its own buttons, as on Linux, with
 the traffic lights hidden, so the switch can be tried there; a packaged Bark ignores it.

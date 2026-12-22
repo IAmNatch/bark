@@ -1,6 +1,6 @@
 import { inflateSync } from "node:zlib"
-import { type Duration, Effect, Option, Schedule } from "effect"
-import { Engine, type Page } from "@bark/engine"
+import { Clock, type Duration, Effect, Option, Schedule } from "effect"
+import { Engine, forEachEvent, type Page } from "@bark/engine"
 import {
 	type AddressBarPlace,
 	CONTENT_INSET,
@@ -1125,6 +1125,59 @@ export const checkRendererGone = Effect.fn("Trial.checkRendererGone")(function* 
 	)
 	console.log("A tab whose renderer went said so, and Reload brought its page back")
 })
+
+/**
+ * Stop Loading (⌘.) on a page whose next one is late (`CHECK_SLOW`): the load ends at once, the page it was
+ * on stays with nothing said over it, and the late one never comes. WebKit said nothing of a load stopped
+ * before it had started, and the tab loaded for good.
+ */
+export const checkStopLoading = Effect.fn("Trial.checkStopLoading")(function* (site: string) {
+	const browser = yield* Browser
+	const home = browser.activeTabId()
+	const until = (what: string, ready: () => boolean) =>
+		Effect.sync(ready).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(20), until: Boolean }),
+			Effect.timeout("10 seconds"),
+			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+		)
+	const url = new URL("/", site).href
+	const id = browser.openTab(url, true, "Today")
+	yield* until("the tab to stop", () => browser.contentsOf(id) !== undefined)
+	const page = browser.contentsOf(id)
+	if (page === undefined) return yield* Effect.die("The tab to stop has no page")
+	const tab = () => browser.state().tabs.find((each) => each.id === id)
+	yield* until("the tab to stop to load", () => page.url() === url && tab()?.loading === false)
+	let started = 0
+	yield* forEachEvent(
+		page.events,
+		(event) => Effect.sync(() => void (event._tag === "StartedLoading" && started++)),
+		"The page to stop's event",
+	).pipe(Effect.forkScoped({ startImmediately: true }))
+	// Stopped as it is asked for, before the engine has said a word of it, and once it is on its way.
+	for (const when of ["AsAsked", "Started"] as const) {
+		const before = started
+		page.load(new URL(CHECK_SLOW.path, site).href)
+		yield* until(`the late page to load (${when})`, () =>
+			when === "AsAsked" ? tab()?.loading === true : started > before,
+		)
+		const asked = yield* Clock.currentTimeMillis
+		browser.runUserAction("StopLoading", "Menu")
+		yield* until(`the load to stop (${when})`, () => tab()?.loading === false)
+		const took = (yield* Clock.currentTimeMillis) - asked
+		if (took >= CHECK_SLOW.delay)
+			return yield* Effect.die(`The load ran on for ${took}ms after Stop (${when})`)
+		if (page.url() !== url || tab()?.problem !== null)
+			return yield* Effect.die(`Stopped, the tab is at ${page.url()} with ${tab()?.problem?._tag}`)
+	}
+	if ((yield* page.run("document.querySelector('h1')?.textContent")) === CHECK_SLOW.heading)
+		return yield* Effect.die("The late page came though its load was stopped")
+	browser.run(ShellCommand.cases.CloseTab.make({ id }))
+	yield* until(
+		"the stopped tab to be gone",
+		() => browser.contentsOf(id) === undefined && browser.activeTabId() === home,
+	)
+	console.log("Stop Loading ended a late page's load and left the page before it")
+}, Effect.scoped)
 
 /** How many new tabs `checkEarlyPopup` opens a window from before their first page comes. */
 const EARLY_POPUP_TRIES = 12
