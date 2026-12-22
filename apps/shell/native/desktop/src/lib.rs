@@ -11,7 +11,7 @@ mod native;
 pub use native::poll_presses;
 pub use native::{adopt, attach, container, hide, open_link};
 #[cfg(target_os = "windows")]
-pub use native::{popup, popup_close, popup_fullscreen, popup_title};
+pub use native::{popup, popup_close, popup_fullscreen, popup_title, room};
 /// The modifier keys held as a mouse button went down, named as the page's `MouseEvent` names them:
 /// `meta` is the Windows key, or Super.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]

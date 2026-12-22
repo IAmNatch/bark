@@ -7,7 +7,11 @@ use std::{
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    COLOR_WINDOW, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    COLOR_WINDOW, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
+    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromRect, MonitorFromWindow,
+};
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
@@ -139,6 +143,45 @@ pub fn reparent(child: usize, parent: usize) {
     // SAFETY: both HWNDs belong to Rune's UI thread. The container is already WS_CHILD.
     unsafe {
         SetParent(child as _, parent as _);
+    }
+}
+
+/// How far in from a title bar's ends, and how far down it, it must be in sight to be dragged by.
+const GRIP: (i32, i32) = (64, 16);
+/// The work area (left, top, width and height, in pixels) of the display the title bar of a window at
+/// `x`, `y` is in reach on, and whether it is on one: otherwise the area is the main display's. Asked
+/// before there is a window, so it says for itself that it counts in each display's own pixels.
+pub fn room(x: i32, y: i32, width: i32) -> Option<([i32; 4], bool)> {
+    let grip = RECT {
+        left: x + GRIP.0,
+        top: y,
+        right: (x + width - GRIP.0).max(x + GRIP.0 + 1),
+        bottom: y + GRIP.1,
+    };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        rcMonitor: NO_RECT,
+        rcWork: NO_RECT,
+        dwFlags: 0,
+    };
+    // SAFETY: plain queries on this thread, whose DPI awareness is put back as it was.
+    unsafe {
+        let before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let on = MonitorFromRect(&grip, MONITOR_DEFAULTTONULL);
+        let display = if on.is_null() {
+            MonitorFromRect(&grip, MONITOR_DEFAULTTOPRIMARY)
+        } else {
+            on
+        };
+        let known = GetMonitorInfoW(display, &mut info) != 0;
+        SetThreadDpiAwarenessContext(before);
+        let area = info.rcWork;
+        known.then(|| {
+            (
+                [area.left, area.top, area.right - area.left, area.bottom - area.top],
+                !on.is_null(),
+            )
+        })
     }
 }
 
