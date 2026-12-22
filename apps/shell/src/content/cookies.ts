@@ -5,23 +5,29 @@
 import type { CookieDetails } from "@bark/engine"
 import { Schema } from "effect"
 
-/** Past this many addresses the hosts kept start over. */
-const HOSTS_KEPT = 4096
-/** The host of each cookie's address, which a sync asks of the same cookies again and again. */
-const hosts = new Map<string, string>()
+const hostOf = (url: string) => URL.parse(url)?.hostname ?? ""
 
-const hostOf = (url: string) => {
-	const known = hosts.get(url)
+/**
+ * The host of each cookie that is its host's alone, which a sync asks of the same cookies again and again.
+ * Kept with the cookie, so a Private profile's go when it closes.
+ */
+const hosts = new WeakMap<CookieDetails, string>()
+
+const ownHost = (cookie: CookieDetails) => {
+	const known = hosts.get(cookie)
 	if (known !== undefined) return known
-	const host = URL.canParse(url) ? new URL(url).hostname : ""
-	if (hosts.size >= HOSTS_KEPT) hosts.clear()
-	hosts.set(url, host)
+	const host = hostOf(cookie.url)
+	hosts.set(cookie, host)
 	return host
 }
 
 /** The domain a cookie belongs to, without its dot: its host when it is the host's alone. */
-const domainOf = ({ domain, url }: CookieDetails) =>
-	domain === undefined ? hostOf(url) : domain.startsWith(".") ? domain.slice(1) : domain
+const domainOf = (cookie: CookieDetails) =>
+	cookie.domain === undefined
+		? ownHost(cookie)
+		: cookie.domain.startsWith(".")
+			? cookie.domain.slice(1)
+			: cookie.domain
 
 /** Whether the cookie goes to `host` on some path: the host's own, or one of its parent domains'. */
 export const sendsTo = (host: string, cookie: CookieDetails): boolean => {

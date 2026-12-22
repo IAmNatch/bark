@@ -1,6 +1,6 @@
 import type { Page } from "@bark/engine"
 import { type BrowserState, FolderId, type Tab, TabId, ProfileId } from "@bark/protocol"
-import { Tab as TabSchema } from "@bark/protocol"
+import { PinnedPage, Tab as TabSchema } from "@bark/protocol"
 import { sidebar } from "@bark/ui/rune/fixture"
 import { Struct } from "effect"
 import { describe, expect, it } from "vitest"
@@ -64,6 +64,15 @@ describe("UI updates", () => {
 		send(rebuilt({ [field]: OTHER[field] }))
 		expect(sent).toHaveLength(2)
 		expect(sent[1]).toMatchObject({ _tag: "Changes", tabs: [{ [field]: OTHER[field] }] })
+	})
+
+	it.each(Struct.keys(PinnedPage.fields))("send a tab whose pin's %s changed", (field) => {
+		const { sent, send } = publisher()
+		const pin = { url: "https://example.org/", title: "Pinned", favicon: null }
+		const other = { url: "https://example.org/pin", title: "Pin", favicon: "bark-icon://pin" }
+		send(rebuilt({ zone: "Pinned", pin }))
+		send(rebuilt({ zone: "Pinned", pin: { ...pin, [field]: other[field] } }))
+		expect(sent[1]).toMatchObject({ _tag: "Changes", tabs: [{ pin: { [field]: other[field] } }] })
 	})
 
 	it("send a neighbouring profile's row when one of its tabs changed, and not when none did", () => {

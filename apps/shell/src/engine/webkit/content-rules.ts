@@ -89,8 +89,13 @@ const blockRule = (domain: string): Rule => ({
 	action: { type: "block" },
 })
 
-/** How a blocked domain is written as a rule: in each list's name, so writing it another way renames them. */
-const BLOCK_RULES = JSON.stringify(blockRule("a-b.example"))
+/**
+ * How a blocked domain is written as a rule, with every printable ASCII character in it. It is part of each
+ * list's name, so writing or escaping domains another way compiles the lists again.
+ */
+const BLOCK_RULES = JSON.stringify(
+	blockRule(Array.from({ length: 94 }, (_, at) => String.fromCharCode(33 + at)).join("")),
+)
 
 /**
  * The lists to compile for the domains blocked and allowed, each named by a hash of what its rules are made
