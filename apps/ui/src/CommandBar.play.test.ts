@@ -469,6 +469,20 @@ it("searches an engine's suggestion that reads as an address rather than visitin
 		}),
 	))
 
+it("opens an address whose query or fragment follows its host, rather than searching for it", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* play.type(field, "localhost:5173#/orders?token=secret")
+			yield* play.keydown(field, "Enter")
+			expect(shell.sent.at(-1)).toEqual({
+				_tag: "OpenTab",
+				input: "localhost:5173#/orders?token=secret",
+			})
+		}),
+	))
+
 it("never sends an address, or what passes for one, for suggestions", () =>
 	run(
 		Effect.gen(function* () {
