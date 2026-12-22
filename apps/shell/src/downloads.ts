@@ -78,6 +78,8 @@ export interface DownloadsOptions {
 	readonly onChange: () => void
 	/** Called before a menu item acts, which then has the window to itself. */
 	readonly beforeMenuAction: () => void
+	/** Called when a finished download is opened whose file is no longer there. */
+	readonly onMissing: () => void
 	/** Shows a download's menu: the system's at the pointer, or the browser's own at `x`, `y` in the window. */
 	readonly popupMenu: (items: ReadonlyArray<MenuItem>, x: number, y: number) => void
 	/**
@@ -390,6 +392,12 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 		changed(true)
 	}
 
+	/** Shows the file in its folder, or Downloads when the file is not there. */
+	const reveal = (download: SavedDownload) =>
+		existsSync(download.path)
+			? desktop.reveal(download.path)
+			: desktop.openPath(desktop.path("downloads"))
+
 	return {
 		track,
 		list: (): Array<Download> => downloads.map(publicOf),
@@ -428,12 +436,11 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 		open: (id: DownloadId) => {
 			const download = completed(id)
 			if (download !== undefined) void runFork(openFile(download))
+			else if (find(id)?.state === "Completed") options.onMissing()
 		},
 		reveal: (id: DownloadId) => {
 			const download = find(id)
-			if (download === undefined) return
-			if (existsSync(download.path)) desktop.reveal(download.path)
-			else desktop.openPath(desktop.path("downloads"))
+			if (download !== undefined) reveal(download)
 		},
 		cancel: (id: DownloadId) => items.get(id)?.cancel(),
 		retry,
@@ -461,7 +468,7 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 					}),
 					MenuItem.Action({
 						label: desktop.revealLabel,
-						run: act(() => desktop.reveal(download.path)),
+						run: act(() => reveal(download)),
 					}),
 					...(canRetry(download)
 						? [MenuItem.Action({ label: "Retry Download", run: () => retry(id) })]

@@ -26,6 +26,8 @@ export const ToastKind = Schema.Literals([
 	"CopiedLinks",
 	...ScreenshotResult.literals,
 	"ClearedCache",
+	/** A finished download was opened whose file is no longer where it was put. */
+	"DownloadMissing",
 	"SentFeedback",
 	/** Pause All Media: how many tabs it paused (`count`), none when nothing played. */
 	"PausedMedia",

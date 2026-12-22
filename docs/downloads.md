@@ -14,6 +14,9 @@ whole before anyone answers: kept, it takes its own name; discarded, it is delet
 Closing the tab a download came from, or the tab going to sleep, does not stop the download: on
 Chromium the tab's browser stays open out of sight until the download ends.
 
+A finished file that has since been moved or deleted stays in the bucket until the next launch: opening it
+says "File was moved or deleted", and Show in Finder shows the Downloads folder instead.
+
 A download that was cancelled or cut off (by a dropped connection, or by quitting) has Retry in the
 bucket and in its menu, which downloads it again in the profile it came from and puts it back at the
 top. Quitting with downloads in progress cancels them, so Bark asks first ("2 downloads are in progress.

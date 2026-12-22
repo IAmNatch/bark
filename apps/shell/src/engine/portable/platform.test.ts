@@ -19,7 +19,7 @@ import {
 } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import { join } from "node:path"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import type { Browser } from "../../browser.ts"
 import { makeUiUpdates } from "../../ui-updates.ts"
 import { webAddress } from "../../web-address.ts"
@@ -1828,6 +1828,40 @@ describe("A portable host's downloads", () => {
 				expect(readFileSync(file, "utf8")).toBe(url)
 			}),
 		))
+
+	it("say so when opened after their file is gone, and show the folder from their menu", () => {
+		const opened: Array<string> = []
+		const revealed: Array<string> = []
+		return withBrowser(
+			(browser, memory, _engine, root) =>
+				Effect.gen(function* () {
+					memory.downloads.arrive(
+						memory.downloads.start({ profile: browser.session().profile, url }),
+					)
+					const { id } = yield* newest(browser, (each) => each.state === "Completed")
+					rmSync(join(root, "Downloads", "notes.txt"))
+					browser.run(ShellCommand.cases.OpenDownload.make({ id }))
+					expect(browser.state().toast?.kind).toBe("DownloadMissing")
+					expect(opened).toEqual([])
+					browser.run(ShellCommand.cases.ShowDownloadMenu.make({ id, x: 0, y: 0 }))
+					const menu = browser.state().menu!
+					const show = menu.items.find(
+						(each) => each._tag === "Action" && each.label.startsWith("Show in"),
+					)
+					if (show?._tag !== "Action") throw new Error("The menu has no Show in Finder")
+					browser.run(ShellCommand.cases.ChooseMenuItem.make({ menu: menu.id, item: show.id }))
+					expect(revealed).toEqual([])
+					expect(opened).toEqual([join(root, "Downloads")])
+				}),
+			{
+				desktop: {
+					drawsMenus: true,
+					openPath: (path) => void opened.push(path),
+					reveal: (path) => void revealed.push(path),
+				},
+			},
+		)
+	})
 
 	it("stop and lose their file when cancelled from the bucket", () =>
 		withBrowser((browser, memory, _engine, root) =>

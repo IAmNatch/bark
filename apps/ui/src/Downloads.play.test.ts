@@ -1,3 +1,5 @@
+import { rmSync } from "node:fs"
+import { join } from "node:path"
 import { DownloadId, type Download } from "@bark/protocol"
 import { TestClock } from "effect/testing"
 import { HtmlLocator } from "@effect/ui/html/testing"
@@ -40,6 +42,22 @@ it("cancels a partial download and retries from the same bucket without duplicat
 			yield* play.click(Locator.attr("title", "notes.txt"))
 			yield* publish
 			expect(browser.state().overlay).toBeNull()
+		}),
+	))
+
+it("says so when the file of a finished download is no longer there", () =>
+	withBrowserPlay(({ app, play, memory }, browser, root) =>
+		Effect.gen(function* () {
+			memory.downloads.arrive(memory.downloads.start({ profile: browser.session().profile, url }))
+			yield* publishUntil("the file to land", () => browser.state().downloads[0]?.state === "Completed")
+			rmSync(join(root, "Downloads", "notes.txt"))
+			yield* app.click(button("Downloads"))
+			yield* publish
+			yield* play.click(Locator.attr("title", "notes.txt"))
+			yield* publish
+			expect(browser.state().overlay).toBeNull()
+			// The toast waits until the bucket has faded.
+			yield* publishUntil("the toast", () => browser.state().toast?.kind === "DownloadMissing")
 		}),
 	))
 
