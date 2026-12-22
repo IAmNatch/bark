@@ -129,10 +129,8 @@ export const installLinks = () => (post: Post) => {
 	window.addEventListener(
 		"keydown",
 		(event) => {
-			// Both engines can consume the native Undo command even when the page has no edits, so
-			// every person's ⌘Z is answered once all site handlers have had their chance to cancel it.
-			// A press in a text editor is the editor's. The shell runs its own Undo only when told the
-			// page left the key, or when no answer comes at all (a page not yet running this script).
+			// Capture the editing target during dispatch, while composedPath() is available.
+			// Read defaultPrevented in the next task so the site's handlers have all run.
 			if (
 				event.isTrusted &&
 				event.metaKey &&

@@ -87,6 +87,7 @@ export type DefaultBrowserRoute = typeof DefaultBrowserRoute.Type
  * What a host may be unable to do, each offered somewhere in the UI. A host names the ones it lacks
  * (`BrowserState.unsupported`) and the UI then leaves them out, rather than show a control that does nothing.
  *
+ * - `SidebarUndo`: undoing closes and moves in the current profile.
  * - `DevTools`: the page inspector.
  * - `UiDevTools`: an inspector for the browser UI, independent of the page engine.
  * - `ViewSource`: `view-source:` pages.

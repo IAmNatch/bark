@@ -133,7 +133,7 @@ const frame = ({ sub = false }: { readonly sub?: boolean } = {}) => {
 		move: (target: Node | null, held?: Held) => fire("window", "mousemove", mouse(target, held)),
 		key: (held: Held) => fire("window", "keydown", mouse(null, held)),
 		keyUp: (held: Held) => fire("window", "keyup", mouse(null, held)),
-		/** A person's key, as the engine makes it (trusted), or a script's. */
+		/** The test can cancel this event before the next task, as a site's handler would. */
 		undo: (target: Node | null = null, overrides: FakeEvent = {}) => {
 			const event = {
 				...mouse(target, { metaKey: true }),
@@ -145,6 +145,7 @@ const frame = ({ sub = false }: { readonly sub?: boolean } = {}) => {
 			fire("window", "keydown", event)
 			return event
 		},
+		/** A person's key, as the engine makes it (trusted), or a script's. */
 		typed: (key: string, isTrusted = true, repeat = false) =>
 			fire("window", "keydown", { ...mouse(null), key, isTrusted, repeat }),
 		submit: () => fire("window", "submit", {}),
@@ -406,7 +407,7 @@ describe("installLinks", () => {
 	})
 })
 
-it("answers each trusted ⌘Z once the site's handlers ran: left unused only outside editors, uncancelled", () => {
+it("reports a trusted ⌘Z as unused only outside editors and after site handlers run", () => {
 	const page = frame()
 	const undos = () => page.payloads().filter((each) => each._tag === "Undo")
 	page.undo().defaultPrevented = true

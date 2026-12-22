@@ -37,11 +37,7 @@ export const LinkReport = Schema.TaggedUnion({
 	Hover: { url: Schema.String, keys: LinkKeys, top: Schema.optional(Schema.Boolean) },
 	Click: { url: Schema.String, keys: LinkKeys, top: Schema.optional(Schema.Boolean) },
 	Gesture: {},
-	/**
-	 * A trusted ⌘Z the page heard. `kept`: a text editor had it or a handler cancelled it, so the page
-	 * undoes; otherwise the page left it, and the shell runs its own Undo. A press no report answers was
-	 * heard by no script of Bark's (a page still loading, or one it cannot run in): the shell's then too.
-	 */
+	/** A trusted ⌘Z. An editor, composition or cancelled keydown keeps the press on the page. */
 	Undo: { kept: Schema.Boolean },
 })
 export type LinkReport = typeof LinkReport.Type

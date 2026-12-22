@@ -355,15 +355,17 @@ Windows and Linux, CEF's `on_pre_key_event` and `on_key_event` are the two place
 records keys (`recordKeys`), the window sends every ⌘ or ⌃ chord, Escape and Delete to the shell and runs
 none. ⌃'s release after a ⌃ shortcut (`ControlReleased`) lets the tab switcher go.
 
-On macOS the Edit menu can take ⌘Z even when there is no text to undo. When a page gets first
-refusal, the keyboard monitor sends ⌘Z directly to its renderer and tells the shell (`ShortcutToPage`).
-Bark's [isolated script](../apps/shell/src/engine/link-page.ts) answers each trusted press after the
-site's handlers have run: kept (in an editor, or cancelled) or left unused. The shell pairs each answer
-once with a press sent to that page, oldest first, and runs sidebar Undo for one left unused. A
-press nothing answers within 500 ms reached no script of Bark's, as on a page still loading, so the
-shell runs sidebar Undo for it too. The engine's usual return path handles only text Undo for that key,
-so a press cannot run sidebar Undo twice. ⌘Z that reopens one closed tab shows it; a batch such as
-Clear Today comes back in place.
+The macOS Edit menu can take ⌘Z even when there is no text to undo. When a page has priority, the
+keyboard monitor sends ⌘Z directly to its renderer and tells the shell (`ShortcutToPage`). The
+[isolated script](../apps/shell/src/engine/link-page.ts) checks the editing target during dispatch
+and reports whether the site cancelled the key after its handlers run. The engine's usual return path
+can still invoke text Undo. Only the shell decides whether to run sidebar Undo.
+
+Each report settles the oldest pending press for that page. A quick sequence of presses can restore
+several tabs even as focus moves between them. Switching profiles or making a new undoable change
+prevents an earlier press from acting on the new history. After 500 ms without a report, the shell
+falls back to sidebar Undo only if the tab was blank or loading when the key was pressed. An editor
+on a loaded page might simply be slow to respond.
 
 Embedded editors send marked text and selections through Rune's
 input method support. A display link advances the sidebar and page together, starting a reversal

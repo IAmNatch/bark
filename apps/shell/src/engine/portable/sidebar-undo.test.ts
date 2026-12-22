@@ -115,3 +115,68 @@ it("keeps Undo in its profile and restores a pin's name and folder after unpinni
 			}),
 		{ desktop: { platform: "darwin" } },
 	))
+
+it("returns a split to its original row when either pane is dragged", () =>
+	withBrowser(
+		(browser) =>
+			Effect.sync(() => {
+				const left = browser.openTab("https://left.example/", true, "Today")
+				const right = browser.openTab("https://right.example/", false, "Today")
+				browser.run({ _tag: "SplitWithTab", id: right, side: "Right" })
+				browser.openTab("https://above.example/", true, "Today")
+				const order = () => browser.state().tabs.map(({ id, zone }) => [id, zone])
+				const before = order()
+				for (const pane of [left, right]) {
+					browser.move(pane, "Today", 0)
+					expect(order()).not.toEqual(before)
+					browser.runUserAction("UndoSidebar", "Ui")
+					expect(order()).toEqual(before)
+				}
+			}),
+		{ desktop: { platform: "darwin" } },
+	))
+
+it("leaves previous sessions' closed tabs to ⇧⌘T", () =>
+	withBrowser(
+		(browser) =>
+			Effect.gen(function* () {
+				browser.openTab("https://closed.example/", true, "Today")
+				browser.runUserAction("CloseTab", "Ui")
+				while (!browser.state().closedTabs) yield* Effect.yieldNow
+				expect(browser.state().canUndoSidebar).toBe(true)
+			}),
+		{
+			desktop: { platform: "darwin" },
+			afterRestart: (browser) =>
+				Effect.sync(() => {
+					expect(browser.state().canUndoSidebar).toBe(false)
+					browser.runUserAction("UndoSidebar", "Ui")
+					expect(browser.state().closedTabs).toBe(1)
+					browser.runUserAction("ReopenClosedTab", "Ui")
+					expect(browser.state().closedTabs).toBe(0)
+					expect(browser.state().tabs.find((tab) => tab.id === browser.activeTabId())?.url).toBe(
+						"https://closed.example/",
+					)
+				}),
+		},
+	))
+
+it("focuses the restored page once when undoing the last tab's close", () =>
+	withBrowser(
+		(browser, memory) =>
+			Effect.gen(function* () {
+				const initial = browser.state().tabs
+				browser.openTab("https://last.example/", true, "Today")
+				for (const tab of initial) browser.close(tab.id)
+				browser.runUserAction("CloseTab", "Ui")
+				while (!browser.state().closedTabs) yield* Effect.yieldNow
+				expect(browser.activeTabId()).toBeNull()
+				browser.runUserAction("UndoSidebar", "Ui")
+				const page = browser.contentsOf(browser.activeTabId()!)!
+				expect(browser.state().tabs[0]?.url).toBe("https://last.example/")
+				expect(
+					memory.commands.filter((cmd) => cmd.op === "focus" && cmd.id === page.id),
+				).toHaveLength(1)
+			}),
+		{ desktop: { platform: "darwin" } },
+	))

@@ -21,9 +21,7 @@ public protocol PageHost {
   /// Captures `view` in-process without Screen Recording permission, returning `true` when this engine
   /// owns `view` and will invoke `done` once on the main thread.
   func captureView(_ view: NSView, done: @escaping (CGImage?) -> Void) -> Bool
-  /// Before a key goes to the page that has the keyboard in `window`: an engine whose own container can
-  /// hold the keyboard while the view that hands keys to the page is not yet drawn gives it to that view
-  /// now, so the key reaches the page.
+  /// Give a newly attached renderer focus if its container still holds the keyboard.
   func settleKeyboard(_ window: NSWindow?)
 }
 

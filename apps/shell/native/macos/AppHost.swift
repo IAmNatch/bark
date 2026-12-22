@@ -248,7 +248,6 @@ private final class DesktopHost {
   /// other key the page leaves comes back from its engine (`afterPage`), and Bark runs it then: so ⌘F finds
   /// in Google Docs, and ⌘Z undoes on a canvas.
   func beforePage(_ event: NSEvent, window id: Int) -> Bool {
-    pageHost.settleKeyboard(event.window)
     guard let binding = binding(event) else {
       if recording.contains(id), event.keyCode == 53 || event.keyCode == 51 {
         emit("Keys", id, ["key": event.keyCode == 53 ? "⎋" : "⌫"])
@@ -259,6 +258,9 @@ private final class DesktopHost {
     if recording.contains(id) {
       emit("Keys", id, ["key": binding])
       return true
+    }
+    if binding == "⌘Z", shortcuts[id]?.all.contains(binding) == true {
+      pageHost.settleKeyboard(event.window)
     }
     guard pageHasKeys(event.window) else {
       // Keep Undo on the responder chain for Rune fields and native text editors.
@@ -299,8 +301,7 @@ private final class DesktopHost {
     guard let id = id(of: event.window), let binding = binding(event), !recording.contains(id),
       let keys = shortcuts[id], keys.all.contains(binding)
     else { return AppMenu.shared.editKey(event) }
-    // The native editor can still need Undo. Only the isolated report can release this
-    // press to the sidebar, or a single key could undo two actions.
+    // Sidebar Undo is already pending in the shell. Only text Undo belongs on this path.
     if binding == "⌘Z" { return AppMenu.shared.editKey(event) }
     if keys.useBoth.contains(binding) { offered[id] = nil }
     return run(binding, window: id)

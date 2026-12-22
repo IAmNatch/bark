@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
 import { USE_BOTH_ANSWER_MS } from "../../shell/src/use-both.ts"
-import { publish, withBrowserPlay } from "./test-browser-play.ts"
+import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 
 const button = (name: string) => HtmlLocator.role("button", { name })
 const card = (name: string) => HtmlLocator.role("option", { name })
@@ -448,7 +448,7 @@ it("remaps, disables and resets Undo Sidebar Action in Shortcuts", () =>
 		{ desktop: { platform: "darwin" } },
 	))
 
-it("pairs each ⌘Z offered to the page with one answer from it, and takes a press nothing answers", () =>
+it("matches each ⌘Z with one page reply and falls back while loading", () =>
 	withBrowserPlay(
 		({ memory }, browser) =>
 			Effect.gen(function* () {
@@ -479,6 +479,7 @@ it("pairs each ⌘Z offered to the page with one answer from it, and takes a pre
 				// The page kept it: its editor or the site undid.
 				press()
 				answer(d, true)
+				yield* publish
 				yield* TestClock.adjust(1_000)
 				expect(pins()).toEqual([d, c, b, a])
 				// Only the page the press went to answers it, once.
@@ -492,12 +493,20 @@ it("pairs each ⌘Z offered to the page with one answer from it, and takes a pre
 				expect(pins()).toEqual([c, b, a])
 				yield* TestClock.adjust(1_000)
 				expect(pins()).toEqual([c, b, a])
-				// No script heard it (a page still loading): Bark's, once the answer is late.
+				// A busy editor can report cancellation after the deadline.
+				press()
+				yield* TestClock.adjust(USE_BOTH_ANSWER_MS + 1)
+				answer(d, true)
+				yield* publish
+				expect(pins()).toEqual([c, b, a])
+				// A loading page may have no renderer to answer yet.
+				memory.emit({ _tag: "Start", id: browser.contentsOf(d!)!.id })
 				press()
 				yield* TestClock.adjust(USE_BOTH_ANSWER_MS - 1)
 				expect(pins()).toEqual([c, b, a])
 				yield* TestClock.adjust(2)
 				expect(pins()).toEqual([b, a])
+				memory.emit({ _tag: "Finish", id: browser.contentsOf(d!)!.id })
 				// Two quick presses the page left: two undos.
 				press()
 				press()
@@ -507,6 +516,61 @@ it("pairs each ⌘Z offered to the page with one answer from it, and takes a pre
 				expect(pins()).toEqual([])
 				yield* TestClock.adjust(1_000)
 				expect(pins()).toEqual([])
+			}),
+		"Memory",
+		{ desktop: { platform: "darwin" } },
+	))
+
+it("discards a pending ⌘Z when the user switches profiles before the page answers", () =>
+	withBrowserPlay(
+		({ memory }, browser) =>
+			Effect.gen(function* () {
+				const win = memory.commands.find((cmd) => cmd.op === "window")!
+				const first = browser.state().activeProfileId
+				const pinned = browser.openTab("https://first.example/", true, "Today")
+				browser.move(pinned, "Pinned", 0)
+				browser.runUserAction("NewProfile", "Ui")
+				yield* publishUntil("the new profile", () => browser.state().activeProfileId !== first)
+				browser.run({ _tag: "CloseOverlay" })
+				const tab = browser.openTab("https://second.example/", true, "Today")
+				browser.move(tab, "Pinned", 0)
+				yield* publish
+				memory.emit({ _tag: "ShortcutToPage", id: win.id, key: "⌘Z" })
+				browser.run({ _tag: "SelectProfile", id: first })
+				memory.emit({
+					_tag: "Message",
+					id: browser.contentsOf(tab)!.id,
+					channel: Channel.link,
+					payload: { _tag: "Undo", kept: false },
+				})
+				yield* TestClock.adjust(USE_BOTH_ANSWER_MS + 1)
+				yield* publish
+				expect(browser.state().activeProfileId).toBe(first)
+				expect(browser.state().tabs.find(({ id }) => id === pinned)?.zone).toBe("Pinned")
+			}),
+		"Memory",
+		{ desktop: { platform: "darwin" } },
+	))
+
+it("does not undo a move made after ⌘Z was sent to the page", () =>
+	withBrowserPlay(
+		({ memory }, browser) =>
+			Effect.gen(function* () {
+				const win = memory.commands.find((cmd) => cmd.op === "window")!
+				const tab = browser.openTab("https://news.example/", true, "Today")
+				browser.move(tab, "Pinned", 0)
+				yield* publish
+				memory.emit({ _tag: "ShortcutToPage", id: win.id, key: "⌘Z" })
+				browser.move(tab, "Today", 0)
+				memory.emit({
+					_tag: "Message",
+					id: browser.contentsOf(tab)!.id,
+					channel: Channel.link,
+					payload: { _tag: "Undo", kept: false },
+				})
+				yield* TestClock.adjust(USE_BOTH_ANSWER_MS + 1)
+				yield* publish
+				expect(browser.state().tabs.find(({ id }) => id === tab)?.zone).toBe("Today")
 			}),
 		"Memory",
 		{ desktop: { platform: "darwin" } },

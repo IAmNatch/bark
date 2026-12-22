@@ -50,7 +50,7 @@ export interface ShortcutsOptions {
 	readonly runFork: <A, E>(effect: Effect.Effect<A, E>) => Fiber.Fiber<A, E>
 	/** The main window. */
 	readonly window: () => HostWindow
-	readonly active: () => Page | undefined
+	readonly undoTarget: () => { readonly page: Page; readonly current: () => boolean } | undefined
 	/** The Little Arcs' and the mods' windows. */
 	readonly littleWindows: () => Iterable<HostWindow>
 	readonly modWindows: () => Iterable<HostWindow>
@@ -92,40 +92,39 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 	/** What Use Both remembers between presses (`use-both.ts`). */
 	let presses = NO_PRESSES
 
-	// ⌘Z goes to the page in front first (the native host, `offerUndo`), and Bark's script there answers
-	// it once the site's handlers ran (`link-page.ts`). An answer alone cannot run a shortcut: it is paired
-	// once with a native press sent to that same page while it was in front. Quick presses all reach the
-	// page before the first restores a tab, so the answer still counts once another tab is in front. A press
-	// no answer meets by `USE_BOTH_ANSWER_MS` reached no script of Bark's (a page still loading, a renderer
-	// not yet given the keyboard, a page Bark cannot run in), so nothing on the page can have used it.
-	// Answers come back in the order of the presses, so quick presses are settled one each, oldest first.
+	// Only a native press can trigger Undo. Match reports in order per page, even
+	// if a previous press has already brought a different tab to the front.
 	interface PendingUndo {
 		readonly page: Page["id"]
-		readonly at: number
 		readonly run: () => void
 	}
-	let pendingUndos: ReadonlyArray<PendingUndo> = []
-	const settle = (press: PendingUndo) => {
-		const before = pendingUndos.length
-		pendingUndos = pendingUndos.filter((each) => each !== press)
-		return pendingUndos.length < before
+	const pendingUndos: Array<PendingUndo> = []
+	const settle = (press: PendingUndo, undo: boolean) => {
+		const index = pendingUndos.indexOf(press)
+		if (index < 0) return
+		pendingUndos.splice(index, 1)
+		if (undo) press.run()
 	}
 	const pageAnsweredUndo = (page: Page, kept: boolean) => {
 		const press = pendingUndos.find((each) => each.page === page.id)
-		if (!press || !settle(press)) return
-		if (!kept && options.now() - press.at <= USE_BOTH_ANSWER_MS) press.run()
+		if (press) settle(press, !kept)
 	}
-	const offerUndo = (page: Page, run: () => void) => {
-		const press: PendingUndo = { page: page.id, at: options.now(), run }
-		pendingUndos = [...pendingUndos, press]
+	const offerUndo = (run: () => void) => {
+		const target = options.undoTarget()
+		if (!target) return
+		const press = {
+			page: target.page.id,
+			run: () => {
+				if (target.current()) run()
+			},
+		}
+		pendingUndos.push(press)
+		// Only a blank or loading tab gets a fallback. On a loaded page silence
+		// can mean a busy editor has already handled the key.
+		const url = target.page.url()
+		const fallback = !url || url === "about:blank" || target.page.isLoading()
 		options.runFork(
-			Effect.sleep(USE_BOTH_ANSWER_MS).pipe(
-				Effect.andThen(
-					Effect.sync(() => {
-						if (settle(press)) press.run()
-					}),
-				),
-			),
+			Effect.sleep(USE_BOTH_ANSWER_MS).pipe(Effect.andThen(Effect.sync(() => settle(press, fallback)))),
 		)
 	}
 
@@ -167,10 +166,7 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 			keys.set(key, {
 				priority,
 				toPage: (target) => {
-					if (key === "⌘Z" && role === "main") {
-						const page = options.active()
-						if (page) offerUndo(page, () => keys.get(key)?.run())
-					}
+					if (key === "⌘Z" && role === "main") offerUndo(() => keys.get(key)?.run())
 					if (priority === "UseBoth") pressedForPage(target, key)
 				},
 				run: () => {
@@ -224,7 +220,7 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 
 	/** Keeps and applies the user's shortcuts. */
 	const change = (next: KeyBindings) => {
-		pendingUndos = []
+		pendingUndos.length = 0
 		bindings.set(next)
 		options.save(next)
 		refresh()

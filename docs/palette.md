@@ -164,7 +164,10 @@ wakes (`navigationHistory.restore`). Each profile remembers its last 25 closed t
 `closed-tabs.json` (in memory only for the Private profile). Tabs agents close, tabs moved to another profile
 and Today tabs archived for being left unseen are left out; cleared ones are not.
 
-On macOS, [Undo Sidebar Action](settings.md#shortcuts) (⌘Z by default) undoes a tab close, an archive or a tab move within the current profile. The website and
-text fields get Undo first. A restored tab opens in the background unless there's no tab left. Clear Today
-and Archive Tabs Below come back together, up to the same 25-tab limit. Undo remembers actions from this
-session only. Use ⇧⌘T to reopen a single tab in front, including one from a previous session.
+On macOS, [Undo Sidebar Action](settings.md#shortcuts) (⌘Z by default) reverses the most recent tab
+close, manual archive or tab move in the current profile. Undo selects a single restored tab. When it
+restores several tabs from Clear Today or Archive Tabs Below, the current tab stays in front.
+
+Undo and ⇧⌘T share the same 25 closed tabs. Using one shortcut consumes the entries it restores, so the
+other can't reopen them again. Undo leaves the Archive intact and only covers the current session.
+After a restart, use ⇧⌘T to reopen a closed tab.

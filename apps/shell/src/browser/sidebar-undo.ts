@@ -26,6 +26,8 @@ export const leftPlace = (owner: Profile, id: TabId): LeftPlace | undefined => {
 	}
 }
 
+export type TrackMove = (owner: Profile, ids: ReadonlyArray<TabId>, zone: TabZone, run: () => void) => void
+
 interface Moved extends LeftPlace {
 	id: TabId
 	before: TabId | FolderId | undefined
@@ -52,8 +54,15 @@ export const makeSidebarUndo = (tabs: ReadonlyMap<TabId, OpenTab>) => {
 	const closes = new WeakMap<Closed, { sequence: number; id: TabId }>()
 	const moves = new WeakMap<Profile, Array<Move>>()
 
-	const trackMove = (owner: Profile, ids: ReadonlyArray<TabId>, run: () => void) => {
+	const trackMove: TrackMove = (owner, ids, zone, run) => {
+		// A split moves as one row, except when a pane leaves it to become a Favorite.
 		const moving = new Set(ids)
+		if (zone !== "Favorite") {
+			for (const split of owner.splits) {
+				if (!split.tabs.some((id) => moving.has(id))) continue
+				for (const id of split.tabs) moving.add(id)
+			}
+		}
 		const rows = owner.order.flatMap(({ id }) => {
 			if (!moving.has(id)) return []
 			const tab = tabs.get(id)
@@ -83,6 +92,8 @@ export const makeSidebarUndo = (tabs: ReadonlyMap<TabId, OpenTab>) => {
 		moves.set(owner, stack)
 	}
 
+	// Reopening allocates a fresh tab ID. Older moves can refer to the closed
+	// tab either as the tab that moved or as its next sibling.
 	const reopened = (owner: Profile, closed: Closed, id: TabId) => {
 		const previous = closes.get(closed)
 		if (!previous) return
@@ -93,7 +104,7 @@ export const makeSidebarUndo = (tabs: ReadonlyMap<TabId, OpenTab>) => {
 			}
 	}
 
-	const undo = (owner: Profile, reopen: () => void, restore: (row: Moved) => void) => {
+	const undo = (owner: Profile, reopen: (focus: boolean) => void, restore: (row: Moved) => void) => {
 		const stack = moves.get(owner)
 		const lastClose = () => {
 			const closed = owner.closed.at(-1)
@@ -106,10 +117,25 @@ export const makeSidebarUndo = (tabs: ReadonlyMap<TabId, OpenTab>) => {
 			stack.pop()
 			const rows = move.rows.filter(({ id }) => tabs.get(id)?.profile === owner)
 			if (!rows.length) continue
+			// Moving the first pane changes the zone of the whole split. Restore every
+			// pin's metadata while all panes are still in Today.
+			for (const row of rows) {
+				const tab = tabs.get(row.id)
+				if (tab && row.zone !== "Today" && placeInZone(owner.order, row.id)?.zone === "Today") {
+					tab.name = row.name
+					tab.pin = row.pin
+				}
+			}
 			// Restore from the bottom up so the next sibling is already in place, even
 			// when several selected tabs moved together or a new tab opened above them.
+			const restored = new Set<TabId>()
 			for (const row of rows.reverse()) {
-				const siblings = siblingsOf(owner, row).filter((each) => each.id !== row.id)
+				if (restored.has(row.id)) continue
+				const together = owner.splits.find((split) => split.tabs.includes(row.id))?.tabs ?? [row.id]
+				for (const id of together) restored.add(id)
+				const siblings = siblingsOf(owner, row).filter(
+					(each) => !together.some((id) => id === each.id),
+				)
 				const at =
 					row.before === undefined
 						? siblings.length
@@ -118,10 +144,16 @@ export const makeSidebarUndo = (tabs: ReadonlyMap<TabId, OpenTab>) => {
 			}
 			return
 		}
-		if (batch !== undefined) while (lastClose()?.sequence === batch) reopen()
+		if (batch === undefined) return
+		// Only a single restore takes focus. Count what remains, since ⇧⌘T
+		// may already have reopened some of the tabs from this batch.
+		const previous = owner.closed.at(-2)
+		const single = !previous || closes.get(previous)?.sequence !== batch
+		while (lastClose()?.sequence === batch) reopen(single)
 	}
 
 	return {
+		sequence: () => sequence,
 		available: (owner: Profile) => {
 			const closed = owner.closed.at(-1)
 			return (
