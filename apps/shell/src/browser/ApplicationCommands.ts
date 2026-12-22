@@ -1,10 +1,17 @@
 /** Window, profile and settings commands. Restart and quit share one download guard. */
 import { Desktop } from "@bark/engine/desktop"
-import { clampWindowOpacity, DEFAULT_THEME_ID, Overlay, SIDEBAR_WIDTH } from "@bark/protocol"
-import { Context, Effect, Layer, Match } from "effect"
+import {
+	backdropOf,
+	clampWindowOpacity,
+	DEFAULT_THEME_ID,
+	Overlay,
+	SIDEBAR_WIDTH,
+	withShader,
+} from "@bark/protocol"
+import { Context, Effect, Layer, Match, Semaphore } from "effect"
 import { live } from "../browser-model.ts"
 import { makeQuit } from "../quit.ts"
-import { deleteTheme, editActiveTheme, selectTheme, setActiveThemeMode } from "../themes.ts"
+import { activeTheme, deleteTheme, editActiveTheme, selectTheme, setActiveThemeMode } from "../themes.ts"
 import { Updater } from "../updater.ts"
 import { BrowserPrefs } from "./BrowserPrefs.ts"
 import { BrowserRuntime } from "./BrowserRuntime.ts"
@@ -65,6 +72,34 @@ export class ApplicationCommands extends Context.Service<ApplicationCommands>()(
 				askingToLeave,
 			})
 
+			/** One at a time: the first makes a preset's copy, which the next then changes. */
+			const shaderEdits = yield* Semaphore.make(1)
+			/**
+			 * Draws the active theme with a shader the native side lets in, and tells the theme editor what it
+			 * said. The theme may have changed while it was asked; then the shader was not written for this one.
+			 */
+			const editShader = (shader: string) =>
+				shaderEdits.withPermit(
+					Effect.gen(function* () {
+						const theme = activeTheme(themeStore.current())
+						const { problem } = yield* desktop.texture(
+							withShader(backdropOf(theme, appearance()), shader),
+							false,
+						)
+						if (activeTheme(themeStore.current()).id !== theme.id) return
+						if (Overlay.guards.ThemeEditor(overlays.current()))
+							overlays.replace(Overlay.cases.ThemeEditor.make({ checked: { shader, problem } }))
+						if (problem !== null) return
+						// Its colours as they are now, which may have moved since too.
+						const backdrop = backdropOf(activeTheme(themeStore.current()), appearance())
+						themeStore.change(
+							editActiveTheme(themeStore.current(), withShader(backdrop, shader), newThemeId()),
+						)
+					}).pipe(
+						Effect.catch((error) => Effect.logWarning("Could not check a theme's shader", error)),
+						Effect.withSpan("Browser.editThemeShader"),
+					),
+				)
 			const runFootAction = (id: "EditTheme" | "ImportArcThemes" | "ShowDownloads") => {
 				const closing = Match.value({ id, overlay: overlays.current() }).pipe(
 					Match.when({ id: "EditTheme", overlay: { _tag: "ThemeEditor" } }, () => true),
@@ -163,6 +198,7 @@ export class ApplicationCommands extends Context.Service<ApplicationCommands>()(
 				SelectTheme: ({ id }) => themeStore.change(selectTheme(themeStore.current(), id)),
 				EditTheme: ({ backdrop }) =>
 					themeStore.change(editActiveTheme(themeStore.current(), backdrop, newThemeId())),
+				EditThemeShader: ({ shader }) => void runFork(editShader(shader)),
 				SetThemeMode: ({ mode }) =>
 					themeStore.change(
 						setActiveThemeMode(themeStore.current(), appearance(), mode, newThemeId()),

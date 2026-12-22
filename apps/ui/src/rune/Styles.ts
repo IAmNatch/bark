@@ -469,6 +469,7 @@ export const backdropPaint = (backdrop: Backdrop, colors = blendedColors(backdro
 	const texture = textureOf(backdrop)
 	if (texture !== "Smooth") {
 		attrs.texture = texture.toLowerCase()
+		if (texture === "Custom" && backdrop.shader !== undefined) attrs.shader = backdrop.shader
 		attrs.grain = String(grainOpacity(backdrop.grain))
 	}
 	return attrs

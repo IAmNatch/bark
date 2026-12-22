@@ -94,6 +94,12 @@ impl Picture {
     }
 }
 
+/// A plain theme's picture as the window shows it, less its grain: its size and its pixels.
+pub fn plain(item: &Item) -> Option<(u32, u32, Vec<u8>)> {
+    let (w, h, bytes) = Backdrop::from(item, None)?.bytes(160, 100);
+    Some((w as u32, h as u32, bytes))
+}
+
 #[derive(PartialEq)]
 struct Backdrop {
     start: [f32; 4],
@@ -124,6 +130,13 @@ impl Backdrop {
     }
 
     fn raster(&self, w: usize, h: usize) -> Pixels {
+        let (w, h, bytes) = self.bytes(w, h);
+        let pixels = Pixels::new();
+        pixels.set(w as u32, h as u32, bytes);
+        pixels
+    }
+
+    fn bytes(&self, w: usize, h: usize) -> (usize, usize, Vec<u8>) {
         let mut bytes = Vec::with_capacity(w * h * 4);
 
         let (rx, ry) = if self.middle.is_some() {
@@ -155,9 +168,7 @@ impl Backdrop {
                 bytes.push(255)
             }
         }
-        let pixels = Pixels::new();
-        pixels.set(w as u32, h as u32, bytes);
-        pixels
+        (w, h, bytes)
     }
 }
 

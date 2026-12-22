@@ -28,10 +28,12 @@ mod rows;
 mod select;
 #[cfg(feature = "settings-player")]
 mod settings_player;
+mod shader;
 mod shell;
 #[cfg(target_os = "macos")]
 mod surface;
 mod texture;
+mod theme_pictures;
 mod tree;
 mod widget;
 mod wire;
@@ -539,6 +541,7 @@ fn main() {
                         bark_chromium::run_direct(cmd);
                         false
                     }),
+                    Line::Texture(cmd) => theme_pictures::handle(cmd),
                     Line::Command(cmd) => handle.update_if(move |_, _tx| {
                         // SAFETY: AppHandle runs on the main thread. Swift reads this string synchronously.
                         #[cfg(target_os = "macos")]
@@ -746,6 +749,7 @@ mod tests {
                 Line::Lost(report) => format!("lost {report}"),
                 #[cfg(all(feature = "chromium", target_os = "macos"))]
                 Line::Chromium(_) => "chromium".into(),
+                Line::Texture(_) => "texture".into(),
                 Line::Command(_) => "command".into(),
                 Line::Skip => "skip".into(),
             };

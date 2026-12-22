@@ -2,7 +2,15 @@ import { waitFor } from "./wait-for.ts"
 import { type BrowserState, type Download, DownloadId, type Theme, ThemeId } from "@bark/protocol"
 import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
-import { blurredDisc, downloadsBox, editorBox, pickerBox, tileColumns, waveWidth } from "./Cards.ts"
+import {
+	blurredDisc,
+	downloadsBox,
+	editorBox,
+	pickerBox,
+	shaderBox,
+	tileColumns,
+	waveWidth,
+} from "./Cards.ts"
 import type { Patch } from "./Host.ts"
 import { documentFixture } from "./fixture.ts"
 
@@ -64,6 +72,19 @@ it("puts the profile editor above its anchor, below it for want of room, and ins
 		top: 14,
 	})
 	expect(pickerBox({ x: 500, y: 600 }, grids, { width: 600, height: 900 }).left).toBe(600 - 268)
+})
+
+it("puts the shader's panel beside the theme editor's popover, and over it with no room there", () => {
+	const beside = shaderBox(testBrowser, { width: 1440, height: 900 })
+	expect(beside).toEqual({ left: 274 + 292 + 10, top: 432, width: 520, height: 452 })
+	// Narrower first, down to 300; then it comes back over the popover, whole.
+	const narrower = shaderBox(testBrowser, { width: 1000, height: 900 })
+	expect(narrower.left).toBe(576)
+	expect(narrower.width).toBeLessThan(520)
+	const over = shaderBox(testBrowser, { width: 700, height: 900 })
+	expect(over.width).toBe(300)
+	expect(over.left + over.width).toBe(700 - 8 - 8)
+	expect(shaderBox(testBrowser, { width: 200, height: 900 }).left).toBeGreaterThanOrEqual(8)
 })
 
 it("sizes the downloads card as `.dl-card` does and its tiles as the grid's columns", () => {
@@ -152,6 +173,7 @@ it("draws the theme editor's handles, swatches and dials from the theme being ed
 			"aurora",
 			"halo",
 			"dither",
+			"custom",
 		])
 		expect(new Set(textures.map((each) => each.fill)).size).toBe(1)
 		expect(textures.filter((each) => each.after?.includes("ink-text"))).toHaveLength(1)

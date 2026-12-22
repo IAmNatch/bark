@@ -111,18 +111,23 @@ export const backdropFor = (backdrop: Backdrop, scheme: Scheme): Backdrop => {
 	}
 }
 
-const otherScheme = (scheme: Scheme): Scheme => (scheme === "Light" ? "Dark" : "Light")
+const sameColors = Schema.toEquivalence(Schema.Array(Schema.String))
 
 /**
- * The theme with the backdrop it shows now replaced: what editing it in the theme editor does. An `Auto` theme's other version follows the edit, made for its own scheme, so the light and dark
- * versions stay one theme.
+ * The theme with the backdrop it shows now replaced: what editing it in the theme editor does. An `Auto`
+ * theme's other version follows the edit, made for its own scheme, so the light and dark versions stay one
+ * theme; it keeps its own colours when the edit left these alone (a texture, a shader, the grain).
  */
 export const withEditedBackdrop = (theme: Theme, backdrop: Backdrop): Theme => ({
 	...theme,
 	look: ThemeLook.match(theme.look, {
 		Fixed: () => ThemeLook.cases.Fixed.make({ backdrop }),
-		Adaptive: () => {
-			const other = backdropFor(backdrop, otherScheme(backdrop.scheme))
+		Adaptive: ({ light, dark }) => {
+			const [was, beside] = backdrop.scheme === "Light" ? [light, dark] : [dark, light]
+			const recolored = !sameColors(was.colors, backdrop.colors)
+			const other = recolored
+				? backdropFor(backdrop, beside.scheme)
+				: { ...backdrop, scheme: beside.scheme, colors: beside.colors }
 			return backdrop.scheme === "Light"
 				? ThemeLook.cases.Adaptive.make({ light: backdrop, dark: other })
 				: ThemeLook.cases.Adaptive.make({ light: other, dark: backdrop })

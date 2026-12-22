@@ -9,6 +9,7 @@ import { Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { NativeClass } from "../native-contract.ts"
 import type { Drawn } from "./overlays.ts"
+import { makeShaderPanel, ShaderPanelData, shaderPanelEvents } from "./shader-panel.ts"
 
 const decodePoint = Schema.decodeUnknownOption(Schema.Struct({ x: Schema.Finite, y: Schema.Finite }))
 const decodeValue = Schema.decodeUnknownOption(Schema.Struct({ value: Schema.String }))
@@ -51,6 +52,8 @@ export const ThemeEditorOverlay = UI.extension({
 		texture: ThemeTexture,
 		intensity: Schema.Finite,
 		grain: Schema.Finite,
+		/** The panel a shader is written in, while it is open. */
+		shader: Schema.NullOr(ShaderPanelData),
 	}),
 	events: {
 		dismiss: Schema.Struct({}),
@@ -65,6 +68,7 @@ export const ThemeEditorOverlay = UI.extension({
 		importArcThemes: Schema.Struct({}),
 		selectTexture: Schema.Struct({ texture: ThemeTexture }),
 		changeIntensity: Schema.Struct({ value: Schema.Finite }),
+		...shaderPanelEvents,
 	},
 	platforms: ["web"],
 })
@@ -201,6 +205,11 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 				let nextBtn: typeof node | undefined
 				let themesList: typeof node | undefined
 				const placeNodes: Array<typeof node> = []
+				let shaderPanel: ReturnType<typeof makeShaderPanel<typeof node>> | undefined
+				const closeShaderPanel = () => {
+					if (shaderPanel !== undefined) kit.remove(shaderPanel.node)
+					shaderPanel = undefined
+				}
 
 				return {
 					node,
@@ -236,6 +245,7 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							addBtn = undefined
 							prevBtn = undefined
 							nextBtn = undefined
+							closeShaderPanel()
 							return
 						}
 						kit.attr(node, "class", v.leaving ? `shown ${NativeClass.leaving}` : "shown")
@@ -369,13 +379,19 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								"aria-label": "Texture",
 							})
 							for (const texture of ThemeTexture.literals) {
+								const custom = texture === "Custom"
 								const btn = kit.el("button", {
 									type: "button",
 									class: "te-texture",
 									"data-texture": texture,
 									"aria-label": texture,
-									title: texture,
+									title: custom ? "Custom: write a shader" : texture,
 								})
+								if (custom)
+									kit.append(
+										btn,
+										kit.el("span", { class: "icon icon-sliders", "aria-hidden": "true" }),
+									)
 								kit.on(btn, {
 									click: (_payload, onMessage) =>
 										fire("selectTexture", { texture }, onMessage),
@@ -565,6 +581,14 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 						if (dialNode !== undefined) {
 							kit.attr(dialNode, "aria-valuenow", String(Math.round(v.grain * 100)))
 							kit.attr(dialNode, "data-value", v.grain.toFixed(3))
+						}
+						if (v.shader === null) closeShaderPanel()
+						else {
+							if (shaderPanel === undefined) {
+								shaderPanel = makeShaderPanel(kit, fire)
+								kit.append(node, shaderPanel.node)
+							}
+							shaderPanel.set(v.shader, v.dark, v.leaving)
 						}
 					},
 				}

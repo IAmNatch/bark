@@ -6,6 +6,7 @@
  * Arc's own themes import into this shape (`apps/shell/src/arc-themes.ts`).
  */
 import { Match, Schema } from "effect"
+import { ThemeShader } from "./shader.ts"
 
 export const ThemeId = Schema.String.pipe(Schema.brand("ThemeId"))
 export type ThemeId = typeof ThemeId.Type
@@ -25,9 +26,9 @@ export const MAX_THEME_COLORS = 3
 /**
  * How a backdrop lays its colours out: `Smooth`, a plain gradient, or a shape the window's own shader draws
  * (`backdrop.wgsl`) out of those same colours: pools that run together, folds of silk, curtains of
- * light, a sun, or an ordered dither.
+ * light, a sun, or an ordered dither. `Custom` is drawn by the theme's own (`shader.ts`).
  */
-export const ThemeTexture = Schema.Literals(["Smooth", "Mesh", "Silk", "Aurora", "Halo", "Dither"])
+export const ThemeTexture = Schema.Literals(["Smooth", "Mesh", "Silk", "Aurora", "Halo", "Dither", "Custom"])
 export type ThemeTexture = typeof ThemeTexture.Type
 
 export const Backdrop = Schema.Struct({
@@ -42,6 +43,8 @@ export const Backdrop = Schema.Struct({
 	scheme: Scheme,
 	/** Left out for `Smooth`, as every theme saved before there were textures is. */
 	texture: Schema.optionalKey(ThemeTexture),
+	/** What `Custom` draws. Kept while another texture shows, so going back to it brings it back. */
+	shader: Schema.optionalKey(ThemeShader),
 })
 export type Backdrop = typeof Backdrop.Type
 
@@ -57,6 +60,13 @@ export const textureOf = (backdrop: Backdrop): ThemeTexture => backdrop.texture 
 
 export const withTexture = ({ texture: _, ...plain }: Backdrop, texture: ThemeTexture): Backdrop =>
 	texture === "Smooth" ? plain : { ...plain, texture }
+
+/** The backdrop drawn by `shader`. */
+export const withShader = (backdrop: Backdrop, shader: string): Backdrop => ({
+	...backdrop,
+	texture: "Custom",
+	shader,
+})
 
 /** Where a theme came from: Bark's own presets, one the user made, or a space's theme imported from Arc. */
 export const ThemeOrigin = Schema.Literals(["Preset", "Custom", "Arc"])

@@ -95,6 +95,7 @@ const COUNTED = {
 	SelectTheme: true,
 	// Many times a second while the editor is dragged.
 	EditTheme: false,
+	EditThemeShader: false,
 	PlayHaptic: false,
 	SetThemeMode: true,
 	DeleteTheme: true,

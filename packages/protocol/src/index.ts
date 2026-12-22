@@ -321,8 +321,22 @@ export {
 	ThemeOrigin,
 	ThemeTexture,
 	WindowTranslucency,
+	withShader,
 	withTexture,
 } from "./theme.ts"
+export {
+	MAX_SHADER_LENGTH,
+	MAX_SHADER_SLIDERS,
+	SHADER_GUIDE,
+	SHADER_HELPERS,
+	SHADER_STARTERS,
+	ShaderProblem,
+	shaderProblemText,
+	type ShaderSlider,
+	shaderSliders,
+	ThemeShader,
+	withShaderSlider,
+} from "./shader.ts"
 export {
 	DEFAULT_PROFILE_ID,
 	nextProfileIcon,

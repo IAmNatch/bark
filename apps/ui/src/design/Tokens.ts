@@ -420,7 +420,7 @@ const barkDesignSystem = createDesignSystem(barkTokens, {
 			chipMinH: 23,
 			tokenH: 24,
 			swatchSm: 24,
-			swatchWide: 36,
+			swatchWide: 32,
 			controlXs: 26,
 			controlSm: 28,
 			controlMd: 30,

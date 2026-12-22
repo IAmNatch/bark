@@ -10,8 +10,10 @@ import {
 	CONTENT_INSET,
 	DEFAULT_THEME,
 	pageTopOf,
+	SHADER_STARTERS,
 	textureOf,
 	ThemeTexture,
+	withShader,
 	withTexture,
 } from "@bark/protocol"
 import type { BrandedStyle, PrimitiveStateKey } from "@mapletechlabs/tessera/style"
@@ -41,6 +43,8 @@ type Attrs = Record<string, string>
 const EDITOR = { width: 292, padding: 6, pad: 278 }
 /** What the popover holds: the pad, the themes' row (12 + 32 + 6), the textures' (4 + 28 + 8) and the dials' (4 + 60 + 8). */
 const EDITOR_HEIGHT = 2 * EDITOR.padding + EDITOR.pad + 50 + 40 + 72
+/** `.te-shader`: how wide it is where the window has the room, how far from the popover, and its parts apart. */
+const SHADER_PANEL = { width: 520, least: 300, gap: 10, padding: 14, between: 10 }
 /** `.te-dials`: its insets, the gap between the wave and the dial, and the dial's side. */
 const DIALS = { left: 12, right: 10, gap: 14, dial: 60 }
 /** `.te-glow.at-<n>`: where each glow's box starts, as shares of the page. It is 28% of it wide. */
@@ -83,6 +87,16 @@ const TE_CLASS_STYLES = new Map<string, BrandedStyle<"bark">>([
 	["te-dials", cardStyles.teDials],
 	["te-wave", cardStyles.teWave],
 	["te-dial", cardStyles.teDial],
+	["te-shader-header", cardStyles.teShaderHeader],
+	["te-shader-title", cardStyles.teShaderTitle],
+	["te-starters", cardStyles.teStarters],
+	["te-shader-field", cardStyles.teShaderField],
+	["te-shader-said", cardStyles.teShaderSaid],
+	["wrong", cardStyles.teShaderWrong],
+	["te-knobs", cardStyles.teKnobs],
+	["te-knob", cardStyles.teKnob],
+	["te-knob-label", cardStyles.teKnobLabel],
+	["te-knob-value", cardStyles.teKnobValue],
 ])
 
 const DL_CLASS_STYLES = new Map<string, BrandedStyle<"bark">>([
@@ -128,6 +142,7 @@ const BOX = [
 
 const GLYPHS: readonly (readonly [part: string, side: string])[] = [
 	["te-import", "13"],
+	["te-texture", "13"],
 	["te-theme-delete", "8"],
 	["dl-round", "14"],
 	["dl-show-all", "12"],
@@ -180,6 +195,18 @@ const pageLeft = (state: BrowserState) => (state.sidebarVisible ? state.sidebarW
 export const editorBox = (state: BrowserState, h: number) => {
 	const height = Math.max(1, Math.min(EDITOR_HEIGHT, h - 32))
 	return { left: pageLeft(state) + 14, top: h - CONTENT_INSET - 8 - height, width: EDITOR.width, height }
+}
+
+/**
+ * The shader's panel, beside the popover and as tall. A window without the room for both keeps the panel
+ * whole, over the popover, which closing it uncovers.
+ */
+export const shaderBox = (state: BrowserState, { width: w, height: h }: Size) => {
+	const { left, top, width: popover, height } = editorBox(state, h)
+	const end = w - CONTENT_INSET - 8
+	const beside = left + popover + SHADER_PANEL.gap
+	const width = Math.min(SHADER_PANEL.width, Math.max(SHADER_PANEL.least, end - beside))
+	return { left: Math.max(CONTENT_INSET, Math.min(beside, end - width)), top, width, height }
 }
 
 /** The wave's track: what the dials' row leaves beside the dial. */
@@ -489,7 +516,8 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 	if (has("te-glow") || has("te-wave-track") || has("te-wave-line")) a.hidden = "1"
 	if (parent?.has("te-dial")) a.hidden = "1"
 	if (has("te-popover") && state) {
-		const box = editorBox(state, h)
+		const shader = has("te-shader")
+		const box = shader ? shaderBox(state, { width: w, height: h }) : editorBox(state, h)
 		Object.assign(
 			a,
 			nativeStyle(
@@ -498,9 +526,9 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 					shadow: "palette",
 					width: box.width,
 					height: box.height,
-					padding: EDITOR.padding,
+					padding: shader ? SHADER_PANEL.padding : EDITOR.padding,
 					radius: 20,
-					gap: 0,
+					gap: shader ? SHADER_PANEL.between : 0,
 				},
 				false,
 			),
@@ -509,7 +537,7 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 				left: String(box.left),
 				top: String(box.top),
 				panel: "1",
-				scroll: "1",
+				...(!shader && { scroll: "1" }),
 				shadows: "0 0 0 0.5 #0000001a|#ffffff1f inset",
 				color: "ink-text",
 			},
@@ -559,11 +587,19 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 		}
 	}
 	if (has("te-texture") && state) {
-		const texture = get("data-texture")
 		const { backdrop } = shownTheme(state)
-		// The theme as it is, in each texture.
-		if (isTexture(texture))
-			Object.assign(a, backdropPaint(withTexture(backdrop, texture)), { flat: "1", backdrop: "1" })
+		// The theme as it is, in each texture and in each shader to start from.
+		const shader = get("data-shader")
+		const texture = get("data-texture")
+		const shown =
+			shader !== undefined
+				? withShader(backdrop, shader)
+				: texture === "Custom"
+					? withShader(backdrop, backdrop.shader ?? SHADER_STARTERS[0].shader)
+					: isTexture(texture)
+						? withTexture(backdrop, texture)
+						: undefined
+		if (shown) Object.assign(a, backdropPaint(shown), { flat: "1", backdrop: "1" })
 		a.after = has("selected")
 			? numberRow("after", [-3, -3, -3, -3, null, null, 11], "-", "1.5", "ink-text")
 			: numberRow("after", [0, 0, 0, 0, null, null, 8], "-", "0.5", "#00000024|#ffffff2e")
@@ -571,6 +607,17 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 	if (n.tag === "input" && parent?.has("te-wave")) {
 		for (const key of ["radius", "grow", "fill", "justify"]) delete a[key]
 		Object.assign(a, { width: String(waveWidth()), height: "52", wave: String(waveWidth()) })
+	}
+	if (n.tag === "input" && parent?.has("te-knob")) {
+		for (const key of ["radius", "fill", "justify"]) delete a[key]
+		Object.assign(a, resolveStyle(cardStyles.teKnobInput, { theme: barkThemes.cards }), {
+			slider: numberRow("slider", [4, 14]),
+			sliderTrack: "ink-text@0.14",
+			range: get("value") ?? "0",
+			min: "0",
+			step: "1",
+			label: get("aria-label") ?? "",
+		})
 	}
 	if (has("te-dial")) {
 		const grain = Number(get("aria-valuenow") ?? "0") / 100

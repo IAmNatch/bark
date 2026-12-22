@@ -5,7 +5,8 @@
  * saturation; the first takes the others along, so they keep going together), `+` and `−` to add or drop
  * a colour, a shuffle for colours that go together, and Auto, Light and Dark along its top; a row of every theme to switch to, a page at a
  * time, ending with importing Arc's; the theme in each texture, to pick one; a wave to slide for intensity and a dial to turn for grain, which tap
- * the trackpad at each step they pass, as Arc's do. It is
+ * the trackpad at each step they pass, as Arc's do. The last texture is a shader of the theme's own: choosing it
+ * opens a panel beside the popover to write one in, and the window draws it as it is typed. It is
  * drawn in the overlay's view, over the page, while `BrowserState.overlay` is `ThemeEditor`; a press
  * outside it or Escape closes it.
  *
@@ -17,15 +18,21 @@ import {
 	BrowserState,
 	hasOverlay,
 	type HapticPattern,
+	MAX_SHADER_LENGTH,
 	MAX_THEME_COLORS,
 	modeOf,
+	SHADER_STARTERS,
+	shaderProblemText,
+	shaderSliders,
 	ShellCommand,
 	ThemeId,
 	ThemeMode,
+	ThemeShader,
 	ThemeTexture,
 	backdropOf,
 	pickableThemes,
 	textureOf,
+	withShaderSlider,
 	withTexture,
 } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
@@ -76,6 +83,10 @@ const ThemeEditorMessage = UiSchema.TaggedEnum({
 	ClickedNextThemes: {},
 	ClickedDeleteTheme: { id: ThemeId },
 	ClickedImportArcThemes: {},
+	ClosedShader: {},
+	PickedShader: { shader: Schema.String },
+	ChangedShader: { value: Schema.String },
+	SlidShader: { name: Schema.String, value: Schema.Finite },
 })
 
 const ThemeEditorModel = Schema.Struct({
@@ -92,6 +103,10 @@ const ThemeEditorModel = Schema.Struct({
 	 */
 	intensity: Schema.NullOr(Schema.Finite),
 	grain: Schema.NullOr(Schema.Finite),
+	/** The shader in the panel, which is open while there is one. The window draws it once it is let in. */
+	shader: Schema.NullOr(Schema.String),
+	/** The last one the user wrote, kept beside the starters so that trying one loses nothing. */
+	written: Schema.NullOr(Schema.String),
 })
 type ThemeEditorModel = typeof ThemeEditorModel.Type
 
@@ -116,6 +131,48 @@ class RollDice extends Command.Service<RollDice>()("theme/RollDice", {
 			),
 		),
 	)
+}
+
+/** How long typing pauses before the window tries what was typed. */
+export const SHADER_WAIT_MS = 200
+
+/** Asks the shell to draw the theme with a shader after `wait`, unless another is asked for first. */
+class DrawShader extends Command.Service<DrawShader>()("theme/DrawShader", {
+	args: { shader: ThemeShader, wait: Schema.Int },
+	success: Component.Noop,
+	mode: "switch",
+}) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const bridge = yield* ShellBridge
+			return ({ shader, wait }) =>
+				Effect.sleep(wait).pipe(
+					Effect.andThen(bridge.send(ShellCommand.cases.EditThemeShader.make({ shader }))),
+					Effect.as(Component.noop),
+				)
+		}),
+	)
+}
+
+const isStarter = (shader: string) => SHADER_STARTERS.some((each) => each.shader === shader)
+
+/** The shader of the theme the window shows, or null while it is drawn another way. */
+const shaderOf = (browser: BrowserState | null) => {
+	const { backdrop } = shownTheme(browser)
+	return textureOf(backdrop) === "Custom" ? (backdrop.shader ?? null) : null
+}
+
+/** What the panel shows: the starters and what the user wrote, the shader and its sliders. */
+const shaderPanel = (browser: BrowserState, shader: string, written: string | null) => {
+	const checked = browser.overlay?._tag === "ThemeEditor" ? browser.overlay.checked : undefined
+	return {
+		text: shader,
+		problem: checked?.problem ? shaderProblemText(checked.problem) : null,
+		starters: [...SHADER_STARTERS, ...(written === null ? [] : [{ name: "Yours", shader: written }])].map(
+			(each) => ({ ...each, selected: each.shader === shader }),
+		),
+		sliders: shaderSliders(shader),
+	}
 }
 
 const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "ThemeEditor")
@@ -162,14 +219,37 @@ const pageOfSelected = (browser: BrowserState) =>
 		),
 	)
 
+/**
+ * The panel's shader as `state` comes in: an agent may give the theme another while the panel shows the
+ * one it had, and then the panel shows that.
+ */
+const followed = ({ browser, shader }: ThemeEditorModel, state: BrowserState) => {
+	const next = shaderOf(state)
+	return shader !== null && next !== null && shader === shaderOf(browser) ? next : shader
+}
+
 const ThemeEditorNoDeps = ThemeEditorDef.make({
-	init: () => ({ browser: null, leaving: null, dragging: null, page: 0, intensity: null, grain: null }),
+	init: () => ({
+		browser: null,
+		leaving: null,
+		dragging: null,
+		page: 0,
+		intensity: null,
+		grain: null,
+		shader: null,
+		written: null,
+	}),
 	update: {
 		ChangedBrowserState: ($, { state }) => {
 			// Open, or opened again mid-exit, which turns the exit around from wherever it got to.
 			if (isOpen(state))
 				return isOpen($.model.browser)
-					? $.evolve({ browser: state, leaving: null, page: clampPage(state, $.model.page) })
+					? $.evolve({
+							browser: state,
+							leaving: null,
+							page: clampPage(state, $.model.page),
+							shader: followed($.model, state),
+						})
 					: // Opened, it shows the page with the selected theme, and the dials start from the theme's.
 						$.evolve({
 							browser: state,
@@ -177,6 +257,7 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 							page: pageOfSelected(state),
 							intensity: null,
 							grain: null,
+							shader: null,
 						})
 			return isOpen($.model.browser)
 				? $.evolve({ browser: state, leaving: $.model.browser, dragging: null }).run(
@@ -191,7 +272,8 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 		},
 		CompletedWaitForExit: ($) =>
 			$.model.leaving === null ? $.model : $.evolve({ leaving: null }).run(finishExit),
-		PressedEscape: ($) => $.run(closeOverlay),
+		// Escape takes away what opened last.
+		PressedEscape: ($) => ($.model.shader === null ? $.run(closeOverlay) : $.evolve({ shader: null })),
 		PressedPad: ($, point) => {
 			const colors = shownTheme($.model.browser).backdrop.colors
 			const index = nearestHandle(colors, point)
@@ -227,10 +309,41 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 				),
 			),
 		ClickedMode: ($, { mode }) => $.run(send(ShellCommand.cases.SetThemeMode.make({ mode }))),
-		ClickedTexture: ($, { texture }) =>
-			textureOf(shownTheme($.model.browser).backdrop) === texture
+		ClickedTexture: ($, { texture }) => {
+			const { backdrop } = shownTheme($.model.browser)
+			if (texture === "Custom") {
+				// The theme's own, which it keeps while it shows another texture, or one to start from.
+				const shader = backdrop.shader ?? SHADER_STARTERS[0].shader
+				return $.model.shader === null
+					? $.evolve({ shader }).run(DrawShader.make({ shader, wait: 0 }))
+					: $.evolve({ shader: null })
+			}
+			const closed = $.evolve({ shader: null })
+			return textureOf(backdrop) === texture
+				? closed
+				: closed.run(editBackdrop($.model, (each) => withTexture(each, texture)))
+		},
+		ClosedShader: ($) => $.evolve({ shader: null }),
+		PickedShader: ($, { shader }) => {
+			const last = $.model.shader
+			return $.evolve({
+				shader,
+				written: last === null || isStarter(last) ? $.model.written : last,
+			}).run(DrawShader.make({ shader, wait: 0 }))
+		},
+		ChangedShader: ($, { value }) => {
+			const shader = value.slice(0, MAX_SHADER_LENGTH)
+			return $.model.shader === null || shader === $.model.shader
 				? $.model
-				: $.run(editBackdrop($.model, (backdrop) => withTexture(backdrop, texture))),
+				: $.evolve({ shader, written: shader }).run(DrawShader.make({ shader, wait: SHADER_WAIT_MS }))
+		},
+		SlidShader: ($, { name, value }) => {
+			if ($.model.shader === null) return $.model
+			const shader = withShaderSlider($.model.shader, name, value).slice(0, MAX_SHADER_LENGTH)
+			return shader === $.model.shader
+				? $.model
+				: $.evolve({ shader, written: shader }).run(DrawShader.make({ shader, wait: 0 }))
+		},
 		ChangedIntensity: ($, { value }) => {
 			const from = $.model.intensity ?? shownTheme($.model.browser).backdrop.intensity
 			const edited = $.evolve({ intensity: value }).run(
@@ -255,7 +368,8 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 			$.model.browser === null
 				? $.model
 				: $.evolve({ page: clampPage($.model.browser, $.model.page + 1) }),
-		ClickedTheme: ($, { id }) => $.run(send(ShellCommand.cases.SelectTheme.make({ id }))),
+		ClickedTheme: ($, { id }) =>
+			$.evolve({ shader: null }).run(send(ShellCommand.cases.SelectTheme.make({ id }))),
 		ClickedDeleteTheme: ($, { id }) => $.run(send(ShellCommand.cases.DeleteTheme.make({ id }))),
 		ClickedImportArcThemes: ($) => $.run(runAction("ImportArcThemes")),
 	},
@@ -329,6 +443,8 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 				texture: shown === null ? "Smooth" : textureOf(shown.backdrop),
 				intensity: shown?.backdrop.intensity ?? 0,
 				grain: shown?.backdrop.grain ?? 0,
+				shader:
+					open && model.shader !== null ? shaderPanel(browser, model.shader, model.written) : null,
 			})
 			.on("dismiss", () => ThemeEditorMessage.PressedOutside())
 			.on("selectMode", ({ mode }) => ThemeEditorMessage.ClickedMode({ mode }))
@@ -341,10 +457,16 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 			.on("selectTheme", ({ id }) => ThemeEditorMessage.ClickedTheme({ id: ThemeId.make(id) }))
 			.on("deleteTheme", ({ id }) => ThemeEditorMessage.ClickedDeleteTheme({ id: ThemeId.make(id) }))
 			.on("importArcThemes", () => ThemeEditorMessage.ClickedImportArcThemes())
+			.on("closeShader", () => ThemeEditorMessage.ClosedShader())
+			.on("pickShader", ({ shader }) => ThemeEditorMessage.PickedShader({ shader }))
+			.on("changeShader", ({ value }) => ThemeEditorMessage.ChangedShader({ value }))
+			.on("slideShader", ({ name, value }) => ThemeEditorMessage.SlidShader({ name, value }))
 			.on("changeIntensity", ({ value }) => ThemeEditorMessage.ChangedIntensity({ value }))
 	},
 })
 
 export const ThemeEditor = ThemeEditorNoDeps.pipe(
-	Component.provide(Layer.mergeAll(WaitForExit.layer, RollDice.layer, SendShellCommand.layer)),
+	Component.provide(
+		Layer.mergeAll(WaitForExit.layer, RollDice.layer, DrawShader.layer, SendShellCommand.layer),
+	),
 )

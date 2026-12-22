@@ -1,6 +1,7 @@
 //! A theme's texture (`ThemeTexture` in `@bark/protocol`): its colours as pools, silk, curtains of light,
-//! a sun or a dither, where a plain theme shows a gradient (`backdrop.rs`). `backdrop.wgsl` draws it in an
-//! effect slot (`El::effect`) that `metal.rs` hands here.
+//! a sun, a dither or whatever its own shader makes of them (`shader.rs`), where a plain theme shows a
+//! gradient (`backdrop.rs`). `backdrop.wgsl` draws it in an effect slot (`El::effect`) that `metal.rs`
+//! hands here.
 //!
 //! What costs in it, where its shapes lie, is kept in a small picture, a texel every `STEP` points, and
 //! worked out again only when that changes. So a window at rest under one draws no frames of its own,
@@ -8,10 +9,13 @@
 //! `FLOW` seconds as a theme comes on or changes, and then hold still: a backdrop that moved for as long
 //! as the window was open would keep Bark and WindowServer busy all day, as `metal.rs` says of its ring.
 use super::contract::cls;
+use super::shader::{self, KNOBS, Program, Shader};
 use super::{Item, Tree};
 use rune::compose::{DeviceKey, Frame};
 use rune::render::{CLIP_WGSL, EffectSite, Instance, KIND_EFFECT};
 use rune::{El, col, color::hex};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The slot's `El::effect` mark.
 pub const TEXTURE: u32 = 0x7465_7874;
@@ -30,6 +34,7 @@ const FULL_GRAIN: f32 = 0.55;
 const FIELD: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
 const SHADER: &str = concat!(
+    include_str!("shapes.wgsl"),
     include_str!("backdrop.wgsl"),
     r"
 struct U {
@@ -69,20 +74,22 @@ fn decode(x: vec3f) -> vec3f {
 "
 );
 
-const FIELD_SHADER: &str = concat!(
-    include_str!("backdrop.wgsl"),
-    r"
-struct F { kind: f32, time: f32, focus: f32, aspect: f32, size: vec2f, pad: vec2f }
-@group(0) @binding(0) var<uniform> f: F;
-@vertex fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
-    return vec4f(f32(vi & 1u) * 4. - 1., f32(vi >> 1u) * 4. - 1., 0., 1.);
-}
+/// Draws the picture of one of Bark's own shapes; a theme's own shader has a pass like it (`shader.rs`).
+fn field_shader() -> String {
+    format!(
+        "{}{}{}{}",
+        include_str!("shapes.wgsl"),
+        include_str!("backdrop.wgsl"),
+        shader::PASS,
+        r"
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let f = bark_field;
     let p = pos.xy / f.size * vec2f(f.aspect, 1.);
     return vec4f(field(u32(f.kind), p, f.time, f.focus), 0., 0.);
 }
 "
-);
+    )
+}
 
 /// What a part's attributes say of its theme's texture.
 #[derive(Clone, Copy, PartialEq)]
@@ -97,9 +104,11 @@ pub struct Look {
     window: bool,
 }
 
-/// The number `backdrop.wgsl` knows a texture by.
-fn kind(name: &str) -> Option<u8> {
+/// The number `backdrop.wgsl` knows a texture by, or a theme's own shader's place (`shader::kind`), which
+/// is Mesh when there is none that can be drawn.
+fn kind(name: &str, source: Option<&String>) -> Option<u8> {
     Some(match name {
+        "custom" => source.and_then(|source| shader::kind(source)).unwrap_or(1),
         "mesh" => 1,
         "silk" => 2,
         "aurora" => 3,
@@ -112,33 +121,45 @@ fn kind(name: &str) -> Option<u8> {
 impl Item {
     /// The texture this part shows its theme as; none for a plain one.
     pub(crate) fn texture(&self) -> Option<Look> {
-        let kind = kind(self.attrs.get("texture")?)?;
-        let stop = |key: &str| {
-            let [r, g, b, _] = hex(self.attrs.get(key)?)?.premul_srgb(1.);
-            Some([r, g, b].map(|c| (c * 255.).round() as u8))
-        };
-        let (start, end) = (stop("fill")?, stop("end")?);
-        let between = std::array::from_fn(|k| start[k].midpoint(end[k]));
-        let grain = self.attrs.get("grain").and_then(|v| v.parse::<f32>().ok());
-        Some(Look {
-            kind,
-            stops: [start, stop("middle").unwrap_or(between), end],
-            light: self.attrs.get("scheme").is_some_and(|scheme| scheme == "light"),
-            grain: (grain.unwrap_or(0.) / FULL_GRAIN).clamp(0., 1.),
-            strength: self.strength().unwrap_or(1.).clamp(0., 1.),
-            window: self.class(cls::APP),
-        })
+        // Most parts are asked and few have one.
+        self.attrs.contains_key("texture").then(|| {
+            Look::of(&self.attrs, self.class(cls::APP), self.strength().unwrap_or(1.))
+        }).flatten()
     }
 }
 
 impl Look {
+    /// What `backdropPaint` (`Styles.ts`) says of a texture; `window` when it fills the main window.
+    pub(crate) fn of<S: std::hash::BuildHasher>(
+        attrs: &HashMap<String, String, S>,
+        window: bool,
+        strength: f32,
+    ) -> Option<Self> {
+        let kind = kind(attrs.get("texture")?, attrs.get("shader"))?;
+        let stop = |key: &str| {
+            let [r, g, b, _] = hex(attrs.get(key)?)?.premul_srgb(1.);
+            Some([r, g, b].map(|c| (c * 255.).round() as u8))
+        };
+        let (start, end) = (stop("fill")?, stop("end")?);
+        let between = std::array::from_fn(|k| start[k].midpoint(end[k]));
+        let number = |key: &str| attrs.get(key).and_then(|v| v.parse::<f32>().ok());
+        Some(Self {
+            kind,
+            stops: [start, stop("middle").unwrap_or(between), end],
+            light: attrs.get("scheme").is_some_and(|scheme| scheme == "light"),
+            grain: (number("grain").unwrap_or(0.) / FULL_GRAIN).clamp(0., 1.),
+            strength: strength.clamp(0., 1.),
+            window,
+        })
+    }
+
     /// The slot's payload (`El::effect_data`): each a whole number an `f32` holds exactly.
     fn pack(self) -> [f32; 4] {
         let [a, b, c] = self
             .stops
             .map(|[r, g, b]| (u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)) as f32);
         let byte = |v: f32| (v * 255.).round() as u32;
-        let flags = u32::from(self.kind) | u32::from(self.light) << 3 | u32::from(self.window) << 4;
+        let flags = u32::from(self.kind & 63) | u32::from(self.light) << 6 | u32::from(self.window) << 7;
         [a, b, c, (flags | byte(self.grain) << 8 | byte(self.strength) << 16) as f32]
     }
 
@@ -146,13 +167,13 @@ impl Look {
         let rest = rest as u32;
         let part = |shift: u32| (rest >> shift & 0xff) as f32 / 255.;
         Self {
-            kind: (rest & 7) as u8,
+            kind: (rest & 63) as u8,
             stops: [a, b, c].map(|v| {
                 let [_, r, g, b] = (v as u32).to_be_bytes();
                 [r, g, b]
             }),
-            light: rest & 8 != 0,
-            window: rest & 16 != 0,
+            light: rest & 64 != 0,
+            window: rest & 128 != 0,
             grain: part(8),
             strength: part(16),
         }
@@ -191,6 +212,8 @@ fn time(began: Option<f64>, now: f64) -> f32 {
 #[derive(Clone, Copy, PartialEq)]
 struct Shape {
     kind: u8,
+    /// Of a theme's own shader, which source it is (`Shader::id`); 0 for Bark's.
+    source: u32,
     texels: [u32; 2],
     /// Bits of the clock, the sun's place and the width over the height.
     time: u32,
@@ -199,14 +222,15 @@ struct Shape {
 }
 
 impl Shape {
-    fn of(look: Look, instance: &Instance, time: f32) -> Self {
-        let scale = instance.params[3].max(0.01);
-        let [w, h] = [instance.rect[2], instance.rect[3]].map(|side| (side / scale).max(1.));
+    /// `size` is the part's in device pixels, `scale` of them to a point.
+    fn of(look: Look, source: u32, size: [f32; 2], scale: f32, time: f32) -> Self {
+        let [w, h] = size.map(|side| (side / scale.max(0.01)).max(1.));
         let step = if w.max(h) <= SMALL { 1. } else { STEP };
         let aspect = w / h;
         let focus = if look.window { (SIDEBAR / h).min(aspect / 2.) } else { aspect / 2. };
         Self {
             kind: look.kind,
+            source,
             texels: [w, h].map(|side| ((side / step).ceil() as u32).clamp(2, 2048)),
             time: time.to_bits(),
             focus: focus.to_bits(),
@@ -224,9 +248,10 @@ struct Field {
 
 const SIZE: u64 = 128;
 const STRIDE: u64 = 256;
+/// Themes' own shaders kept built, past those of the frame: what the editor goes back and forth between.
+const OWN: usize = 8;
 
 struct Gpu {
-    key: DeviceKey,
     module: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
     pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
@@ -234,10 +259,19 @@ struct Gpu {
     pictures: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     field: wgpu::RenderPipeline,
+    /// The passes of themes' own shaders, the one drawn last at the end.
+    own: Vec<(Arc<Program>, wgpu::RenderPipeline)>,
     fields: Vec<Field>,
     /// Room for so many slots, a `STRIDE` each, and what each was last told.
     buffer: Option<(u64, wgpu::Buffer, wgpu::BindGroup)>,
     told: Vec<[[f32; 4]; 8]>,
+}
+
+fn module(device: &wgpu::Device, source: String) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("theme texture"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    })
 }
 
 fn pipeline(
@@ -273,13 +307,7 @@ fn pipeline(
 }
 
 impl Gpu {
-    fn new(device: &wgpu::Device, key: DeviceKey) -> Self {
-        let module = |source: String| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("theme texture"),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
-            })
-        };
+    fn new(device: &wgpu::Device) -> Self {
         let entries = |entries: &[wgpu::BindGroupLayoutEntry]| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("theme texture"),
@@ -323,8 +351,7 @@ impl Gpu {
             immediate_size: 0,
         });
         Self {
-            key,
-            module: module(format!("{CLIP_WGSL}\n{SHADER}")),
+            module: module(device, format!("{CLIP_WGSL}\n{SHADER}")),
             layout,
             pipelines: Vec::new(),
             uniforms,
@@ -335,7 +362,8 @@ impl Gpu {
                 min_filter: wgpu::FilterMode::Linear,
                 ..Default::default()
             }),
-            field: pipeline(device, None, &module(FIELD_SHADER.into()), FIELD.into()),
+            field: pipeline(device, None, &module(device, field_shader()), FIELD.into()),
+            own: Vec::new(),
             fields: Vec::new(),
             buffer: None,
             told: Vec::new(),
@@ -369,13 +397,30 @@ impl Gpu {
         self.told.clear();
     }
 
-    /// The picture of `shape`, drawn into `encoder` if none is kept.
+    /// The pass that draws `program`'s shapes, built the first time.
+    fn own(&mut self, device: &wgpu::Device, program: &Arc<Program>) -> &wgpu::RenderPipeline {
+        let entry = match self.own.iter().position(|(each, _)| Arc::ptr_eq(each, program)) {
+            Some(at) => self.own.remove(at),
+            None => {
+                if self.own.len() == OWN {
+                    self.own.remove(0);
+                }
+                let built = pipeline(device, None, &module(device, program.wgsl.clone()), FIELD.into());
+                (program.clone(), built)
+            }
+        };
+        self.own.push(entry);
+        &self.own[self.own.len() - 1].1
+    }
+
+    /// The picture of `shape`, a theme's own `shader`'s if it has one, drawn into `encoder` if none is kept.
     fn shapes(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         shape: Shape,
+        shader: Option<&Shader>,
     ) -> usize {
         if let Some(at) = self.fields.iter().position(|field| field.shape == shape) {
             self.fields[at].seen = true;
@@ -416,9 +461,8 @@ impl Gpu {
             self.fields.push(Field { shape, view, group, seen: true });
             self.fields.len() - 1
         });
-        let field = &mut self.fields[at];
-        (field.shape, field.seen) = (shape, true);
-        let words = [
+        (self.fields[at].shape, self.fields[at].seen) = (shape, true);
+        let mut words = vec![
             f32::from(shape.kind),
             f32::from_bits(shape.time),
             f32::from_bits(shape.focus),
@@ -428,22 +472,27 @@ impl Gpu {
             0.,
             0.,
         ];
+        words.extend(shader.map_or([0.; KNOBS], |shader| shader.knobs));
+        let pipe = match shader {
+            Some(shader) => self.own(device, &shader.program).clone(),
+            None => self.field.clone(),
+        };
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("theme texture shapes"),
-            size: 32,
+            size: words.len() as u64 * 4,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        queue.write_buffer(&buffer, 0, &words.map(f32::to_le_bytes).concat());
+        queue.write_buffer(&buffer, 0, &words.iter().flat_map(|v: &f32| v.to_le_bytes()).collect::<Vec<u8>>());
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("theme texture shapes"),
-            layout: &self.field.get_bind_group_layout(0),
+            layout: &pipe.get_bind_group_layout(0),
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
         });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("theme texture shapes"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &field.view,
+                view: &self.fields[at].view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -453,17 +502,148 @@ impl Gpu {
             })],
             ..Default::default()
         });
-        pass.set_pipeline(&self.field);
+        pass.set_pipeline(&pipe);
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..4, 0..1);
         at
+    }
+
+    /// The picture of a look's shapes for a part at `instance`, by its place in `fields`.
+    fn look(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        look: Look,
+        size: [f32; 2],
+        scale: f32,
+        time: f32,
+    ) -> usize {
+        let shader = shader::of(look.kind);
+        // Its place on the shelf was given to another since the part was laid out.
+        let look = if look.kind >= shader::FIRST && shader.is_none() { Look { kind: 1, ..look } } else { look };
+        let shape = Shape::of(look, shader.as_ref().map_or(0, |shader| shader.id), size, scale, time);
+        self.shapes(device, queue, encoder, shape, shader.as_ref())
+    }
+
+    /// Draws `look` at `site`, over the shapes of `fields[field]`, told what it needs in `slot`.
+    fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pass: &mut wgpu::RenderPass<'_>,
+        look: Look,
+        site: &Site,
+        slot: usize,
+        field: usize,
+    ) {
+        let pipe = self.pipelines.iter().position(|(format, _)| *format == site.format).unwrap_or_else(|| {
+            let target = wgpu::ColorTargetState {
+                format: site.format,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            };
+            let made = pipeline(device, Some(&self.layout), &self.module, target);
+            self.pipelines.push((site.format, made));
+            self.pipelines.len() - 1
+        });
+        let Some((_, buffer, group)) = &self.buffer else { return };
+        let stop = |i: usize, w: f32| {
+            let [r, g, b] = look.stops[i].map(|c| f32::from(c) / 255.);
+            [r, g, b, w]
+        };
+        let flag = |on: bool| if on { 1. } else { 0. };
+        let words: [[f32; 4]; 8] = [
+            site.rect,
+            site.clip,
+            site.fade,
+            [site.origin[0], site.origin[1], site.size[0], site.size[1]],
+            stop(0, look.grain),
+            stop(1, look.strength),
+            stop(2, flag(site.srgb_blend)),
+            [f32::from(look.kind), flag(look.light), site.scale, 0.],
+        ];
+        // A write through the queue costs the frame a command buffer: a window that draws for something
+        // else, under a texture at rest, makes none.
+        let bits = |words: &[[f32; 4]; 8]| words.map(|word| word.map(f32::to_bits));
+        let offset = slot as u64 * STRIDE;
+        if self.told.get(slot).is_none_or(|told| bits(told) != bits(&words)) {
+            let bytes: Vec<u8> = words.as_flattened().iter().flat_map(|v| v.to_le_bytes()).collect();
+            queue.write_buffer(buffer, offset, &bytes);
+            if self.told.len() <= slot {
+                self.told.resize(slot + 1, [[f32::NAN; 4]; 8]);
+            }
+            self.told[slot] = words;
+        }
+        pass.set_pipeline(&self.pipelines[pipe].1);
+        // The offset is under the buffer's room, a multiple of 256: it fits in a u32.
+        pass.set_bind_group(0, group, &[offset as u32]);
+        pass.set_bind_group(1, &self.fields[field].group, &[]);
+        pass.draw(0..4, 0..1);
+    }
+}
+
+/// Pictures of textures with no window (`theme_pictures.rs`), on a device of its own.
+pub struct Studio {
+    on: rune::render::Gpu,
+    gpu: Gpu,
+}
+
+impl Studio {
+    pub fn new() -> Self {
+        let on = rune::render::Gpu::headless();
+        let gpu = Gpu::new(&on.device);
+        Self { on, gpu }
+    }
+
+    /// A look at rest, `w` by `h` points and as many pixels, as RGBA.
+    pub fn picture(&mut self, look: Look, w: u32, h: u32) -> Vec<u8> {
+        let rune::render::Gpu { device, queue, .. } = &self.on;
+        let target = rune::render::Offscreen::new(device, w, h);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let size = [w as f32, h as f32];
+        for field in &mut self.gpu.fields {
+            field.seen = false;
+        }
+        let field = self.gpu.look(device, queue, &mut encoder, look, size, 1., REST);
+        self.gpu.reserve(device, 1);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("theme picture"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            let whole = [0., 0., size[0], size[1]];
+            let site = Site {
+                rect: whole,
+                clip: [-16., -16., size[0] + 16., size[1] + 16.],
+                fade: [0.; 4],
+                origin: [0.; 2],
+                size,
+                scale: 1.,
+                format: rune::render::OFFSCREEN_FORMAT,
+                srgb_blend: false,
+            };
+            self.gpu.draw(device, queue, &mut pass, look, &site, 0, field);
+        }
+        target.copy(&mut encoder);
+        queue.submit(Some(encoder.finish()));
+        target.read(device)
     }
 }
 
 /// The textures one window draws.
 #[derive(Default)]
 pub struct Textures {
-    gpu: Option<Gpu>,
+    gpu: Option<(DeviceKey, Gpu)>,
     /// Each slot of this frame: its place in the painter stream and its shapes' picture.
     slots: Vec<(u32, usize)>,
     flowing: bool,
@@ -486,10 +666,10 @@ impl Textures {
             return false;
         }
         let key = f.device_key();
-        if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
-            self.gpu = Some(Gpu::new(f.device, key));
+        if self.gpu.as_ref().is_none_or(|(on, _)| *on != key) {
+            self.gpu = Some((key, Gpu::new(f.device)));
         }
-        let Some(gpu) = self.gpu.as_mut() else { return false };
+        let Some((_, gpu)) = self.gpu.as_mut() else { return false };
         let began = f.rt.state.flow.flatten().filter(|_| !f.rt.reduced_motion);
         self.flowing = f.rt.state.flow.is_some() && !f.rt.reduced_motion;
         for field in &mut gpu.fields {
@@ -499,8 +679,16 @@ impl Textures {
             let look = Look::unpack(instance.uv);
             // Swatches hold still, so a row of them shares a picture and stays easy to compare.
             let small = instance.rect[2].max(instance.rect[3]) <= SMALL * instance.params[3];
-            let shape = Shape::of(look, instance, time(began.filter(|_| !small), f.rt.clock));
-            let at = gpu.shapes(f.device, f.queue, f.encoder, shape);
+            let time = time(began.filter(|_| !small), f.rt.clock);
+            let at = gpu.look(
+                f.device,
+                f.queue,
+                f.encoder,
+                look,
+                [instance.rect[2], instance.rect[3]],
+                instance.params[3],
+                time,
+            );
             self.slots.push((index as u32, at));
         }
         // Kept pictures only move down past ones that go, and every slot's is kept.
@@ -534,52 +722,31 @@ impl Textures {
         let Some(slot) = self.slots.iter().position(|(index, _)| *index == site.index) else {
             return;
         };
-        let Some(gpu) = self.gpu.as_mut() else { return };
-        let pipe = gpu.pipelines.iter().position(|(format, _)| *format == site.format).unwrap_or_else(|| {
-            let target = wgpu::ColorTargetState {
-                format: site.format,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            };
-            let made = pipeline(device, Some(&gpu.layout), &gpu.module, target);
-            gpu.pipelines.push((site.format, made));
-            gpu.pipelines.len() - 1
-        });
-        let Some((_, buffer, group)) = &gpu.buffer else { return };
-        let look = Look::unpack(site.data);
-        let stop = |i: usize, w: f32| {
-            let [r, g, b] = look.stops[i].map(|c| f32::from(c) / 255.);
-            [r, g, b, w]
+        let Some((_, gpu)) = self.gpu.as_mut() else { return };
+        let place = Site {
+            rect: site.instance.rect,
+            clip: site.instance.clip,
+            fade: site.instance.fade.map(f32::from_bits),
+            origin: site.origin,
+            size: site.size.map(|side| side as f32),
+            scale: site.scale,
+            format: site.format,
+            srgb_blend: site.srgb_blend,
         };
-        let flag = |on: bool| if on { 1. } else { 0. };
-        let words: [[f32; 4]; 8] = [
-            site.instance.rect,
-            site.instance.clip,
-            site.instance.fade.map(f32::from_bits),
-            [site.origin[0], site.origin[1], site.size[0] as f32, site.size[1] as f32],
-            stop(0, look.grain),
-            stop(1, look.strength),
-            stop(2, flag(site.srgb_blend)),
-            [f32::from(look.kind), flag(look.light), site.scale, 0.],
-        ];
-        // A write through the queue costs the frame a command buffer: a window that draws for something
-        // else, under a texture at rest, makes none.
-        let bits = |words: &[[f32; 4]; 8]| words.map(|word| word.map(f32::to_bits));
-        let offset = slot as u64 * STRIDE;
-        if gpu.told.get(slot).is_none_or(|told| bits(told) != bits(&words)) {
-            let bytes: Vec<u8> = words.as_flattened().iter().flat_map(|v| v.to_le_bytes()).collect();
-            queue.write_buffer(buffer, offset, &bytes);
-            if gpu.told.len() <= slot {
-                gpu.told.resize(slot + 1, [[f32::NAN; 4]; 8]);
-            }
-            gpu.told[slot] = words;
-        }
-        pass.set_pipeline(&gpu.pipelines[pipe].1);
-        // The offset is under the buffer's room, a multiple of 256: it fits in a u32.
-        pass.set_bind_group(0, group, &[offset as u32]);
-        pass.set_bind_group(1, &gpu.fields[self.slots[slot].1].group, &[]);
-        pass.draw(0..4, 0..1);
+        gpu.draw(device, queue, pass, Look::unpack(site.data), &place, slot, self.slots[slot].1);
     }
+}
+
+/// What a texture's slot is drawn on and where, as Rune says of one (`EffectSite`) and `picture` does.
+struct Site {
+    rect: [f32; 4],
+    clip: [f32; 4],
+    fade: [f32; 4],
+    origin: [f32; 2],
+    size: [f32; 2],
+    scale: f32,
+    format: wgpu::TextureFormat,
+    srgb_blend: bool,
 }
 
 #[cfg(test)]
@@ -620,7 +787,7 @@ mod tests {
 
     #[test]
     fn the_shaders_are_valid_wgsl() {
-        for source in [format!("{CLIP_WGSL}\n{SHADER}"), FIELD_SHADER.to_owned()] {
+        for source in [format!("{CLIP_WGSL}\n{SHADER}"), field_shader()] {
             let module = wgpu::naga::front::wgsl::parse_str(&source).expect("the texture's WGSL parses");
             wgpu::naga::valid::Validator::new(
                 wgpu::naga::valid::ValidationFlags::all(),
