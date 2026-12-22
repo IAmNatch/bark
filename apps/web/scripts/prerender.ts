@@ -26,6 +26,8 @@ function fail(message: string): never {
 
 /** The script Vite adds to load the app, only used on the landing page. */
 const MODULE_SCRIPT = /<script type="module"[^>]*><\/script>\s*/
+/** The chunks Vite has the browser fetch ahead for that script, which a page without it never runs. */
+const MODULE_PRELOADS = /<link rel="modulepreload"[^>]*>\s*/g
 
 const built = await Bun.file(dist("index.html")).text()
 
@@ -63,7 +65,7 @@ const page = await Effect.runPromise(HtmlServer.renderToHtml(Page, {}, { static:
 const privacy = await Effect.runPromise(HtmlServer.renderToHtml(Privacy, {}, { static: true }))
 
 if (!MODULE_SCRIPT.test(built)) fail("the built HTML has no module script to leave out of privacy.html")
-const template = built.replace(MODULE_SCRIPT, "")
+const template = built.replace(MODULE_SCRIPT, "").replace(MODULE_PRELOADS, "")
 await write("privacy.html", template, privacy, "")
 const paths = ["", PRIVACY_PATH, RELEASES_PATH]
 const archive = await Effect.runPromise(HtmlServer.renderToHtml(releasePage(), {}, { static: true }))
