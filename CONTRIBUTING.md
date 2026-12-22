@@ -1,7 +1,8 @@
 # Contributing to Bark
 
-Thanks for wanting to help. Bark is a Chromium browser in the spirit of Arc, built on Electron with its UI in
-[Effect UI](https://github.com/Effect-TS/ui).
+Thanks for wanting to help. Bark is a macOS browser in the spirit of Arc, with its UI in
+[Effect UI](https://github.com/Effect-TS/ui) drawn natively by [Rune](https://github.com/anomalyco/rune), and its
+pages in Chromium and WebKit.
 
 ## Bugs and ideas
 
