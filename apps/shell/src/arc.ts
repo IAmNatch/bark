@@ -257,8 +257,8 @@ export const ARC_DEFAULT_PROFILE = "Default"
 
 /**
  * The folder in Arc's `User Data` of the profile each space browses in, by the space's id. `null` for one it
- * cannot tell: a name that is no folder's, or one that profiles of two computers go by, as Arc's sidebar
- * syncs between them and does not say which this is.
+ * cannot tell: a profile Arc writes in a way Bark does not know, a name that is no folder's, or one that
+ * profiles of two computers go by, as Arc's sidebar syncs between them and does not say which this is.
  *
  * BOUNDARY: `text` is Arc's file as read from disk.
  */
@@ -278,7 +278,10 @@ export const arcProfileFolders = (text: string): ReadonlyMap<string, string | nu
 	return new Map(
 		spaces.map((space) => {
 			const custom = customOf(space)
-			if (custom === undefined) return [space.id, ARC_DEFAULT_PROFILE]
+			if (custom === undefined) {
+				const unknown = space.profile != null && Option.isNone(decodeProfile(space.profile))
+				return [space.id, unknown ? null : ARC_DEFAULT_PROFILE]
+			}
 			const folder = custom.directoryBasename
 			const known =
 				/^[^/\\]+$/.test(folder) && !/^\.+$/.test(folder) && machines.get(folder)?.size === 1

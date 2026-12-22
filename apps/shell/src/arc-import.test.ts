@@ -58,6 +58,7 @@ describe("bringCookies", () => {
 	const broughtTo = async (
 		cookies: Record<string, Record<string, string>>,
 		spaces: ReadonlyArray<typeof HOME | null>,
+		sidebar = readFileSync(ARC_PROFILES, "utf8"),
 	) => {
 		const dir = mkdtempSync(join(tmpdir(), "bark-arc-cookies-"))
 		try {
@@ -66,7 +67,7 @@ describe("bringCookies", () => {
 			const result = await Effect.runPromise(
 				bringCookies(
 					dir,
-					readFileSync(ARC_PROFILES, "utf8"),
+					sidebar,
 					ARC_KEY,
 					spaces.map((space, at) => ({
 						space,
@@ -107,7 +108,15 @@ describe("bringCookies", () => {
 		expect(await broughtTo({ Default: { "mail.example": "me" } }, [HOME, WORK])).toEqual({
 			jars: [{ "mail.example": "me" }, {}],
 			cookies: 1,
-			problems: ["Work's sign-ins weren't imported: its Arc profile isn't on this Mac."],
+			problems: ["Work's sign-ins weren't imported: its Arc profile wasn't found on this Mac."],
+		})
+	})
+
+	it("signs no space in as Default when Arc's sidebar cannot be read", async () => {
+		expect(await broughtTo({ Default: { "mail.example": "me" } }, [WORK, null], "")).toEqual({
+			jars: [{}, { "mail.example": "me" }],
+			cookies: 1,
+			problems: ["Work's sign-ins weren't imported: its Arc profile wasn't found on this Mac."],
 		})
 	})
 

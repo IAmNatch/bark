@@ -140,8 +140,8 @@ export const bringCookies = Effect.fn("Arc.bringCookies")(function* (
 	const problems: Array<string> = []
 	const takers = new Map<string, Set<CookieHome["setCookie"]>>()
 	for (const { space, setCookie } of homes) {
-		const own = space === null ? undefined : folders.get(space.id)
-		const folder = own === undefined ? ARC_DEFAULT_PROFILE : own
+		// A space Arc's sidebar no longer has, or a sidebar that cannot be read, says nothing of its profile.
+		const folder = space === null ? ARC_DEFAULT_PROFILE : (folders.get(space.id) ?? null)
 		const here =
 			folder !== null &&
 			(folder === ARC_DEFAULT_PROFILE ||
@@ -150,7 +150,7 @@ export const bringCookies = Effect.fn("Arc.bringCookies")(function* (
 					.pipe(Effect.orElseSucceed(() => false))))
 		if (folder === null || !here) {
 			problems.push(
-				`${space?.title ?? "Arc"}'s sign-ins weren't imported: its Arc profile isn't on this Mac.`,
+				`${space?.title ?? "Arc"}'s sign-ins weren't imported: its Arc profile wasn't found on this Mac.`,
 			)
 			continue
 		}

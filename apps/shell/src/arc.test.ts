@@ -292,6 +292,12 @@ describe("Arc profiles and shared Favorites", () => {
 		expect(
 			foldersOf({ a: named(".."), b: named("../Chrome/Default"), c: named(""), d: named("a\\b") }),
 		).toEqual({ a: null, b: null, c: null, d: null })
+		// Default's sign-ins are only for a space that says so, or says nothing.
+		expect(foldersOf({ a: { custom: { _0: {} } }, b: { guest: true }, c: null })).toEqual({
+			a: null,
+			b: null,
+			c: "Default",
+		})
 		expect(arcProfileFolders("{").size).toBe(0)
 	})
 
