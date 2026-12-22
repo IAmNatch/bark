@@ -2,6 +2,7 @@
 import { type ActionId, actionAvailable, actionSupported, Overlay, ShellCommand } from "@bark/protocol"
 import { Context, Effect, Layer, Match } from "effect"
 import { constVoid } from "effect/Function"
+import { drawnAppMenu } from "../app-menu.ts"
 import { Haptics } from "../haptics.ts"
 import { Telemetry } from "../telemetry.ts"
 import { updatedCardUrl } from "../updates.ts"
@@ -28,11 +29,12 @@ import { WindowChrome } from "./WindowChrome.ts"
 const bindActions = Effect.fn("Browser.bindActions")(function* (
 	actions: ActionHandlers,
 	runPageAction: NavigationCommands["Service"]["runPageAction"],
+	quit: () => void,
 ) {
 	const { unsupported, clock, runFork, cell, publish } = yield* BrowserRuntime
 	const { savedBindings, saveKeyBindings, prefs, changeLayout } = yield* BrowserPrefs
 	const chrome = yield* WindowChrome
-	const { window, overlays, toasts } = chrome
+	const { window, overlays, toasts, menus } = chrome
 	const { current } = yield* ProfileRegistry
 	const tabStore = yield* TabStore
 	const { active, switcher, selectTabAt, selectProfileAt, splitView } = tabStore
@@ -145,6 +147,20 @@ const bindActions = Effect.fn("Browser.bindActions")(function* (
 		},
 		...shortcuts.commands,
 		RunAction: ({ id }) => runUserAction(id, "Ui", true),
+		ShowAppMenu: ({ menu, x, y }) =>
+			menus.popup(
+				menu ?? "Menu",
+				drawnAppMenu(state(), menu, {
+					action: (id) => runUserAction(id, "Menu", true),
+					select: (target, index) =>
+						target === "profile" ? selectProfileAt(index) : selectTabAt(index),
+					minimize: window.minimize,
+					zoom: window.toggleMaximized,
+					quit,
+				}),
+				x,
+				y,
+			),
 		SetUsageSharing: ({ enabled }) => {
 			telemetry.setEnabled(enabled)
 			publish()
@@ -171,6 +187,7 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 			const history = yield* BrowserHistory
 			const agentControl = yield* AgentControl
 			const haptics = yield* Haptics
+			const { runFork } = yield* BrowserRuntime
 
 			const actions = {
 				...navigation.actions,
@@ -186,6 +203,7 @@ export class CommandDispatcher extends Context.Service<CommandDispatcher>()(
 			const { commands, runUserAction, shortcuts } = yield* bindActions(
 				actions,
 				navigation.runPageAction,
+				() => void runFork(app.requestQuit),
 			)
 
 			const handlers = {

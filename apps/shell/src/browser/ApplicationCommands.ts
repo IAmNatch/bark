@@ -178,7 +178,6 @@ export class ApplicationCommands extends Context.Service<ApplicationCommands>()(
 				},
 				ChooseMenuItem: ({ menu: id, item }) => menus.choose(id, item),
 				DismissMenu: ({ menu: id }) => menus.dismiss(id),
-				ShowAppMenu: ({ menu: shown, x, y }) => desktop.popupAppMenu(shown, window, x, y),
 				PressWindowButton: ({ button }) =>
 					Match.value(button).pipe(
 						Match.when("Close", () => window.close()),

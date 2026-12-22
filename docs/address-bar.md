@@ -15,12 +15,12 @@ in Settings ▸ General, or from the palette) and kept in `layout.json`:
 - **Unified top bar** (Windows and Linux only, and the default there): a full-width strip across the top of the window in the
   theme's own colour (and acrylic translucency), so the top bar and sidebar frame the page together.
   The app menu leads it, as the macOS menu bar has it: File, Edit, View, Profiles, Tabs, Archive,
-  Extensions, Window and Help, each opening the system's menu with its shortcuts, or one menu button
-  holding them all when the window is too narrow for their names. Sidebar toggle and back/forward follow, a centred address pill in the middle with site controls,
+  Extensions, Window and Help. On Windows it is one button that opens them all, each a submenu of a menu Bark
+  draws itself (`drawnAppMenu` in `app-menu.ts`), with Settings and Quit in File. Sidebar toggle and back/forward follow, a centred address pill in the middle with site controls,
   copy link and reload, and pinned extensions with the window's caption buttons on the right (unless
   Settings ▸ General ▸ Show window buttons is off, see [Settings](settings.md#window-buttons)); Favorites
   start flush with the page's top edge and hiding the sidebar leaves the bar steady. On Windows the buttons are
-  the system's own, and the app menu is not there yet: the palette and Settings have what it holds.
+  the system's own.
 
 With no tab on screen, the page's place is a blank tab with a field that opens the palette, and Reopen
 Closed Tab when there is one.

@@ -1,5 +1,8 @@
 /**
- * The macOS menu bar under Rune (`native/macos/Menu.swift`): the app's menus, built from the browser's actions
+ * The app's menus: the macOS menu bar under Rune (`native/macos/Menu.swift`), and off macOS the menu button in
+ * the unified top bar, which Bark draws as its own menus (`drawnAppMenu`).
+ *
+ * The menu bar's are built from the browser's actions
  * (`ACTIONS`) and sent to the native process whole, again whenever what they show changes. An action this
  * host cannot run is left out; one it cannot run now shows dimmed.
  *
@@ -13,10 +16,12 @@ import {
 	actionOf,
 	actionSupported,
 	actionTitle,
+	type AppMenu,
 	type BrowserState,
 	shortcutOf,
 } from "@bark/protocol"
-import { Effect } from "effect"
+import { MenuItem } from "@bark/engine/desktop"
+import { Effect, Match } from "effect"
 
 /** What AppKit does itself, by the name `Menu.swift` knows it by. */
 type Role =
@@ -82,12 +87,13 @@ const TAB_SHORTCUTS = 8
 const PROFILE_SHORTCUTS = 9
 
 /** Without separators at either end or two together, which a left-out action would leave. */
-const tidy = (items: ReadonlyArray<NativeMenuItem>): ReadonlyArray<NativeMenuItem> =>
-	items.filter(
-		(item, at) =>
-			item.kind !== "separator" ||
-			(at > 0 && at < items.length - 1 && items[at - 1]?.kind !== "separator"),
-	)
+const tidy = (items: ReadonlyArray<NativeMenuItem>): ReadonlyArray<NativeMenuItem> => {
+	const kept: Array<NativeMenuItem> = []
+	for (const item of items)
+		if (item.kind !== "separator" || (kept.length > 0 && kept.at(-1)?.kind !== "separator"))
+			kept.push(item)
+	return kept.at(-1)?.kind === "separator" ? kept.slice(0, -1) : kept
+}
 
 /** The app's menus as the menu bar shows them for `state`. Bark's own menu is first. */
 export const appMenuOf = (state: BrowserState): ReadonlyArray<NativeMenu> => {
@@ -297,6 +303,90 @@ export const appMenuOf = (state: BrowserState): ReadonlyArray<NativeMenu> => {
 	return menus.flatMap((menu) => {
 		const items = tidy(menu.items)
 		return items.length === 0 ? [] : [{ ...menu, items }]
+	})
+}
+
+/** What the drawn menus' items do: the actions, and what macOS's own roles do for the menu bar. */
+export interface AppMenuRuns {
+	readonly action: (id: ActionId) => void
+	readonly select: (target: "tab" | "profile", index: number) => void
+	readonly minimize: () => void
+	readonly zoom: () => void
+	readonly quit: () => void
+}
+
+/**
+ * The app's menus where the system draws none, as Bark's own: `menu`'s items, or with `null` every menu, each
+ * as a submenu. There is no Bark menu there, so its items are in File and Help. The editing roles are left
+ * out: they act on the field or page with the keyboard, which a drawn menu takes as it opens.
+ */
+export const drawnAppMenu = (
+	state: BrowserState,
+	menu: AppMenu | null,
+	runs: AppMenuRuns,
+): ReadonlyArray<MenuItem> => {
+	/** What a role of macOS's does here, for those that do anything. */
+	const roleRun = (name: Role): (() => void) | undefined =>
+		Match.value(name).pipe(
+			Match.when("minimize", () => runs.minimize),
+			Match.when("zoom", () => runs.zoom),
+			Match.when("quit", () => runs.quit),
+			Match.orElse(() => undefined),
+		)
+	const menus = appMenuOf(state)
+	const own = menus.find(({ special }) => special === "app")?.items ?? []
+	const ownActions = (...ids: ReadonlyArray<ActionId>) =>
+		own.filter((item) => item.kind === "action" && ids.includes(item.action))
+	const itemsOf = ({ title, items }: NativeMenu): ReadonlyArray<NativeMenuItem> => {
+		if (title === "File")
+			return [
+				...items,
+				separator,
+				...ownActions("ShowSettings", "ClearBrowsingData", "MakeDefaultBrowser"),
+				separator,
+				role("quit", "Quit Bark"),
+			]
+		if (title === "Help")
+			return [...items, separator, ...ownActions("CheckForUpdates", "RestartToUpdate")]
+		return items
+	}
+	/** What does something here, and the separators that still part something once the rest is gone. */
+	const usable = (items: ReadonlyArray<NativeMenuItem>): ReadonlyArray<NativeMenuItem> =>
+		tidy(
+			items.flatMap((item): ReadonlyArray<NativeMenuItem> => {
+				if (item.kind === "role") return roleRun(item.role) === undefined ? [] : [item]
+				if (item.kind !== "submenu") return [item]
+				const inner = usable(item.items)
+				return inner.length === 0 ? [] : [{ ...item, items: inner }]
+			}),
+		)
+	const drawnItem = (item: NativeMenuItem): MenuItem =>
+		Match.value(item).pipe(
+			Match.when({ kind: "separator" }, () => MenuItem.Separator()),
+			Match.when({ kind: "submenu" }, ({ title, items }) =>
+				MenuItem.Submenu({ label: title, items: items.map(drawnItem) }),
+			),
+			Match.when({ kind: "role" }, ({ role: name, title }) =>
+				MenuItem.Action({ label: title, run: () => roleRun(name)?.() }),
+			),
+			Match.when({ kind: "action" }, ({ action, title, enabled }) =>
+				MenuItem.Action({ label: title, enabled, run: () => runs.action(action) }),
+			),
+			Match.when({ kind: "select" }, ({ target, index, title, checked }) => {
+				const run = () => runs.select(target, index)
+				// A tab's place is not a choice among several, as the profile on screen is.
+				return target === "profile"
+					? MenuItem.Action({ label: title, checked, run })
+					: MenuItem.Action({ label: title, run })
+			}),
+			Match.exhaustive,
+		)
+	const drawn = (items: ReadonlyArray<NativeMenuItem>) => usable(items).map(drawnItem)
+	const shown = menus.filter(({ special }) => special !== "app")
+	if (menu !== null) return drawn(shown.filter(({ title }) => title === menu).flatMap(itemsOf))
+	return shown.flatMap((each) => {
+		const items = drawn(itemsOf(each))
+		return items.length === 0 ? [] : [MenuItem.Submenu({ label: each.title, items })]
 	})
 }
 
