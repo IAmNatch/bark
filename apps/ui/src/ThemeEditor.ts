@@ -4,7 +4,7 @@
  * the theme's light or dark tones with a handle for each of its colours (drag one to change its hue and
  * saturation; the first takes the others along, so they keep going together), `+` and `−` to add or drop
  * a colour, a shuffle for colours that go together, and Auto, Light and Dark along its top; a row of every theme to switch to, a page at a
- * time, ending with importing Arc's; a wave to slide for intensity and a dial to turn for grain, which tap
+ * time, ending with importing Arc's; the theme in each texture, to pick one; a wave to slide for intensity and a dial to turn for grain, which tap
  * the trackpad at each step they pass, as Arc's do. It is
  * drawn in the overlay's view, over the page, while `BrowserState.overlay` is `ThemeEditor`; a press
  * outside it or Escape closes it.
@@ -22,8 +22,11 @@ import {
 	ShellCommand,
 	ThemeId,
 	ThemeMode,
+	ThemeTexture,
 	backdropOf,
 	pickableThemes,
+	textureOf,
+	withTexture,
 } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
@@ -65,6 +68,7 @@ const ThemeEditorMessage = UiSchema.TaggedEnum({
 	Rolled: { hue: Schema.Finite, spread: Schema.Finite, saturation: Schema.Finite },
 	ClickedRemoveColor: {},
 	ClickedMode: { mode: ThemeMode },
+	ClickedTexture: { texture: ThemeTexture },
 	ChangedIntensity: { value: Schema.Finite },
 	ChangedGrain: { value: Schema.Finite },
 	ClickedTheme: { id: ThemeId },
@@ -223,6 +227,10 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 				),
 			),
 		ClickedMode: ($, { mode }) => $.run(send(ShellCommand.cases.SetThemeMode.make({ mode }))),
+		ClickedTexture: ($, { texture }) =>
+			textureOf(shownTheme($.model.browser).backdrop) === texture
+				? $.model
+				: $.run(editBackdrop($.model, (backdrop) => withTexture(backdrop, texture))),
 		ChangedIntensity: ($, { value }) => {
 			const from = $.model.intensity ?? shownTheme($.model.browser).backdrop.intensity
 			const edited = $.evolve({ intensity: value }).run(
@@ -318,11 +326,13 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 				places: allPlaces.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE),
 				canPrevPage: page > 0,
 				canNextPage: open && page < pageCount(browser) - 1,
+				texture: shown === null ? "Smooth" : textureOf(shown.backdrop),
 				intensity: shown?.backdrop.intensity ?? 0,
 				grain: shown?.backdrop.grain ?? 0,
 			})
 			.on("dismiss", () => ThemeEditorMessage.PressedOutside())
 			.on("selectMode", ({ mode }) => ThemeEditorMessage.ClickedMode({ mode }))
+			.on("selectTexture", ({ texture }) => ThemeEditorMessage.ClickedTexture({ texture }))
 			.on("removeColor", () => ThemeEditorMessage.ClickedRemoveColor())
 			.on("addColor", () => ThemeEditorMessage.ClickedAddColor())
 			.on("shuffleColors", () => ThemeEditorMessage.ClickedShuffle())

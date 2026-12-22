@@ -21,7 +21,8 @@ impl Gradients {
         for item in &mut patch.put {
             super::images::prepare(item);
             item.prepare();
-            if !item.attrs.contains_key("end") {
+            // A texture is drawn on the GPU (`texture.rs`), with its own grain.
+            if !item.attrs.contains_key("end") || item.texture().is_some() {
                 continue;
             }
             // A part that names its `backdrop` shows a theme at the size of a swatch too.
@@ -334,6 +335,9 @@ impl Item {
     /// `scale` of its strength: the window, the page the theme editor empties, and a part
     /// that washes the theme over what is behind it.
     pub(super) fn film(&self, scale: f32) -> Option<Film> {
+        if self.attrs.contains_key("texture") {
+            return None;
+        }
         let opacity = self.attrs.get("grain")?.parse::<f32>().ok()?;
         let washed = |strength: &String| strength.parse::<f32>().is_ok_and(|strength| strength < 1.);
         if ![cls::APP, cls::LITTLE_ARC, cls::TE_PAGE_BLANK].iter().any(|name| self.class(name))

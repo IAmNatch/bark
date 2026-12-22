@@ -43,7 +43,7 @@ const download = (id: string, state: Download["state"], receivedBytes: number, t
 
 it("hangs the theme editor by the page's foot and keeps it inside a short window", () => {
 	// `.te-popover`: `left: calc(var(--page-left) + 14px)`, `bottom: 16px`, 292 wide.
-	expect(editorBox(testBrowser, 900)).toEqual({ left: 274, top: 472, width: 292, height: 412 })
+	expect(editorBox(testBrowser, 900)).toEqual({ left: 274, top: 432, width: 292, height: 452 })
 	// `max-height: calc(100vh - 32px)`.
 	expect(editorBox(testBrowser, 300)).toMatchObject({ top: 16, height: 268 })
 	expect(editorBox({ ...testBrowser, sidebarVisible: false }, 900).left).toBe(22)
@@ -117,7 +117,7 @@ it("draws the theme editor's handles, swatches and dials from the theme being ed
 			left: String(box.left),
 			top: String(box.top),
 			width: "292",
-			height: "412",
+			height: "452",
 			radius: "20",
 		})
 		// `.te-handle`: a white ring of 3 round a 22 dot of its colour; the primary's is 4 round 32.
@@ -143,6 +143,18 @@ it("draws the theme editor's handles, swatches and dials from the theme being ed
 		// `--knob-grain`: the knob wears the grain it sets, and never less than that of 0.4.
 		expect(Number(named("te-dial")[0]?.attrs.knobGrain)).toBeCloseTo(0.6 * 0.55)
 		expect(inside(named("te-dial")[0]).every((part) => part?.attrs.hidden === "1")).toBe(true)
+		// The theme in each texture, in its own colours: the plain one is the gradient, the rest the shader's.
+		const textures = named("te-texture").map((each) => each.attrs)
+		expect(textures.map((each) => each.texture)).toEqual([
+			undefined,
+			"mesh",
+			"silk",
+			"aurora",
+			"halo",
+			"dither",
+		])
+		expect(new Set(textures.map((each) => each.fill)).size).toBe(1)
+		expect(textures.filter((each) => each.after?.includes("ink-text"))).toHaveLength(1)
 		// The blank page is lit by each colour through the blur its glow has on the web.
 		const page = named("te-page-blank")[0]?.attrs
 		expect(page?.lights?.split(";")).toHaveLength(3)

@@ -268,6 +268,8 @@ it("edits colours within bounds, pages the themes and closes the theme editor af
 			yield* play.click(button("Import from Arc"))
 			expect(shell.sent[1]).toEqual({ _tag: "RunAction", id: "ImportArcThemes" })
 			yield* play.click(button("Previous themes"))
+			yield* play.expect(button("Afterglow")).toExist()
+			yield* play.click(button("Previous themes"))
 			yield* play.expect(button("Mint")).toExist()
 			yield* play.click(button("Previous themes"))
 			yield* play.expect(button("Previous themes")).toHaveAttribute("disabled")
@@ -360,6 +362,31 @@ it("updates grain from the native dial and gives alignment feedback at the end o
 				{ _tag: "EditTheme", backdrop: { grain: 1 } },
 				{ _tag: "PlayHaptic", pattern: "Alignment" },
 			])
+		}),
+	))
+
+it("gives the theme a texture and takes it off again", () =>
+	run(
+		Effect.gen(function* () {
+			const { shell, play } = yield* mount
+			yield* shell.state({ ...testBrowser, overlay: { _tag: "ThemeEditor" } })
+			yield* play.expect(button("Smooth")).toHaveAttribute("aria-pressed", "true")
+			yield* play.click(button("Smooth"))
+			expect(shell.sent).toEqual([])
+			yield* play.click(button("Silk"))
+			expect(shell.sent).toMatchObject([{ _tag: "EditTheme", backdrop: { texture: "Silk" } }])
+
+			const silk = PRESET_THEMES.find((each) => each.id === "satin")!
+			yield* shell.state({
+				...testBrowser,
+				overlay: { _tag: "ThemeEditor" },
+				themeId: silk.id,
+				themes: PRESET_THEMES,
+			})
+			yield* play.expect(button("Silk")).toHaveAttribute("aria-pressed", "true")
+			yield* play.click(button("Smooth"))
+			const last = shell.sent.at(-1)
+			expect(last?._tag === "EditTheme" && "texture" in last.backdrop).toBe(false)
 		}),
 	))
 

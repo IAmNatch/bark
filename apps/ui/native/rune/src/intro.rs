@@ -536,6 +536,8 @@ impl Scene {
             };
             if let Some(image) = &item.gradient {
                 el = el.child(tile().clip_rounded(radius - inset).pixels(image.at(1.)));
+            } else if let Some(look) = item.texture() {
+                el = el.child(tile().clip_rounded(radius - inset).child(look.layer(false)));
             }
             if let Some(edge) = tint("swatchEdge") {
                 el = el.child(tile().border(1., edge));

@@ -4,6 +4,7 @@
  * pointer/input semantics while its screen is `barkScreen`.
  */
 import { UI } from "@mapletechlabs/tessera/ui"
+import { ThemeTexture } from "@bark/protocol"
 import { Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { NativeClass } from "../native-contract.ts"
@@ -47,6 +48,7 @@ export const ThemeEditorOverlay = UI.extension({
 		places: Schema.Array(ThemePlaceData),
 		canPrevPage: Schema.Boolean,
 		canNextPage: Schema.Boolean,
+		texture: ThemeTexture,
 		intensity: Schema.Finite,
 		grain: Schema.Finite,
 	}),
@@ -61,6 +63,7 @@ export const ThemeEditorOverlay = UI.extension({
 		selectTheme: Schema.Struct({ id: Schema.String }),
 		deleteTheme: Schema.Struct({ id: Schema.String }),
 		importArcThemes: Schema.Struct({}),
+		selectTexture: Schema.Struct({ texture: ThemeTexture }),
 		changeIntensity: Schema.Struct({ value: Schema.Finite }),
 	},
 	platforms: ["web"],
@@ -191,6 +194,7 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 				const glowNodes: Array<typeof node> = []
 				const padDynamic: Array<typeof node> = []
 				const modeBtns = new Map<string, typeof node>()
+				const textureBtns = new Map<string, typeof node>()
 				let removeBtn: typeof node | undefined
 				let addBtn: typeof node | undefined
 				let prevBtn: typeof node | undefined
@@ -222,6 +226,7 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							padDynamic.length = 0
 							placeNodes.length = 0
 							modeBtns.clear()
+							textureBtns.clear()
 							padNode = undefined
 							themesRow = undefined
 							themesList = undefined
@@ -358,6 +363,27 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							kit.append(themesRow, themesList)
 							kit.append(themesRow, nextBtn)
 
+							const textures = kit.el("div", {
+								class: "te-textures",
+								role: "group",
+								"aria-label": "Texture",
+							})
+							for (const texture of ThemeTexture.literals) {
+								const btn = kit.el("button", {
+									type: "button",
+									class: "te-texture",
+									"data-texture": texture,
+									"aria-label": texture,
+									title: texture,
+								})
+								kit.on(btn, {
+									click: (_payload, onMessage) =>
+										fire("selectTexture", { texture }, onMessage),
+								})
+								textureBtns.set(texture, btn)
+								kit.append(textures, btn)
+							}
+
 							const dials = kit.el("div", { class: "te-dials" })
 							const wave = kit.el("label", { class: "te-wave", title: "Intensity" })
 							kit.append(
@@ -411,6 +437,7 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 
 							kit.append(popover, padNode)
 							kit.append(popover, themesRow)
+							kit.append(popover, textures)
 							kit.append(popover, dials)
 							kit.append(node, popover)
 						}
@@ -450,6 +477,11 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								padDynamic.push(hNode)
 								kit.append(padNode, hNode, padButtonsRef)
 							}
+						}
+						for (const [texture, btn] of textureBtns) {
+							const on = v.texture === texture
+							kit.attr(btn, "class", on ? "te-texture selected" : "te-texture")
+							kit.attr(btn, "aria-pressed", ariaFlag(on))
 						}
 						if (removeBtn !== undefined)
 							kit.attr(removeBtn, "disabled", v.canRemoveColor ? undefined : "")

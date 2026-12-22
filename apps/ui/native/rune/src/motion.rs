@@ -494,6 +494,12 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
     tree.rings
         .retain(|_, began| now - *began.get_or_insert(now) < super::metal::SHOW);
     let rested = tree.rings.len() < ringing;
+    // The theme's texture, as a ring, draws its own frames while it flows, and is then drawn at rest.
+    let settled = tree
+        .flow
+        .take_if(|began| now - *began.get_or_insert(now) >= super::texture::FLOW)
+        .is_some();
+    let rested = rested || settled;
     let turns = due > 0 || ended;
     tree.sliding = tree.moving == Some(Pace::Slides);
     match tree.moving.take() {

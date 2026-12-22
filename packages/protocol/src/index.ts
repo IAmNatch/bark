@@ -313,12 +313,15 @@ export {
 	PRIVATE_THEME,
 	PRIVATE_THEME_ID,
 	Scheme,
+	textureOf,
 	Theme,
 	ThemeColor,
 	ThemeId,
 	ThemeLook,
 	ThemeOrigin,
+	ThemeTexture,
 	WindowTranslucency,
+	withTexture,
 } from "./theme.ts"
 export {
 	DEFAULT_PROFILE_ID,

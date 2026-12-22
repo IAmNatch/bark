@@ -92,6 +92,20 @@ export const cardStyles = barkDesign.createStyles({
 		opacity: op.hidden,
 		groupHover: { opacity: op.full },
 	},
+	teTextures: {
+		layout: "row",
+		align: "center",
+		justify: "center",
+		gap: t.space[8],
+		paddingTop: t.space[4],
+		paddingBottom: t.space[8],
+	},
+	teTexture: {
+		width: sz.swatchWide,
+		height: sz.controlSm,
+		radius: t.radius.control,
+		hover: { scale: sc.hoverSwatchLg },
+	},
 	teDials: {
 		layout: "row",
 		align: "center",

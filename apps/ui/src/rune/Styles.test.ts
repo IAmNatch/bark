@@ -52,6 +52,8 @@ it("paints each onboarding swatch with the same stops as the full theme", () => 
 				end: full.end,
 				scheme: full.scheme,
 				middle: full.middle,
+				// A texture brings its grain, which its shader draws.
+				...(full.texture !== undefined && { texture: full.texture, grain: full.grain }),
 			})
 		}
 	}

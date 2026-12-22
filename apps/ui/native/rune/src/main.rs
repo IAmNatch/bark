@@ -31,6 +31,7 @@ mod settings_player;
 mod shell;
 #[cfg(target_os = "macos")]
 mod surface;
+mod texture;
 mod tree;
 mod widget;
 mod wire;

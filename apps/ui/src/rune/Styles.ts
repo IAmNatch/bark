@@ -10,6 +10,7 @@ import {
 	hexOfHsl,
 	SIDEBAR_WIDTH,
 	CONTENT_INSET,
+	textureOf,
 	TOP_BAR_HEIGHT,
 } from "@bark/protocol"
 import { activeTab } from "../tabs.ts"
@@ -464,6 +465,12 @@ export const backdropPaint = (backdrop: Backdrop, colors = blendedColors(backdro
 		attrs.end = colors.at(-1) ?? colors[0]
 	}
 	if (colors.length === 3 && colors[1]) attrs.middle = colors[1]
+	// Rune draws these with a shader (`texture.rs`), grain and all.
+	const texture = textureOf(backdrop)
+	if (texture !== "Smooth") {
+		attrs.texture = texture.toLowerCase()
+		attrs.grain = String(grainOpacity(backdrop.grain))
+	}
 	return attrs
 }
 
