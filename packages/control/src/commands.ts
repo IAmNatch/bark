@@ -47,7 +47,8 @@ export const COMMANDS = {
 		...browser,
 		group: "core",
 		title: "Browser state",
-		description: "The tabs (id, title, URL, sidebar section, group), the active tab and the groups",
+		description:
+			"The tabs (id, title, URL, sidebar section, group), the active tab, the groups and the profiles",
 	},
 	watch: {
 		...read,

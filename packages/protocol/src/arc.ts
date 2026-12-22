@@ -3,7 +3,7 @@
  * in the import sheet, and how far the import has come. Bark's profiles are its spaces, so each chosen
  * space comes over as a profile of its own (the one of its name, the one on screen, or a new one, in its
  * name, emoji and theme) with its pinned tabs in Pinned, in their folders as in Arc, and Favorites from
- * its Arc profile. Its cookies come over first, into each of those profiles, so the tabs open
+ * its Arc profile. The cookies of that Arc profile come over first, into the same one, so the tabs open
  * signed in, and its Web Store extensions are installed again in each.
  */
 import { Schema } from "effect"
@@ -84,7 +84,7 @@ export const ArcExtension = Schema.Struct({
 })
 export type ArcExtension = typeof ArcExtension.Type
 
-/** How many cookies Arc keeps that have not expired, and for how many sites. */
+/** How many cookies Arc's profiles keep that have not expired, and for how many sites. */
 export const ArcCookies = Schema.Struct({ count: Schema.Int, sites: Schema.Int })
 export type ArcCookies = typeof ArcCookies.Type
 

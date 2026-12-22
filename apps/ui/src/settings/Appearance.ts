@@ -21,10 +21,21 @@ import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { ThemeSwatch } from "../tessera/extensions.ts"
 import { shownTheme } from "../theme.ts"
-import { activeProfileOf, TsActionButton, TsGroup, TsPage, TsRow, TsSegmented, TsSwitch } from "./ts-parts.ts"
+import { foundSetting, scrolledTo } from "./signals.ts"
+import {
+	activeProfileOf,
+	SettingRow,
+	TsActionButton,
+	TsGroup,
+	TsPage,
+	TsRow,
+	TsSegmented,
+	TsSwitch,
+} from "./ts-parts.ts"
 import { settingsStyles } from "../design/index.ts"
 
 const AppearanceMessage = UiSchema.TaggedEnum({
+	FoundSetting: { title: Schema.String },
 	ClickedAction: { id: ActionId },
 	ClickedTheme: { id: ThemeId },
 	ClickedDeleteTheme: { id: ThemeId },
@@ -122,6 +133,7 @@ const AppIconGroup = (h: H, browser: BrowserState) => {
 	return h.section
 		.appearance("sidebar")
 		.title("App icon")
+		.ref(SettingRow.at("App icon"))
 		.children(
 			h.frame.surface("card").children(
 				h.stack
@@ -171,6 +183,7 @@ const AppIconGroup = (h: H, browser: BrowserState) => {
 export const AppearanceSettings = AppearanceDef.make({
 	init: () => ({}),
 	update: {
+		FoundSetting: ($, { title }) => $.run(scrolledTo(title)),
 		ClickedAction: ($, { id }) => $.run(runAction(id)),
 		ClickedTheme: ($, { id }) => $.run(send(ShellCommand.cases.SelectTheme.make({ id }))),
 		ClickedDeleteTheme: ($, { id }) => $.run(send(ShellCommand.cases.DeleteTheme.make({ id }))),
@@ -182,6 +195,7 @@ export const AppearanceSettings = AppearanceDef.make({
 		ClickedDarkenInDarkAppearance: ($, { enabled }) =>
 			$.run(send(ShellCommand.cases.SetDarkenInDarkAppearance.make({ enabled }))),
 	},
+	subscriptions: () => [foundSetting((title) => AppearanceMessage.FoundSetting({ title }))],
 	view: (h) => {
 		const browser = h.props
 		const { theme } = shownTheme(browser)
