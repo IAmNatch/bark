@@ -811,6 +811,12 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		overlayIn.click("Set completed sessions to 2")
 		yield* completed(2)
 		overlay.key("Escape")
+		// Both views say "Log session". Dismissing the command before Escape
+		// reaches it can leave that key queued for the next overlay (Peek).
+		yield* until(() => {
+			const shown = browser.state().overlay
+			return shown?._tag === "Palette" && !shown.mod
+		}, "Escape to return from the mod command to the new tab widget")
 		yield* check("Log session")
 		yield* dismiss()
 		console.log("Native mod command returned to the new tab widget")
