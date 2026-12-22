@@ -40,6 +40,7 @@ import {
 	checkPasskeys,
 	checkRendererGone,
 	checkScrolledDraw,
+	checkStopLoading,
 	checkWidevine,
 	checkWidevineHandoff,
 	type KeptKeysUnchecked,
@@ -180,6 +181,8 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		// The intro may be past Building by the time the shell is up: it is looked for among the phases it
 		// has been in, not only the one it is in.
 		yield* until(() => intro.introReached("Building"))
+		yield* until(() => intro.introPhase() === "Invitation")
+		welcome.click("Continue to setup")
 		yield* until(() => intro.find("Get Started") !== undefined)
 		welcome.click("Share anonymous usage")
 		yield* until(() => intro.find("Share anonymous usage", false) !== undefined)
@@ -719,6 +722,7 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		yield* opener.run("window.popupCheck.close()")
 		yield* untilPage("window.popupCheck.closed")
 		console.log("Popup was a window that kept its opener, told it, and closed from script")
+		yield* checkStopLoading(opener.url())
 		if (pagesName === "Chromium") {
 			yield* checkRendererGone(opener.url())
 			yield* checkEarlyPopup(opener.url())

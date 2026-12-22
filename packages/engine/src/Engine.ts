@@ -189,6 +189,11 @@ export type PageEvent = Data.TaggedEnum<{
 		readonly matches: number
 		readonly active: number
 		readonly uncounted?: boolean
+		/**
+		 * Where the active match is in the page's viewport, from an engine that finds it but does not scroll to
+		 * it (Chromium): the shell does. In the view's pixels: the page's CSS pixels times its zoom.
+		 */
+		readonly rect?: { readonly top: number; readonly bottom: number }
 	}
 	ContextMenu: { readonly request: ContextMenuRequest }
 	/** A link the page opened as a real window (`OpenDisposition` "NewWindow") has its page. */
@@ -350,6 +355,8 @@ export interface Page {
 	readonly goForward: () => void
 	readonly reload: () => void
 	readonly reloadIgnoringCache: () => void
+	/** Ends the load under way, as `StoppedLoading` then says: what came of the page stays. */
+	readonly stop: () => void
 	/** Ends the page's renderer, stuck or not, and loads the page again in a new one. */
 	readonly forceReload: () => void
 
@@ -884,6 +891,11 @@ export interface ExtensionPopup {
 		readonly alignment: ExtensionAction["alignment"]
 		/** The size its page asks for, as Chrome sizes a popup to its content. */
 		readonly size: Size
+		/**
+		 * The size its page asks for now: a popup that draws its content after it loads (most built with a
+		 * framework do) asks for more later, and Chrome follows it. Nothing when the page cannot say.
+		 */
+		readonly measure?: () => Effect.Effect<Size | undefined>
 		/** Closes it as it closes when it loses the focus: unless it is held (`hold`). */
 		readonly dismiss: () => void
 	}

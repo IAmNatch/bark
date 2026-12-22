@@ -1,7 +1,7 @@
 /** Tab menus and navigation share the same selection, routing and close policy. */
 import type { Page } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
-import { clearedToday } from "@bark/protocol"
+import { cleanUrl, clearedToday, linksIn, MAX_PASTED_LINKS } from "@bark/protocol"
 import { Context, Effect, Layer, Match, Option, Schema } from "effect"
 import { live, type Profile, titleOf, urlOf } from "../browser-model.ts"
 import { markdownLink } from "../markdown.ts"
@@ -23,14 +23,17 @@ const PageAction = Schema.Literals([
 	"CloseTab",
 	"CopyUrl",
 	"CopyMarkdownUrl",
+	"CopyCleanUrl",
 	"Reload",
 	"ReloadWithoutCache",
 	"ClearCacheAndReload",
+	"StopLoading",
 	"GoBack",
 	"GoForward",
 	"ZoomIn",
 	"ZoomOut",
 	"ActualSize",
+	"ToggleMute",
 	"Print",
 	"OpenDevTools",
 ])
@@ -64,6 +67,7 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 				goBackIn,
 				openFolderPreview,
 				openTab,
+				addSleepingTab,
 				reopenClosedTab,
 				moveAcross,
 				move,
@@ -82,8 +86,22 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 			const { trialPage, openInOtherEngine, toggleSiteEngine, closeAsking, wake } = yield* PageLifecycle
 			const { floatingVideos, peekCard, linkRouting } = yield* SecondaryWindows
 			const sleepAndArchive = yield* TabMaintenance
-			const { sitePermissions, zoomSite, clearSiteData } = yield* SiteControls
+			const { sitePermissions, zoomSite, setSiteMuted, clearSiteData } = yield* SiteControls
 			const desktop = yield* Desktop
+
+			/**
+			 * Opens the links as Pinned tabs, asleep but the first, which shows, in a new folder at the end of
+			 * Pinned whose name is edited, as pasting a list of links into Arc makes a folder of them.
+			 */
+			const openLinksInFolder = (urls: ReadonlyArray<string>) => {
+				const links = urls.slice(0, MAX_PASTED_LINKS)
+				if (links.length === 0) return
+				const owner = current()
+				const ids = links.map((url) => addSleepingTab(owner, "Pinned", { url }))
+				pinnedFolders.create(owner, null, owner.pinnedTree.length, ids)
+				const first = ids[0]
+				if (first !== undefined) select(first)
+			}
 
 			const tabMenus = makeTabMenus({
 				tabs,
@@ -140,9 +158,11 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 					Match.when("CopyMarkdownUrl", () =>
 						desktop.writeText(markdownLink(contents.title(), contents.url())),
 					),
+					Match.when("CopyCleanUrl", () => desktop.writeText(cleanUrl(contents.url()))),
 					Match.when("Reload", () => contents.reload()),
 					Match.when("ReloadWithoutCache", () => contents.reloadIgnoringCache()),
 					Match.when("ClearCacheAndReload", () => clearCache(owner, contents)),
+					Match.when("StopLoading", () => contents.stop()),
 					Match.when("GoBack", () => {
 						if (contents.canGoBack()) contents.goBack()
 					}),
@@ -152,6 +172,7 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 					Match.when("ZoomIn", () => zoomSite("In", contents)),
 					Match.when("ZoomOut", () => zoomSite("Out", contents)),
 					Match.when("ActualSize", () => zoomSite("Reset", contents)),
+					Match.when("ToggleMute", () => setSiteMuted(contents, !contents.isMuted())),
 					Match.when("Print", () => contents.print()),
 					Match.when("OpenDevTools", () => contents.openDevTools()),
 					Match.exhaustive,
@@ -198,6 +219,12 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 					desktop.writeText(markdownLink(open === undefined ? tab.title() : titleOf(open), url))
 					toasts.show("CopiedMarkdownUrl")
 				},
+				CopyCleanUrl: (tab) => {
+					const url = addressOf(tab)
+					if (url === "") return
+					desktop.writeText(cleanUrl(url))
+					toasts.show("CopiedCleanUrl")
+				},
 				Reload: (tab) => tab?.reload(),
 				ReloadWithoutCache: (tab) => tab?.reloadIgnoringCache(),
 				ClearCache: () => clearCache(current(), undefined),
@@ -206,6 +233,7 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 					const page = tab ?? (shown === undefined ? undefined : wake(shown).page)
 					if (page !== undefined) clearCache(current(), page)
 				},
+				StopLoading: (tab) => tab?.stop(),
 				GoBack: (tab, reopenable) => {
 					const id = tab === undefined ? undefined : tabIdOf(tab)
 					const open = id === undefined ? undefined : tabs.get(id)
@@ -221,9 +249,15 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 				PasteAndGo: () =>
 					void runFork(
 						desktop.readText.pipe(
-							Effect.map((text) => pasteLine(Option.getOrUndefined(text))),
-							Effect.andThen((line) =>
-								Effect.sync(() => line !== null && linkRouting.openInput(line)),
+							Effect.map((text) => Option.getOrUndefined(text)),
+							Effect.andThen((text) =>
+								Effect.sync(() => {
+									// Several links copied at once open together, in a folder of their own.
+									const links = text === undefined ? [] : linksIn(text)
+									if (links.length > 1) return openLinksInFolder(links)
+									const line = pasteLine(text)
+									if (line !== null) linkRouting.openInput(line)
+								}),
 							),
 						),
 					),
@@ -260,6 +294,7 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 				Print: (tab) => tab?.print(),
 			} satisfies Partial<ActionHandlers>
 			const commands = {
+				OpenLinksInFolder: ({ urls }) => openLinksInFolder(urls),
 				PointTabSwitcher: ({ index }) => switcher.point(index),
 				EndTabSwitcher: ({ go }) => switcher.end(go),
 				SelectTab: ({ id, pressed }) => selectTab(id, pressed === true),

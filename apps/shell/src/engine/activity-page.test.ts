@@ -82,15 +82,24 @@ const page = (top = true) => {
 	if (!top) runInContext("top = {}", context)
 	else runInContext("top = globalThis", context)
 	runInContext(`(${installActivity.toString()})()()`, context)
-	const fire = (type: string, target: unknown, isTrusted = true) => {
+	let paths = 0
+	const fire = (type: string, target: unknown, isTrusted = true, host = target) => {
 		for (const listener of listeners.get(type) ?? [])
-			listener({ isTrusted, composedPath: () => [target] })
+			listener({
+				isTrusted,
+				target: host,
+				composedPath: () => {
+					paths++
+					return [target]
+				},
+			})
 	}
 	return {
 		context,
 		location,
 		document,
 		fire,
+		paths: () => paths,
 		// BOUNDARY: what the probe gives, as the shell would be given it.
 		ask: (): unknown => runInContext(IN_USE_PROBE, context),
 		make: <T>(name: string): T => runInContext(`new ${name}()`, context),
@@ -117,6 +126,21 @@ describe("the page's activity, as the shell asks it before a tab sleeps", () => 
 		tab.fire("input", field)
 		tab.location.href = "https://mail.example/sent"
 		expect(tab.ask()).toEqual([])
+	})
+
+	it("skips event paths while typing in a native control but follows them through shadow hosts", () => {
+		const tab = page()
+		const field = tab.make<{ value: string }>("HTMLTextAreaElement")
+		field.value = "draft"
+		tab.fire("input", field)
+		expect(tab.ask()).toEqual(["Typed"])
+		expect(tab.paths()).toBe(0)
+		field.value = ""
+		const inner = tab.make<{ value: string }>("HTMLInputElement")
+		inner.value = "reply"
+		tab.fire("input", inner, true, tab.make("HTMLElement"))
+		expect(tab.paths()).toBe(1)
+		expect(tab.ask()).toEqual(["Typed"])
 	})
 
 	it("counts a ticked box, a changed choice and an edited rich text, and not a removed field", () => {

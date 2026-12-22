@@ -5,13 +5,13 @@
  */
 import {
 	BrowserState,
-	type DropScene,
 	hasOverlay,
 	MAX_SPLIT_TABS,
 	proposeSplitDrop,
 	ShellCommand,
 	SplitDropTarget,
 	splitOf,
+	tabDropScene,
 	type TabId,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
@@ -48,31 +48,12 @@ const SplitDropDef = barkScreen({
 const draggedOf = (browser: BrowserState | null): TabId | null =>
 	hasOverlay(browser, "SplitDrop") ? browser.overlay.tab : null
 
-/** How many panes the page would show with the dragged tab in it, or `null` when it has no room. */
-const panesWith = (browser: BrowserState, dragged: TabId): number | null => {
-	const shown = splitOf(browser.splits, browser.activeTabId)?.tabs ?? [browser.activeTabId]
-	if (shown.includes(dragged)) return shown.length
-	return shown.length >= MAX_SPLIT_TABS ? null : shown.length + 1
-}
-
 /** What the page shows a tab dragged over it, `width` by `height`. */
-export const dropSceneOf = (
-	browser: BrowserState,
-	dragged: TabId,
-	width: number,
-	height: number,
-): DropScene => {
-	const split = splitOf(browser.splits, browser.activeTabId)
-	return {
-		width,
-		height,
-		sizes: split?.sizes ?? [1],
-		orientation: split?.orientation ?? "Horizontal",
-		link: false,
-		full: panesWith(browser, dragged) === null,
-		sidebarLeft: browser.sidebarVisible,
-	}
-}
+export const dropSceneOf = (browser: BrowserState, dragged: TabId, width: number, height: number) => ({
+	...tabDropScene(splitOf(browser.splits, browser.activeTabId), dragged, browser.sidebarVisible),
+	width,
+	height,
+})
 
 /** Where the dragged tab would land at the point, with the overlay's state, or `null` for nowhere. */
 export const dropTargetAt = (
@@ -143,14 +124,12 @@ const SplitDropNoDeps = SplitDropDef.make({
 		const open = browser !== null && hasOverlay(browser, "SplitDrop")
 		const tab = open ? browser.overlay.tab : null
 		const target = open ? browser.overlay.target : null
-		const carried =
-			open && !splitOf(browser.splits, browser.activeTabId)
-				? browser.tabs.find((each) => each.id === tab)
-				: undefined
+		const split = open ? splitOf(browser.splits, browser.activeTabId) : undefined
+		const carried = open && !split ? browser.tabs.find((each) => each.id === tab) : undefined
 		const full =
 			open &&
 			tab !== null &&
-			panesWith(browser, tab) === null &&
+			tabDropScene(split, tab, browser.sidebarVisible).full &&
 			(target === null || Match.valueTags(target, { Insert: () => true, Replace: () => false }))
 		return h
 			.extension(SplitDropOverlay, {

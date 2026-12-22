@@ -37,9 +37,12 @@ export const installSound = () => (post: Post) => {
 		}
 	}
 	function check() {
-		for (const element of elements)
+		let heard = false
+		for (const element of elements) {
 			if (!element.isConnected && (element.paused || element.ended)) forget(element)
-		tell([...elements].some(sounding))
+			else if (!heard && sounding(element)) heard = true
+		}
+		tell(heard)
 	}
 
 	const EVENTS = ["play", "playing", "pause", "ended", "volumechange", "emptied"]

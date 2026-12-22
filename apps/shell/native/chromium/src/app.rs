@@ -35,9 +35,13 @@ wrap_app! {
             // Chromium keeps the key it encrypts cookies with in the keychain ("Bark Chromium Safe
             // Storage"), which allows it only to the exact build that asked: a bare executable, rebuilt
             // by every run in the workspace, would ask for the login password each time. Only Bark.app,
-            // which is signed and stays the same app, uses the keychain.
+            // which is signed and stays the same app, uses the keychain. A headless run of it on a profile
+            // of its own (an update tried from end to end) has nobody to answer the question either.
             #[cfg(target_os = "macos")]
-            if helper().is_none() {
+            if helper().is_none()
+                || (std::env::var_os("BARK_HEADLESS").is_some_and(|v| v == "1")
+                    && std::env::var_os("BARK_PROFILE_DIR").is_some())
+            {
                 line.append_switch(Some(&CefString::from("use-mock-keychain")));
             }
             line.append_switch_with_value(

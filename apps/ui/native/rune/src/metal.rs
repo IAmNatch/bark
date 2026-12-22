@@ -1,13 +1,17 @@
 //! The open Favorite's ring of polished metal: a squircle band round the tile in its colour, lit as a
-//! rounded tube of metal that reflects a conic sweep of that colour turning once every six
-//! seconds. Its two glints bloom, spilling light past the band onto the tile and the sidebar.
+//! rounded tube of metal that reflects a conic sweep of that colour. As the Favorite opens the
+//! sweep turns, once every six seconds, and after `ROUNDS` it rests where it began. Its two glints
+//! bloom, spilling light past the band onto the tile and the sidebar.
 //! The band is an effect slot (`pseudo.rs`, the `metal` attribute) this compositor paints with
-//! its own shader. Frames without rings or material layers use Rune's default drawing path.
+//! its own shader. The first-run ribbon uses the same effect slots and clipping. Frames without
+//! effects or material layers use Rune's default drawing path.
 //!
 //! The sweep turns once in six seconds, 2° a frame at `PACE`, so the slot asks for frames at that
-//! pace (`turn`) rather than the display's: a 120 Hz window otherwise never rests while a
-//! Favorite is open. Rune asks for none while the ring is out of sight, the window covered, or
-//! motion reduced.
+//! pace (`turn`) rather than the display's. Each is a frame of the whole window, which macOS
+//! composites again too, so a ring that turned for as long as its Favorite was open kept Bark and
+//! WindowServer busy all day. At rest it asks for none, nor while it is out of sight, the window
+//! covered, or motion reduced.
+use super::texture::{TEXTURE, Textures};
 use rune::compose::{Compositor, DeviceKey, Frame};
 use rune::render::{CLIP_WGSL, EffectSite, KIND_EFFECT};
 #[cfg(target_os = "macos")]
@@ -64,10 +68,15 @@ fn take_captures() -> Vec<(usize, CaptureCallback)> {
 }
 
 /// The slot's `El::effect` mark.
+pub const RIBBON: u32 = 0x7269626e;
 pub const RING: u32 = 0x6d65_7461;
 /// `animation: favorite-sheen 6s linear infinite`.
 const TURN: f64 = 6.;
-/// `--sheen` under `prefers-reduced-motion`: 315deg.
+/// How many times it turns as its Favorite opens: whole rounds, so it rests where it began.
+const ROUNDS: f64 = 2.;
+/// How long that takes, in seconds.
+pub const SHOW: f64 = ROUNDS * TURN;
+/// Where the sweep begins and rests, and `--sheen` under `prefers-reduced-motion`: 315deg.
 const STILL: f32 = 315. / 360.;
 /// Frames a second while a ring turns.
 const PACE: f32 = 30.;
@@ -77,7 +86,10 @@ pub const BLOOM: f32 = 6.;
 const SIZE: u64 = 112;
 const STRIDE: u64 = 256;
 
-const SHADER: &str = r"
+const SHADER: &str = concat!(
+    include_str!("welcome.wgsl"),
+    "\n",
+    r"
 struct U { rect: vec4f, clip: vec4f, fade: vec4<u32>, frame: vec4f, color: vec4f, shape: vec4f, light: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
 struct V { @builtin(position) pos: vec4f }
@@ -147,6 +159,7 @@ fn glint(t: f32) -> f32 {
 
 @fragment fn fs(v: V) -> @location(0) vec4f {
     let p = v.pos.xy + u.frame.xy;
+    if (u.light.y > 0.5) { return welcome(p); }
     let half = u.rect.zw * 0.5;
     let q = p - u.rect.xy - half;
     let radius = u.shape.x;
@@ -205,7 +218,8 @@ fn glint(t: f32) -> f32 {
     // bright, so it lightens what is under it more than it covers it.
     return vec4f(lit * a + halo * b * (1.0 - a), a + b * 0.5 * (1.0 - a));
 }
-";
+"
+);
 
 /// What the compositor made on one device.
 struct Gpu {
@@ -324,6 +338,7 @@ impl Gpu {
 #[derive(Default)]
 pub struct Metal {
     gpu: Option<Gpu>,
+    textures: Textures,
     drew: bool,
     /// Only the main window's compositor drains `CAPTURE_WAITERS`, so embedded surfaces never steal a capture.
     #[cfg(target_os = "macos")]
@@ -342,7 +357,7 @@ impl Metal {
 }
 
 /// The slot's clock: a stepped loop that changes nothing but wakes the window `PACE` times a
-/// second, each frame drawing the sweep where `Runtime::t` has turned it.
+/// second, each frame drawing the sweep where the window's clock has turned it.
 pub fn turn() -> rune::Cycle {
     rune::Cycle {
         period: TURN as f32,
@@ -353,12 +368,25 @@ pub fn turn() -> rune::Cycle {
     }
 }
 
-/// The slot's payload (`El::effect_data`): its colour as sRGB bytes, its radius and its width.
-pub fn data(color: rune::Color, radius: f32, width: f32) -> [f32; 4] {
+/// The slot's payload (`El::effect_data`): its colour as sRGB bytes, its radius, its width, and where
+/// in a round the clock was as it began to turn, or `RESTING`.
+pub fn data(color: rune::Color, radius: f32, width: f32, began: Option<f64>) -> [f32; 4] {
     let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
     let [r, g, b] = [color.r, color.g, color.b].map(|v| byte(rune::color::srgb_encode(v)));
     let rgba = r << 24 | g << 16 | b << 8 | byte(color.a);
-    [f32::from_bits(rgba), radius, width, 0.]
+    let from = began.map_or(RESTING, |began| (began / TURN).rem_euclid(1.) as f32);
+    [f32::from_bits(rgba), radius, width, from]
+}
+
+/// `data`'s last word for a ring that does not turn.
+const RESTING: f32 = -1.;
+
+/// How far round the sweep of a ring that began at `from` (`data`) is at `clock`.
+fn phase(from: f32, clock: f64) -> f32 {
+    if from < 0. {
+        return STILL;
+    }
+    (f64::from(STILL) + clock / TURN - f64::from(from)).rem_euclid(1.) as f32
 }
 
 impl Compositor<crate::Tree> for Metal {
@@ -368,12 +396,19 @@ impl Compositor<crate::Tree> for Metal {
                 .iter()
                 .filter(|i| i.params[1] == KIND_EFFECT)
                 .count() as u64;
+        // Before anything is drawn: the shapes' pictures are passes of their own.
+        let textured = self.textures.prepare(f);
+        let moving = !textured
+            || self.textures.flowing()
+            || f.rt.instances.iter().any(|i| i.params[1] == KIND_EFFECT && !super::texture::marked(i));
         let materials = f.rt.state.glass_enabled;
         #[cfg(target_os = "macos")]
         let materials = materials && !f.rt.state.glass.borrow().is_empty();
-        self.drew = rings > 0 || materials;
+        let own = rings > 0 || materials;
+        // Textures at rest draw the same frame again: a due timer that changes nothing needs none.
+        self.drew = materials || (rings > 0 && moving);
         let clear = f.rt.clear_color();
-        if self.drew {
+        if own {
             f.ui.set_fade_stops(f.rt.fade_stops());
             f.ui.prepare(
                 f.device,
@@ -383,7 +418,7 @@ impl Compositor<crate::Tree> for Metal {
                 f.size,
             );
         }
-        if !self.drew {
+        if !own {
             f.draw_ui();
         } else if rings == 0 {
             #[cfg(target_os = "macos")]
@@ -396,14 +431,14 @@ impl Compositor<crate::Tree> for Metal {
             }
             let Some(gpu) = self.gpu.as_mut() else { return };
             gpu.reserve(device, rings);
-            let phase = if f.rt.reduced_motion {
-                STILL
-            } else {
-                (f.rt.t / TURN).rem_euclid(1.) as f32
-            };
+            let (reduced, clock) = (f.rt.reduced_motion, f.rt.clock);
             let mut next = 0u64;
+            let textures = &mut self.textures;
             let mut draw_ring = |pass: &mut wgpu::RenderPass<'_>, site: &EffectSite<'_>| {
-                if site.mark != RING || next >= rings {
+                if site.mark == TEXTURE {
+                    return textures.draw(device, queue, pass, site);
+                }
+                if !matches!(site.mark, RING | RIBBON) || next >= rings {
                     return;
                 }
                 let at = gpu.pipeline(device, site.format);
@@ -425,13 +460,26 @@ impl Compositor<crate::Tree> for Metal {
                         site.size[1] as f32,
                     ],
                     [channel(24), channel(16), channel(8), channel(0)],
-                    [
-                        site.data[1] * site.scale,
-                        site.data[2] * site.scale,
-                        phase,
-                        if site.srgb_blend { 1. } else { 0. },
-                    ],
-                    [BLOOM * site.scale, 0., 0., 0.],
+                    if site.mark == RIBBON {
+                        [
+                            site.data[2],
+                            site.data[3],
+                            0.,
+                            if site.srgb_blend { 1. } else { 0. },
+                        ]
+                    } else {
+                        [
+                            site.data[1] * site.scale,
+                            site.data[2] * site.scale,
+                            phase(if reduced { RESTING } else { site.data[3] }, clock),
+                            if site.srgb_blend { 1. } else { 0. },
+                        ]
+                    },
+                    if site.mark == RIBBON {
+                        [0., 1., site.data[0], site.data[1]]
+                    } else {
+                        [BLOOM * site.scale, 0., 0., 0.]
+                    },
                 ];
                 let bytes: Vec<u8> = words
                     .iter()
@@ -453,6 +501,9 @@ impl Compositor<crate::Tree> for Metal {
                 f.ui.draw_with(f.encoder, f.target, clear, &mut draw_ring);
             }
         }
+        // Only desktop windows run Rune's own hook after a frame.
+        #[cfg(target_arch = "wasm32")]
+        crate::orb::present(f.rt);
         #[cfg(target_os = "macos")]
         if self.captures {
             let waiters = take_captures();
@@ -522,12 +573,16 @@ impl Metal {
             f.ui.draw(&mut encoder, &view, clear);
         } else if let Some(gpu) = self.gpu.as_mut() {
             let mut next = 0u64;
+            let textures = &mut self.textures;
             f.ui.draw_with(
                 &mut encoder,
                 &view,
                 clear,
                 &mut |pass, site: &EffectSite<'_>| {
-                    if site.mark != RING || next >= rings {
+                    if site.mark == TEXTURE {
+                        return textures.draw(f.device, f.queue, pass, site);
+                    }
+                    if !matches!(site.mark, RING | RIBBON) || next >= rings {
                         return;
                     }
                     let at = gpu.pipeline(f.device, site.format);
@@ -609,11 +664,13 @@ mod tests {
             ],
             drop: vec![],
         });
-        Runtime::new(tree, super::super::view, (320., 240.), Env::new(false, 2.))
+        let mut rt = Runtime::new(tree, super::super::view, (320., 240.), Env::new(false, 2.));
+        rt.poll = Some(super::super::motion::poll);
+        rt
     }
 
     #[test]
-    fn the_ring_shader_is_valid_wgsl() {
+    fn the_ring_and_welcome_shader_is_valid_wgsl() {
         let source = format!("{}\n{}", super::CLIP_WGSL, super::SHADER);
         let module = wgpu::naga::front::wgsl::parse_str(&source).expect("the ring's WGSL parses");
         wgpu::naga::valid::Validator::new(
@@ -639,6 +696,68 @@ mod tests {
             wake > 1. / 60. && wake <= 1. / super::PACE as f64 + 1e-6,
             "next frame in {wake}s"
         );
+    }
+
+    /// Steps the clock as the window does, sleeping until each wake, and counts the frames.
+    fn frames_until(rt: &mut Runtime<super::super::Tree>, until: f64) -> u32 {
+        let mut frames = 0;
+        while rt.clock < until {
+            let Some(wake) = rt.wake_deadline().filter(|wake| *wake < until) else {
+                break;
+            };
+            rt.frame((wake - rt.clock).max(1. / 120.));
+            frames += 1;
+        }
+        frames
+    }
+
+    #[test]
+    fn a_ring_turns_as_its_favorite_opens_and_then_lets_the_window_sleep() {
+        let mut rt = ringed();
+        rt.frame(1. / 120.);
+        let opened = frames_until(&mut rt, 5.);
+        assert!(opened > 100, "it turns at first: {opened} frames");
+        frames_until(&mut rt, 20.);
+        assert_eq!(
+            rt.wake_deadline(),
+            None,
+            "a Favorite left open redraws the window for ever"
+        );
+        // Another tab opens, then the Favorite again: its ring turns anew.
+        let tile = |metal: bool| {
+            let mut attrs = serde_json::json!({"width":"40","height":"40"});
+            if metal {
+                attrs["metal"] = "2 14 2 #3478f6".into();
+            }
+            super::super::Patch {
+                put: vec![
+                    serde_json::from_value(
+                        serde_json::json!({"id":1,"tag":"div","children":[],"attrs":attrs}),
+                    )
+                    .unwrap(),
+                ],
+                drop: vec![],
+            }
+        };
+        for metal in [false, true] {
+            rt.update(|tree, _| tree.receive(tile(metal)));
+            for _ in 0..8 {
+                rt.frame(1. / 120.);
+            }
+            assert_eq!(rt.wake_deadline().is_some(), metal);
+        }
+    }
+
+    #[test]
+    fn a_ring_begins_and_rests_at_the_same_place() {
+        let began = 1234.5;
+        let from = super::data(rune::Color::BLACK, 14., 2., Some(began))[3];
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-3, "{a} is not {b}");
+        near(super::phase(from, began), super::STILL);
+        near(super::phase(from, began + super::TURN / 4.), super::STILL + 0.25 - 1.);
+        near(super::phase(from, began + super::SHOW), super::STILL);
+        let resting = super::data(rune::Color::BLACK, 14., 2., None)[3];
+        assert_eq!(super::phase(resting, began), super::STILL);
     }
 
     #[test]

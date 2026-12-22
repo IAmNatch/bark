@@ -4,7 +4,7 @@
  * and Settings' switch for Auto.
  */
 import type { Page } from "@bark/engine"
-import { boostHostOf, type SiteDarkMode } from "@bark/protocol"
+import { boostHostOf, nextSiteDarkMode, type SiteDarkMode } from "@bark/protocol"
 import { Match, Option } from "effect"
 import type { Profile } from "../browser-model.ts"
 import type { DarkSiteSetting } from "../saved.ts"
@@ -86,14 +86,7 @@ export const makeSiteDarkMode = (options: SiteDarkModeOptions) => {
 			const site = contents === undefined ? null : boostHostOf(contents.url())
 			if (contents === undefined || Option.isNone(contents.setAutoDarkMode) || site === null) return
 			const owner = ownerOf(contents)
-			const against: DarkSiteSetting = autoIsDark() ? "Light" : "Dark"
-			// Auto, then `against`, then the other one, then Auto again.
-			const setting: SiteDarkMode = Match.value(settingOf(owner, site)).pipe(
-				Match.when("Auto", () => against),
-				Match.when("Dark", () => (against === "Dark" ? "Light" : "Auto")),
-				Match.when("Light", () => (against === "Light" ? "Dark" : "Auto")),
-				Match.exhaustive,
-			)
+			const setting = nextSiteDarkMode(settingOf(owner, site), autoIsDark())
 			const next = new Map(owner.darkSites)
 			if (setting === "Auto") next.delete(site)
 			else next.set(site, setting)

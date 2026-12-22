@@ -56,9 +56,13 @@ pub mod cls {
     pub const OB_BAR: &str = "ob-bar";
     pub const OB_BUTTON: &str = "ob-button";
     pub const OB_DOTS: &str = "ob-dots";
+    pub const OB_INVITATION: &str = "ob-invitation";
     pub const OB_LAYER: &str = "ob-layer";
+    pub const OB_LOGO: &str = "ob-logo";
+    pub const OB_NEXT: &str = "ob-next";
     pub const OB_PART: &str = "ob-part";
     pub const OB_PART_USAGE: &str = "ob-part-usage";
+    pub const OB_PRIVACY: &str = "ob-privacy";
     pub const OB_STEP: &str = "ob-step";
     pub const OB_SWATCH: &str = "ob-swatch";
     pub const OB_WINDOW: &str = "ob-window";
@@ -87,6 +91,7 @@ pub mod cls {
     pub const SPLIT_PANES: &str = "split-panes";
     pub const SPLIT_PART: &str = "split-part";
     pub const TAB: &str = "tab";
+    pub const TAB_AGENT: &str = "tab-agent";
     pub const TAB_GROUP_HEADER: &str = "tab-group-header";
     pub const TAB_SCROLL: &str = "tab-scroll";
     pub const TAB_SELECT: &str = "tab-select";
@@ -240,6 +245,7 @@ pub mod motion {
     pub const PRESS: Spring = Spring::new(0.12, 0.24);
     pub const TILT: Spring = Spring::new(0.42361227, 0.4606401);
     pub const TOGGLE: Spring = Spring::new(0.116, 0.);
+    pub const TAB_AGENT: Spring = Spring::new(0.116, 0.);
     pub const WIDGET: Spring = Spring::new(0.16, 0.);
     pub const SECTION_IN: Spring = Spring::new(0.2047, 0.);
     pub const SECTION_OUT: Spring = Spring::new(0.1316, 0.);

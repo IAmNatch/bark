@@ -481,9 +481,10 @@ export const dressTab = (part: Part, attrs: Attributes) => {
 	// Under the pointer the way back shows the pinned page's icon alone; the slash keeps its room, so the
 	// title stays put.
 	if (has("icon-slash")) attrs.opacity = closest("tab-home", 1)?.includes("hovered") ? "0" : "0.3"
-	// A ring of light at the orb's edge, which the web draws with a shader: its core a point wide,
-	// the glow falling off to both sides, and the whole of it breathing.
+	// On the Mac a shader draws it (`orb`, `Orb.swift`). Elsewhere it is a ring of light: its core a point
+	// wide, the glow falling off to both sides, and the whole of it breathing.
 	if (has("agent-orb")) {
+		attrs.orb = "1"
 		attrs.shadows = [
 			"0 0 0 0.75 orb-core",
 			"0 0 0 0.75 orb-core inset",

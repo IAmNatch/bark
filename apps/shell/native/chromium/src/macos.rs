@@ -186,13 +186,91 @@ pub fn run_direct(command: DirectCommand) {
         }
         return;
     }
-    match command.0 {
-        Direct::Ready(envelope) => {
-            pages::apply(*envelope, std::ptr::null_mut());
-            beat();
+    if let Err(Held::Direct(command)) = held(Held::Direct(command)) {
+        match command.0 {
+            Direct::Ready(envelope) => {
+                pages::apply(*envelope, std::ptr::null_mut());
+                beat();
+            }
+            Direct::Invalid(error) => pages::refuse(&error),
         }
-        Direct::Invalid(error) => pages::refuse(&error),
     }
+}
+
+/// A command that waits for the window's first frame (`hold_back`).
+enum Held {
+    Direct(DirectCommand),
+    /// The line as Swift gave it, and the container it lent for a page.
+    Line(String, *mut c_void),
+}
+
+thread_local! {
+    static HELD: RefCell<Option<Vec<Held>>> = const { RefCell::new(None) };
+}
+
+/// The longest a command waits for the first frame, should the shell be waiting for its answer to draw one.
+const HOLD_MS: i64 = 400;
+
+/// Keeps `command` for later while Chromium is held back, or gives it back to run now.
+fn held(command: Held) -> Result<(), Held> {
+    HELD.with(|held| match held.borrow_mut().as_mut() {
+        None => Err(command),
+        Some(waiting) => {
+            if waiting.is_empty() {
+                release_after(HOLD_MS);
+            }
+            waiting.push(command);
+            Ok(())
+        }
+    })
+}
+
+/// Holds Chromium's commands back until `release_after`: loading and starting it keeps the main thread for
+/// some 300 ms, which an update's new window has better use for, its first frame.
+pub fn hold_back() {
+    HELD.with(|held| *held.borrow_mut() = Some(Vec::new()));
+}
+
+/// Runs what `hold_back` kept, in order, after `delay_ms`, and everything from then on at once.
+pub fn release_after(delay_ms: i64) {
+    extern "C" fn run(_: *mut c_void) {
+        for command in HELD.with(|held| held.borrow_mut().take()).unwrap_or_default() {
+            match command {
+                Held::Direct(command) => run_direct(command),
+                Held::Line(text, view) => {
+                    receive(&text, view);
+                    beat();
+                }
+            }
+        }
+    }
+    dispatch(delay_ms, std::ptr::null_mut(), run);
+}
+
+/// Loads the framework and runs each helper once, then ends: what macOS checks of a new app the first time
+/// it runs, some seconds of it, is done before the update is offered. Nothing is shown and no profile opened.
+/// A helper with no `--type` loads the framework, finds nothing to do and ends.
+pub fn preflight() -> i32 {
+    let loaded = load();
+    if let Some(folder) = framework().and_then(|path| path.parent().map(PathBuf::from)) {
+        let helpers = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let running: Vec<_> = helpers
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "app"))
+            .filter_map(|entry| {
+                let name = entry.path().file_stem()?.to_owned();
+                std::process::Command::new(entry.path().join("Contents/MacOS").join(name))
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .ok()
+            })
+            .collect();
+        for mut helper in running {
+            let _ = helper.wait();
+        }
+    }
+    i32::from(!loaded)
 }
 
 /// Offers Chromium pages to Swift when this build has the framework beside it.
@@ -254,8 +332,10 @@ pub(super) fn on_main_thread() -> bool {
 extern "C" fn command(json: *const c_char, view: *mut c_void) {
     // SAFETY: Swift passes a C string that lives through this synchronous call.
     let text = unsafe { CStr::from_ptr(json) }.to_string_lossy();
-    receive(&text, view);
-    beat();
+    if let Err(Held::Line(text, view)) = held(Held::Line(text.into_owned(), view)) {
+        receive(&text, view);
+        beat();
+    }
 }
 
 /// Whether the app says what it uses `permission` for (its `Info.plist`), without which macOS ends it

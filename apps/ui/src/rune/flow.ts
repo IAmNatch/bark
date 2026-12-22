@@ -9,6 +9,7 @@ import type { Browser } from "../../../shell/src/browser.ts"
 import { bridgeFrom, ShellBridge } from "../ShellBridge.ts"
 import { runeDocument } from "./Document.ts"
 import type { Input, Patch } from "./Host.ts"
+import { splitDrag } from "./SplitDrag.ts"
 import { mountShell } from "./Shell.ts"
 import { waitFor } from "./wait-for.ts"
 
@@ -115,6 +116,19 @@ const mount = (
 			},
 			panel.send,
 		)
+		const route = yield* splitDrag(
+			browser.state,
+			browser.run,
+			(point) => {
+				input.overPage(point !== null)
+				doc.splitPointer(point)
+			},
+			browser.onChange,
+		)
+		const shellInput = (event: typeof Input.Type) => {
+			route(event)
+			return input(event)
+		}
 		const stop = [
 			Channel.state,
 			Channel.history,
@@ -147,7 +161,7 @@ const mount = (
 			memory,
 			/** Chromium's pages, with both engines in the window (`engines: ["Chromium", "WebKit"]`). */
 			chromium,
-			shell: { nodes: shell.nodes, input },
+			shell: { nodes: shell.nodes, input: shellInput },
 			overlay: { nodes: overlay.nodes, doc, controls },
 			capture: (name: string) => {
 				capture(name + "-shell", shell.nodes)

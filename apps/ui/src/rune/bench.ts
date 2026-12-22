@@ -1,4 +1,5 @@
 /** State delivery through Effect UI, the pipe and Rune's on_frame_drawn acknowledgment. */
+import { helperProcess } from "./HelperProcess.ts"
 import { encodeLine } from "./Wire.ts"
 import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -6,7 +7,7 @@ import { tmpdir } from "node:os"
 import { spawnSync, spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 
-import { ModManifest, type BrowserState, backdropOf } from "@bark/protocol"
+import { ModManifest, type BrowserState, backdropOf, ProfileId, TabId } from "@bark/protocol"
 import { Effect, Queue, Schema } from "effect"
 import { TestShell, testShell } from "../test-shell.ts"
 import { sidebar, selected, documentFixture, littleState } from "./fixture.ts"
@@ -54,7 +55,7 @@ await Effect.runPromise(reorder)
 const scene = Effect.gen(function* () {
 	const shell = yield* TestShell
 	const patches = yield* Queue.unbounded<Patch>()
-	yield* mountShell((p) => Queue.offerUnsafe(patches, p), "apps/shell/dist/rune")
+	yield* mountShell((p) => Queue.offerUnsafe(patches, p), helperProcess("apps/shell/dist/rune"))
 	const state = sidebar(1000)
 	const base = {
 		...state,
@@ -90,7 +91,7 @@ const scene = Effect.gen(function* () {
 	return input.join("\n") + "\n"
 }).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("8 seconds"))
 
-const replay = (input: string, panel?: { name: string; key: string }) => {
+const replay = (input: string, panel?: { name: string; key?: string }) => {
 	const dir = mkdtempSync(join(tmpdir(), "bark-frames-"))
 	try {
 		const script = join(dir, "scroll.json")
@@ -98,10 +99,12 @@ const replay = (input: string, panel?: { name: string; key: string }) => {
 			script,
 			JSON.stringify(
 				panel
-					? [
-							{ t: 0.1, type: "drag", key: panel.key, dx: 65, dy: 8, dur: 1.75 },
-							{ t: 2, type: "drag", key: panel.key, dx: -65, dy: -8, dur: 1.75 },
-						]
+					? panel.key === undefined
+						? []
+						: [
+								{ t: 0.1, type: "drag", key: panel.key, dx: 65, dy: 8, dur: 1.75 },
+								{ t: 2, type: "drag", key: panel.key, dx: -65, dy: -8, dur: 1.75 },
+							]
 					: [
 							{ t: 0.1, type: "scroll", x: 128, y: 525, dy: -5600, dur: 1.75 },
 							{ t: 2, type: "scroll", x: 128, y: 525, dy: 4200, dur: 1.75 },
@@ -139,7 +142,7 @@ const replay = (input: string, panel?: { name: string; key: string }) => {
 		const samples = frames.slice(12)
 		console.log(
 			panel
-				? panel.name + " • offscreen pointer motion at 144 Hz, 2880 × 1800"
+				? panel.name + " • offscreen at 144 Hz, 2880 × 1800"
 				: "1,000 tabs and two Focus widgets • offscreen scroll at 144 Hz, 2880 × 1800, dark theme with grain",
 		)
 		console.log(result.stderr.trim())
@@ -174,6 +177,55 @@ for (const [search, state, name, key] of [
 		doc.dispose()
 	}
 }
+// Switch between three profiles of 1,000 tabs each, every other switch before the last has settled.
+const switches = Effect.gen(function* () {
+	const shell = yield* TestShell
+	const patches = yield* Queue.unbounded<Patch>()
+	yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+	const input = [JSON.stringify(yield* Queue.take(patches))]
+	const base = sidebar(1000)
+	const [profile] = base.profiles
+	if (!profile) throw new Error("Missing the fixture's profile")
+	const profiles = ["one", "two", "three"].map((name) => ({
+		...profile,
+		id: ProfileId.make(name),
+		name,
+		tabs: base.tabs.map((tab) => ({
+			...tab,
+			id: TabId.make(`${name}-${tab.id}`),
+			title: `${name} ${tab.title}`,
+		})),
+		activeTabId: TabId.make(`${name}-0`),
+	}))
+	const states = profiles.map(({ id, tabs, activeTabId }): BrowserState => ({
+		...base,
+		profiles,
+		activeProfileId: id,
+		tabs,
+		activeTabId,
+	}))
+	const show = (index: number) =>
+		Effect.gen(function* () {
+			const state = states[index % states.length]
+			if (state) yield* shell.state(state)
+			return yield* Queue.take(patches)
+		})
+	const durations: number[] = []
+	input.push(JSON.stringify(yield* show(0)))
+	let at = 0.2
+	for (let i = 1; i <= 12; i++) {
+		const start = performance.now()
+		const patch = yield* show(i)
+		durations.push(performance.now() - start)
+		if (!patch.put.some((item) => item.attrs.settle)) throw new Error("Missing profile slide")
+		input.push(`at ${at}`, JSON.stringify(patch))
+		at += i % 2 ? 0.1 : 0.5
+		if (i % 2 === 0) input.push(`at ${at - 0.1}`, JSON.stringify(yield* Queue.take(patches)))
+	}
+	summarize("Three profiles of 1,000 tabs • switch, state to UI patch", durations)
+	return input.join("\n") + "\n"
+}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("20 seconds"))
+replay(await Effect.runPromise(switches), { name: "Three profiles of 1,000 tabs, sliding" })
 // Feed a new state at every submission. A skipped patch revision means that Rune
 // coalesced inputs, even if its own update and encode time stayed below budget.
 const paced = Effect.gen(function* () {

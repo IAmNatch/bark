@@ -122,10 +122,10 @@ export const updatedCardOf = (
 /** Bark's source, which Star on GitHub opens. */
 const REPOSITORY = "https://github.com/Makisuo/bark"
 
-/** Where a row of the card goes: the release's notes on the releases repo, or Bark's repository. */
+/** Where a row of the card goes: the release's page on Bark's site, or Bark's repository. */
 export const updatedCardUrl = (row: UpdatedCardRow, version: string) =>
 	Match.value(row).pipe(
-		Match.when("WhatsNew", () => `https://github.com/${RELEASES_REPO}/releases/tag/v${version}`),
+		Match.when("WhatsNew", () => `https://barkbrowser.com/releases/${version}`),
 		Match.when("Star", () => REPOSITORY),
 		Match.exhaustive,
 	)

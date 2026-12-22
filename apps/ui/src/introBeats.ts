@@ -1,17 +1,8 @@
-/**
- * When each beat of the intro falls, in seconds from its start. Rune, the web renderer and the sound
- * follow this same score.
- *
- * They are set by the sound, which opens on four notes 0.42 seconds apart and then rings until it fades:
- * the sound starts on the first beat, each step of the dog lands on a note, the colour comes in on the
- * last of them, and the window opens as the sound starts to fade.
- */
+/** Seconds from the start of playback. Welcome and Replay Intro share the audio cue and reveal. */
 export const INTRO_BEATS = {
-	/** A dot of ink lands in the middle of the window, and grows into the dog. The sound starts. */
+	/** Both tracks start playing after the cover is ready. */
 	dot: 0.3,
-	/** Its eye opens. */
-	eye: 0.72,
-	/** It hops, and its ear and hind leg are drawn in: the mark is whole. */
+	/** The complete mark hops during Replay Intro. */
 	ear: 1.15,
 	/** Colour floods the paper behind it. */
 	bloom: 1.57,
@@ -19,6 +10,8 @@ export const INTRO_BEATS = {
 	wordmark: 1.9,
 	/** The window starts to open through the dog's eye. */
 	reveal: 2.6,
+	/** The first-run ribbon settles and the invitation takes the place of the mark. */
+	invitation: 5.13,
 	/** How long the opening takes. */
 	revealLength: 0.8,
 } as const

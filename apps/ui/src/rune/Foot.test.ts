@@ -187,14 +187,16 @@ it("rings the bucket while something downloads", () => {
 	expect(attrs("button.feedback-button").press).toBe("ink-pressed")
 })
 
-it("sets a failed page's copy in the web's sizes and its code in the fixed face", () => {
+it("keeps the failed page scrollable with a prominent retry action and a monospace code", () => {
 	const attrs = styles()
-	expect(attrs("page-problem")).toMatchObject({ fill: "ink-text@0.05", "padding-left": "24" })
-	expect(attrs("h2.page-problem-title")).toMatchObject({ size: "18", weight: "700" })
-	// `36ch` as the web measures it: its box is 303.3 wide where the copy takes two lines.
-	expect(attrs("p.page-problem-detail", "text.").pretty).toBe("303.3")
+	expect(attrs("page-problem")).toMatchObject({ fill: "ink-text@0.05", justify: "center" })
+	expect(attrs("page-problem-message")).toMatchObject({ shrink: "1", scroll: "1", align: "center" })
+	expect(attrs("h2.page-problem-title")).toMatchObject({ size: "23", weight: "700" })
+	expect(attrs("p.page-problem-detail", "text.").pretty).toBe("340")
 	expect(attrs("p.page-problem-code", "text.")).toMatchObject({ family: "mono", anywhere: "1" })
-	expect(attrs("button.page-problem-button")).toMatchObject({ height: "32", fill: "ink-accent" })
+	const retry = "button.page-problem-button reload-button"
+	expect(attrs(retry)).toMatchObject({ height: "40", fill: "ink-accent", pressScale: "0.96" })
+	expect(attrs(retry, "span.icon icon-reload").hoverTurn).toBe("40")
 })
 
 it("frames the start page by itself only when no bar frames it, and lifts its middle", () => {

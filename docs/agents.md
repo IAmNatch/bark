@@ -31,6 +31,8 @@ bark screenshot --tab 7 -o page.png             # a background tab, without swit
 bark screenshots example.com -d mobile,ipad,laptop,desktop --full -o shots/
 bark shot example.com -o launch.png             # a picture to post: framed, on a background, shadowed
 bark shot example.com -d iphone -c story -b aurora --overlay palm
+bark theme --name Dusk --colors "#ffb59a,#8f7bd9" --texture Silk
+bark theme-preview --colors "#cfe8f5" --shader rings.wgsl -o rings.png
 bark run task.js                                # a script against bark.<request>(…); --reference
 bark skills --ref commands                      # MCP names alongside their CLI commands
 bark mcp                                        # MCP on stdio: claude mcp add bark -- bark mcp
@@ -49,7 +51,7 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
 
 - **MCP tools** answer in short text, not JSON with a schema: a page's status is one line
   (`"Title" — url (tab 4) · navigated`), a request that returns nothing says `ok`, `state` lists only the
-  tabs, their groups and who is connected, and a failure reads `StaleRef: …`. Each tool carries MCP's
+  tabs, their groups, the profiles and who is connected, and a failure reads `StaleRef: …`. Each tool carries MCP's
   read-only, destructive, idempotent and open-world hints, from `COMMANDS`; closing tabs or groups,
   clearing site data and uninstalling extensions are the destructive ones.
 - **Your own tabs**: an agent should open its tabs with `tab_open` (`background: true`) and pass their ids.
@@ -57,6 +59,11 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
   the user is looking at; once that tab is gone, a read falls back to the active tab and anything else
   fails. The CLI acts on `--tab`, else the tab it last opened or acted on in that profile (kept in
   `cli-last-tab`), else the active tab.
+- **Another profile's sign-ins**: `tab_open` with `profile` (`bark open --in Work`) opens the tab in that
+  profile, by its name or its id from `state`, instead of the one on screen. With `background` it stays
+  behind, and the user keeps the profile they are in; without it, Bark switches to that profile. `state`
+  lists the tabs of the profile on screen, so keep the id `tab_open` gives. The Private profile cannot be
+  named, and `--profile` is something else: the directory of the Bark to drive.
 - **Devices**: `screenshot_devices` (`bark screenshots`) pictures a page on several devices at once:
   `mobile`, `mobile-small`, `mobile-landscape`, `tablet`, `tablet-landscape`, `laptop`, `desktop`,
   `desktop-wide` (also `iphone`, `ipad`, `macbook`), or sizes of your own. Each renders in a hidden
@@ -126,6 +133,13 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
   The script runs in Bark in a hidden page of its own, in memory, that loads nothing; each call is the
   agent's request, logged and asked about like any other. Pictures in what it returns come back as
   images. The MCP tool's description carries the API as TypeScript, made from the requests' schemas.
+- **Themes**: an agent can design the window's [theme](themes.md). `theme_preview` (`bark theme-preview`) answers
+  with pictures of a window in a design, light and dark, without keeping it; `theme_save` (`bark theme`) keeps it and
+  shows it. A design is one to three colours, and if it likes a texture, grain, intensity, a light or dark mode, or
+  a shader of its own in WGSL, which `theme_preview`'s description says how to write; a mistake in one comes back
+  with its line. With an `id` they start from that theme. `theme_list`, `theme_select` (`bark wear`) and
+  `theme_delete` (`bark untheme`) do as they say. It may change and delete the themes agents made since Bark started;
+  one of the user's it asks about first, and Bark's own never change.
 - **Groups**: `group_create` and friends put tabs in a named, coloured group the sidebar draws as one
   block, which collapses or closes from its header; `tab_open --group` opens straight into one.
 
@@ -139,7 +153,8 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
   under it, with refs that work like any other. `text` and `wait --text` read the main frame only.
 - **Asking first**: running JavaScript (`eval`), uploading files, typing into password or card fields
   (however the typing gets there), clearing a site's data, granting a site a permission, downloads a
-  driven tab starts, installing or removing extensions, making, changing or deleting a boost and opening
+  driven tab starts, installing or removing extensions, making, changing or deleting a boost, changing or
+  deleting a theme the user made, and opening
   a password manager's popup or reading its logs ask the user in a dialog (Deny, Allow Once, Allow Until
   Stopped; unanswered, it is refused after a minute). JavaScript (`eval`, and a boost whose JavaScript changes) and uploads ask
   every time, without Allow Until Stopped, since allowing one script or file says nothing of the next, and

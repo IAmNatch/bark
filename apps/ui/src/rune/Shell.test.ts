@@ -3,6 +3,7 @@ import {
 	backdropOf,
 	type BrowserState,
 	FolderId,
+	PageProblem,
 	ProfileId,
 	SPLIT_GAP,
 	SplitDropTarget,
@@ -390,6 +391,96 @@ it("commits profile swipes and resizes only the adjoining panes of a split", () 
 		})
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
 
+it("slides the profile switched to in with the patch that shows it, and leaves a landed swipe alone", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		const input = yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+		const initial = yield* Queue.take(patches)
+		const base = sidebar(3)
+		const personal = base.profiles[0]!
+		const others = ["work", "studio"].map((id) => ({
+			...personal,
+			id: ProfileId.make(id),
+			name: id,
+			tabs: [],
+			activeTabId: null,
+		}))
+		const state = { ...base, profiles: [personal, ...others] }
+		const on = (id: ProfileId) =>
+			id === personal.id ? state : { ...state, activeProfileId: id, tabs: [], activeTabId: null }
+		const track = (patch: Patch) => patch.put.find((n) => n.attrs.class === "profile-track")
+		yield* shell.state(state)
+		const first = track(yield* Queue.take(patches))!
+		expect(first.attrs).not.toHaveProperty("settle")
+
+		// One patch has the new profile and its slide. The profile between them is not in it.
+		yield* shell.state(on(others[1]!.id))
+		const [from, between, to] = first.children
+		const slid = yield* Queue.take(patches)
+		expect(track(slid)?.attrs).toMatchObject({
+			panes: `${from}:0 ${to}:1`,
+			position: "1",
+			settle: "1",
+			span: String(state.sidebarWidth),
+		})
+		// Switched again before it is there, it carries on from that place.
+		yield* shell.state(on(others[0]!.id))
+		expect(track(yield* Queue.take(patches))?.attrs).toMatchObject({
+			panes: `${between}:0 ${to}:1`,
+			position: "0",
+		})
+		// Once settled the panes beside it are let go.
+		const rest = track(yield* Queue.take(patches))!
+		expect(rest.attrs).not.toHaveProperty("panes")
+		expect(rest.attrs).not.toHaveProperty("position")
+
+		const viewport = initial.put.find((n) => n.attrs.class === "profile-viewport")!
+		input({ kind: "swipe", id: viewport.id, x: 140 })
+		input({ kind: "swipe", id: viewport.id, x: 130 })
+		yield* Queue.take(patches)
+		expect(track(yield* Queue.take(patches))?.attrs).toMatchObject({ position: "2", settle: "1" })
+		yield* shell.state(on(others[1]!.id))
+		const landed = track(yield* Queue.take(patches))
+		expect(landed?.attrs ?? {}).not.toHaveProperty("panes")
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
+it("uses Bark’s full mark in the failed tab illustration, including in a split", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		yield* mountShell((patch) => Queue.offerUnsafe(patches, patch))
+		yield* Queue.take(patches)
+		const state = sidebar(2)
+		const problem = PageProblem.cases.LoadFailed.make({
+			code: -102,
+			description: "ERR_CONNECTION_REFUSED",
+		})
+		const tabs = [{ ...state.tabs[0]!, problem }, state.tabs[1]!]
+		const failed = withSelection({ ...state, tabs }, tabs[0]!.id)
+		const split = {
+			id: SplitId.make("s"),
+			tabs: tabs.map((tab) => tab.id),
+			sizes: [0.5, 0.5],
+			orientation: "Vertical" as const,
+		}
+		for (const compact of [false, true]) {
+			yield* shell.state({ ...failed, splits: compact ? [split] : [] })
+			const { put } = yield* Queue.take(patches)
+			const art = put.find((item) => item.attrs.class?.startsWith("page-problem-art"))!
+			expect(art.attrs.aria).toBe("hidden")
+			const layers = art.children.map((id) => put.find((item) => item.id === id)?.attrs)
+			expect(layers.map((layer) => layer?.glyph)).toEqual([
+				"icon-unplugged-sky",
+				"icon-unplugged-hills",
+				"icon-unplugged-cable",
+				"mark-full",
+			])
+			const size = compact ? "70" : "112"
+			expect(layers.at(-1)).toMatchObject({ width: size, height: size, color: "ink-accent" })
+		}
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
 it("stacks a vertical split's panes and resizes them along its height", () =>
 	Effect.gen(function* () {
 		const shell = yield* TestShell
@@ -521,7 +612,7 @@ it("routes the page's drag to where it would land, telling the shell only of cha
 		motion(10, 300)
 		expect(send).toHaveBeenLastCalledWith({ _tag: "HoverSplitDrop", target: null })
 		motion(500, 580, "drop")
-		expect(send).toHaveBeenLastCalledWith({ _tag: "DropInSplit", id: tab, target: bottom })
+		expect(send).toHaveBeenCalledTimes(2)
 		state = {
 			...state,
 			splits: [
@@ -534,11 +625,11 @@ it("routes the page's drag to where it would land, telling the shell only of cha
 			],
 		}
 		const calls = send.mock.calls.length
-		motion(45, 300, "drop")
+		motion(45, 300)
 		expect(send).toHaveBeenCalledTimes(calls)
 	}).pipe(Effect.scoped, Effect.runPromise))
 
-it("carries across the left edge without flashing a split, but accepts a pause or quick drop there", () =>
+it("carries across the left edge without flashing a split, and cancels the delayed preview on a quick release", () =>
 	Effect.gen(function* () {
 		const base = sidebar(2)
 		const tab = base.tabs[1]!.id
@@ -562,8 +653,7 @@ it("carries across the left edge without flashing a split, but accepts a pause o
 		route({ kind: "dragover", ...left })
 		route({ kind: "drop", ...left })
 		yield* TestClock.adjust(250)
-		expect(send).toHaveBeenCalledTimes(2)
-		expect(send).toHaveBeenLastCalledWith({ _tag: "DropInSplit", id: tab, target })
+		expect(send).toHaveBeenCalledTimes(1)
 	}).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise))
 
 it("lays the drop preview where the drop would land over the page", () => {

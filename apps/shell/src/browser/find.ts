@@ -5,6 +5,7 @@
  */
 import { Overlay, type TabId } from "@bark/protocol"
 import type { Page } from "@bark/engine"
+import type { Effect } from "effect"
 
 export interface FindOptions {
 	readonly overlay: () => Overlay | null
@@ -18,6 +19,8 @@ export interface FindOptions {
 	readonly activeTab: () => TabId | null
 	/** The page of a tab that has one. */
 	readonly pageOf: (id: TabId) => Page | undefined
+	/** Runs an effect without waiting for it. */
+	readonly runFork: (effect: Effect.Effect<unknown, unknown>) => void
 }
 
 /** What the engine said of a search (`PageEvent.FoundInPage`). */
@@ -26,7 +29,16 @@ interface Found {
 	readonly matches: number
 	readonly active: number
 	readonly uncounted?: boolean
+	readonly rect?: { readonly top: number; readonly bottom: number }
 }
+
+/**
+ * Scrolls the page's own scroller to a match that lies out of view (`top` and `bottom` are its place in
+ * the viewport, in the page's CSS pixels), to a third of the way down. Chromium finds a match without
+ * scrolling to it; WebKit selects it, and scrolls itself.
+ */
+const scrollToMatch = ({ top, bottom }: { readonly top: number; readonly bottom: number }) =>
+	`(()=>{const h=innerHeight;if(${top}<0||${bottom}>h)scrollBy({top:${top}-h/3,behavior:"instant"})})()`
 
 export const makeFind = ({
 	overlay,
@@ -35,12 +47,15 @@ export const makeFind = ({
 	focusOverlay,
 	activeTab,
 	pageOf,
+	runFork,
 }: FindOptions) => {
 	/**
 	 * The find bar's search while it is open: the tab it searches, the text it last searched for (empty
-	 * before the first), and the engine's id for that request, whose `FoundInPage` answers count.
+	 * before the first), the engine's id for that request, whose `FoundInPage` answers count, and the match
+	 * it scrolled the page to. The engine says a match's place once or twice, each time from where the page
+	 * was then: scrolling by it again would overshoot.
 	 */
-	let finding: { tab: TabId; text: string; requestId: number } | null = null
+	let finding: { tab: TabId; text: string; requestId: number; scrolledTo?: number } | null = null
 	/** How many times ⌘F was pressed: `Overlay.Find.request`. */
 	let requests = 0
 
@@ -101,6 +116,17 @@ export const makeFind = ({
 			const shown = overlay()
 			if (!Overlay.guards.Find(shown) || finding?.tab !== id || result.requestId !== finding.requestId)
 				return
+			const contents = pageOf(id)
+			if (contents !== undefined && result.rect !== undefined && finding.scrolledTo !== result.active) {
+				finding.scrolledTo = result.active
+				// The engine's pixels are the page's enlarged by its zoom; the page scrolls by its own.
+				const zoom = contents.zoom()
+				runFork(
+					contents.run(
+						scrollToMatch({ top: result.rect.top / zoom, bottom: result.rect.bottom / zoom }),
+					),
+				)
+			}
 			setOverlay(
 				Overlay.cases.Find.make({
 					request: shown.request,

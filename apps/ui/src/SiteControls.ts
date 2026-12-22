@@ -194,13 +194,13 @@ const FONT_LABELS = {
 	Rounded: "Rounded",
 } satisfies Record<BoostFont, string>
 
-const codeState = (boost: Boost) => {
+const codeState = (boost: Boost, scripts: boolean) => {
 	const css = boost.css.trim() !== ""
 	const js = boost.js.trim() !== ""
 	if (css && js) return "CSS and JavaScript"
 	if (css) return "CSS"
 	if (js) return "JavaScript"
-	return "Add CSS or JavaScript"
+	return scripts ? "Add CSS or JavaScript" : "Add CSS"
 }
 
 /** The site's boost and the code open for it, when what is open is that boost's. */
@@ -286,6 +286,7 @@ const viewProps = (model: SiteControlsModel) => {
 			code: null,
 		}
 	}
+	const scripts = supports(browser, "BoostJavaScript")
 	const copied = model.feedback === "CopiedLink"
 	const result = model.feedback !== "CopiedLink" ? model.feedback : null
 	const captured = result === "CopiedScreenshot"
@@ -323,7 +324,7 @@ const viewProps = (model: SiteControlsModel) => {
 						})),
 						zapped: site.boost.zaps.length,
 						codeHasContent: site.boost.css.trim() !== "" || site.boost.js.trim() !== "",
-						codeState: codeState(site.boost),
+						codeState: codeState(site.boost, scripts),
 					}
 	const settings: Array<{
 		readonly id: string
@@ -459,7 +460,7 @@ const viewProps = (model: SiteControlsModel) => {
 				: {
 						host: open.boost.host,
 						css: open.code.css,
-						js: open.code.js,
+						js: scripts ? open.code.js : null,
 						changed: open.code.css !== open.code.fromCss || open.code.js !== open.code.fromJs,
 					},
 	}

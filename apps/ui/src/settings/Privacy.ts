@@ -18,8 +18,8 @@ import { Schema } from "effect"
 import { barkScreen } from "../tessera/screen.ts"
 import { bytes } from "../download-text.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
-import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
-import { activeProfileOf, TsGroup, TsPage, TsRow, TsSegmented, TsSwitch } from "./ts-parts.ts"
+import { DraftEvents, foundSetting, type PutBack, scrolledTo, SheetSignal, sheetSignals } from "./signals.ts"
+import { activeProfileOf, TsGroup, TsPage, TsRow, TsSegmented, TsSwitch, SettingRow } from "./ts-parts.ts"
 import { settingsStyles } from "../design/index.ts"
 
 /** What of browsing a switch in Settings ▸ Privacy forgets. */
@@ -31,6 +31,7 @@ const ClearStep = Schema.Literals(["Choosing", "Confirming", "Cleared"])
 
 const PrivacyMessage = UiSchema.TaggedEnum({
 	Signaled: { signal: SheetSignal },
+	FoundSetting: { title: Schema.String },
 	ClickedUsageSharing: { enabled: Schema.Boolean },
 	ClickedContentBlocking: { enabled: Schema.Boolean },
 	ClickedBlockingList: { id: Schema.String, enabled: Schema.Boolean },
@@ -163,6 +164,7 @@ const BrowsingDataGroup = (h: H, browser: BrowserState, model: PrivacyModel) => 
 	return h.section
 		.appearance("sidebar")
 		.title("Clear browsing data")
+		.ref(SettingRow.at("Clear browsing data"))
 		.children(
 			h.text
 				.style(settingsStyles.intro())
@@ -323,6 +325,7 @@ const StorageGroup = (h: H, { websiteStorage: store }: BrowserState, shown: numb
 export const PrivacySettings = PrivacyDef.make({
 	init: () => ({ storageShown: 0, clearing: DEFAULT_BROWSING_DATA, clearStep: "Choosing" as const }),
 	update: {
+		FoundSetting: ($, { title }) => $.run(scrolledTo(title)),
 		Signaled: ($, { signal }) =>
 			SheetSignal.match(signal, {
 				// What to clear stays chosen; a Clear asked to confirm, or done, starts over.
@@ -364,7 +367,10 @@ export const PrivacySettings = PrivacyDef.make({
 		},
 		ClickedCancelClear: ($) => evolve($, { clearStep: "Choosing" }),
 	},
-	subscriptions: () => [sheetSignals((signal) => PrivacyMessage.Signaled({ signal }))],
+	subscriptions: () => [
+		sheetSignals((signal) => PrivacyMessage.Signaled({ signal })),
+		foundSetting((title) => PrivacyMessage.FoundSetting({ title })),
+	],
 	view: (h, model) =>
 		TsPage(h).children(
 			BlockingGroup(h, h.props),

@@ -45,6 +45,8 @@ interface Scene {
 	readonly cornerToast: boolean
 	readonly left: number
 	readonly addressBar: AddressBarPlace
+	/** Windows' caption buttons are over the window's top right (`WindowButtons`). */
+	readonly caption: boolean
 	/** The page fills the full screen, square (`squarePage`). */
 	readonly square: boolean
 }
@@ -127,7 +129,7 @@ export const makeViewReconciler = (
 		})
 	}
 	const geometry = (scene: Scene, width: number, height: number) => {
-		const top = squareTop(pageTopOf(scene.addressBar), scene.square)
+		const top = squareTop(pageTopOf(scene.addressBar, scene.caption), scene.square)
 		const area = tabBounds(width, height, scene.left, top, scene.square ? 0 : CONTENT_INSET)
 		const panel = sidePanelBounds(area, scene.addressBar === "TopBar" ? CONTENT_INSET : top)
 		const page = scene.sidePanel ? panel.tabs : area

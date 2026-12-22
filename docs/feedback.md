@@ -4,9 +4,9 @@ Help ▸ Send Feedback… (⌥⌘F), the speech bubble beside the downloads buck
 "feedback", "bug" or "idea" in the palette opens the feedback sheet. It has two kinds:
 
 - **Bug**: a title and what happened. A screenshot of the tab under the sheet and what Bark runs on (its
-  version, the OS and its version, Electron, Chromium, and how many extensions and profiles there are) are
-  attached, each ticked until the user unticks it. Never a page's address, a profile's name or anything
-  else typed.
+  version, the OS and its version, the page engines and their versions, and how many extensions and profiles
+  there are) are attached, each ticked until the user unticks it. Never a page's address, a profile's name or
+  anything else typed.
 - **Idea**: a title and what it would let you do. Nothing is attached.
 
 What is typed for one kind stays when switching to the other. ⌘↩ or Send sends it, Escape, Cancel or a

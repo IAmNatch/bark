@@ -50,7 +50,15 @@ export const installActivity = () => () => {
 	const typed = new Map<Element, string>()
 	const edited = (event: Event) => {
 		if (!event.isTrusted) return
-		const target = event.composedPath()[0]
+		// Native form controls are already the target. For a shadow host, follow the path
+		// to the actual editor inside it.
+		const direct = event.target
+		const target =
+			direct instanceof HTMLInputElement ||
+			direct instanceof HTMLTextAreaElement ||
+			direct instanceof HTMLSelectElement
+				? direct
+				: event.composedPath()[0]
 		if (target instanceof Element) typed.set(target, location.href)
 	}
 	document.addEventListener("input", edited, true)

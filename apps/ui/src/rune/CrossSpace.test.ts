@@ -56,6 +56,39 @@ it("turns a sideways mouse wheel a line and more into the next profile, once per
 		}),
 	))
 
+it("slides to a profile from its icon and back from its shortcut, then rests on its pane alone", () =>
+	runeFlow((flow) =>
+		Effect.gen(function* () {
+			const { browser, shell, action } = flow
+			const { first, second } = yield* twoProfiles(flow)
+			const track = () => {
+				const node = [...shell.nodes.values()].find((n) => n.attrs.class === "profile-track")
+				if (!node) throw new Error("Missing the profiles' track")
+				return node
+			}
+			const rests = waitForPatch(() => expect(track().attrs).not.toHaveProperty("settle"))
+			yield* rests
+			const [one, two] = track().children
+			const name = browser.state().profiles.find((each) => each.id === second)!.name
+			const icon = yield* nodeWith(
+				flow,
+				(attrs) => attrs.label === name && attrs.class?.split(" ").includes("space") === true,
+			)
+			expect(shell.input({ id: icon, kind: "click" })).toBe(true)
+			yield* waitForPatch(() =>
+				expect(track().attrs).toMatchObject({ panes: `${one}:0 ${two}:1`, position: "1" }),
+			)
+			expect(browser.state().activeProfileId).toBe(second)
+			yield* rests
+			action("PreviousProfile")
+			yield* waitForPatch(() =>
+				expect(track().attrs).toMatchObject({ panes: `${one}:-1 ${two}:0`, position: "-1" }),
+			)
+			expect(browser.state().activeProfileId).toBe(first)
+			yield* rests
+		}),
+	))
+
 it("goes over to the next profile while a dragged tab is held at the sidebar's edge, and moves it there", () =>
 	runeFlow(
 		(flow) =>

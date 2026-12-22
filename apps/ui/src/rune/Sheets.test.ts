@@ -105,7 +105,7 @@ it("shows the Archive's forget button on the highlighted row and its chosen inte
 		expect(forget(rows[1])?.attrs).toMatchObject({ opacity: "0", width: "22", radius: "6" })
 		// The chosen interval is a card; the others have no fill and brighten under the pointer.
 		const choices = named("ts-choiceGroup-choice")
-		expect(choices).toHaveLength(4)
+		expect(choices).toHaveLength(5)
 		const chosen = choices.filter((choice) => choice.attrs.fill === "ink-card")
 		expect(chosen).toHaveLength(1)
 		expect(chosen[0]?.attrs).toMatchObject({ height: "26", radius: "7" })

@@ -1335,6 +1335,7 @@ const dialog: Make = (kit, key, props) => {
 		const outer = kit.el("div", { "data-ts": key, class: NativeClass.introLayer })
 		const cover = kit.el("div", { "data-ts-part": "panel", class: NativeClass.intro })
 		let mounted = false
+		let invitation: typeof cover | undefined
 		const annotations = (value: unknown) => {
 			const { phase = "Starting", dark, replay, onboarding } = introCover(value) ?? {}
 			const stepping = isStepping(phase)
@@ -1343,13 +1344,32 @@ const dialog: Make = (kit, key, props) => {
 			const classes: string[] = [NativeClass.intro]
 			if (dark) classes.push(NativeClass.dark)
 			if (replay) classes.push("replay")
+			if (onboarding) classes.push("tour")
+			if (phase === "Invitation" && !invitation) {
+				invitation = kit.el("div", { class: NativeClass.obInvitation })
+				const title = kit.el("h1", { class: "ob-headline" })
+				kit.append(title, kit.text("A browser for you."))
+				const arrow = kit.el("button", {
+					class: NativeClass.obNext,
+					type: "button",
+					"aria-label": "Continue to setup",
+				})
+				kit.append(arrow, kit.text("→"))
+				kit.on(arrow, { click: (_payload, onMessage) => kit.fire(self, "dismiss", {}, onMessage) })
+				kit.append(invitation, title)
+				kit.append(invitation, arrow)
+				kit.append(cover, invitation)
+			} else if (phase !== "Invitation" && invitation) {
+				kit.remove(invitation)
+				invitation = undefined
+			}
 			if (settled) classes.push(NativeClass.settled)
 			if (phase === "Onboarding") classes.push("onboarding")
 			if (phase === "Returning") classes.push("returning")
 			if (phase === "Opening") classes.push("opening")
 			kit.attr(cover, "class", classes.join(" "))
 			kit.attr(cover, "data-phase", phase)
-			kit.attr(cover, "role", stepping ? undefined : "img")
+			kit.attr(cover, "role", stepping || invitation ? undefined : "img")
 			kit.attr(cover, "aria-label", stepping ? undefined : "Bark")
 		}
 		const self: Primitive<typeof outer> = {

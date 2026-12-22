@@ -41,6 +41,7 @@ import {
 import { BrowsingData } from "./browsing-data.ts"
 import { FeedbackKind } from "./feedback.ts"
 import { Backdrop, ThemeId } from "./theme.ts"
+import { ThemeShader } from "./shader.ts"
 import { SplitId, SplitSide } from "./split.ts"
 import { SplitDropTarget } from "./split-drop.ts"
 import { TabId } from "./tab-id.ts"
@@ -279,6 +280,12 @@ export const ShellCommand = Schema.TaggedUnion({
 	 * the shell saves an edited copy and makes it the active theme, so the next edit goes to the copy.
 	 */
 	EditTheme: { backdrop: Backdrop },
+	/**
+	 * Draws the active theme with `shader`, as `EditTheme` changes it, once the native side has let it in.
+	 * What it said of it comes back in `Overlay.ThemeEditor`, and one it refuses changes nothing. `id` is the
+	 * theme it was written on: when another is worn by then, nothing changes either.
+	 */
+	EditThemeShader: { id: ThemeId, shader: ThemeShader },
 	/** Taps the trackpad, as the theme editor's dials do at each step they turn past. */
 	PlayHaptic: { pattern: HapticPattern },
 	/** Makes the active theme always light, always dark, or follow the system (`Auto`). */
@@ -326,6 +333,8 @@ export const ShellCommand = Schema.TaggedUnion({
 		y: Schema.optionalKey(Schema.Int),
 	},
 	OpenDownloadsFolder: {},
+	/** Empties the list but for what is still arriving. The files stay. */
+	ClearDownloads: {},
 	/** Disconnects every agent driving the browser; agent control stays on for the next one. */
 	StopAgents: {},
 	/** The "Bark updated!" card's ✕: it goes until the next update. */
@@ -408,6 +417,8 @@ export const ShellCommand = Schema.TaggedUnion({
 	 * (`split-drop.ts`), and is focused.
 	 */
 	DropInSplit: { id: TabId, target: SplitDropTarget },
+	/** Rune reports the release in page coordinates, in order with the start and end of the drag. */
+	DropTabOnPage: { id: TabId, point: Rect },
 	/**
 	 * Shows the tab in Split View with the active tab, at the page's `side`: joining the active tab's split,
 	 * or making one with it. The tab leaves any split it was in, and is focused.
@@ -415,6 +426,11 @@ export const ShellCommand = Schema.TaggedUnion({
 	SplitWithTab: { id: TabId, side: SplitSide },
 	/** Opens the typed address or search in a new tab at the right of the active tab's split, or a new split. */
 	SplitWithNewTab: { input: Schema.String },
+	/**
+	 * Opens each of the links pasted at once (`linksIn`) as a Pinned tab, asleep, in a new folder at the end
+	 * of the profile's Pinned, shows the first and edits the folder's name.
+	 */
+	OpenLinksInFolder: { urls: Schema.Array(Schema.String) },
 	/** Gives the split's panes these shares of its width; the shell scales them to add up to 1. */
 	ResizeSplit: { id: SplitId, sizes: Schema.Array(Schema.Finite) },
 	/** One of the window's buttons the sidebar draws in full screen was pressed. */

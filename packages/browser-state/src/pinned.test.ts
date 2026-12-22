@@ -56,6 +56,28 @@ describe("dissolveFolder", () => {
 	it("puts what the folder held where it was", () => {
 		expect(outline(dissolveFolder(tree, f("work")))).toEqual(["a", { Docs: ["b"] }, "c", "d"])
 	})
+
+	it("keeps the folders a collapsed folder hid collapsed, so removing it shows its tabs and not theirs", () => {
+		const closed: PinnedTree = [
+			folderNode(
+				f("work"),
+				"Work",
+				[
+					tabNode(t("a")),
+					folderNode(f("docs"), "Docs", [folderNode(f("old"), "Old", [tabNode(t("b"))])]),
+				],
+				true,
+			),
+		]
+		const [, docs] = dissolveFolder(closed, f("work"))
+		expect(docs).toMatchObject({ _tag: "Folder", name: "Docs", collapsed: true })
+		expect(docs?._tag === "Folder" && docs.children[0]).toMatchObject({ name: "Old", collapsed: false })
+	})
+
+	it("leaves an open folder's folders as they were", () => {
+		const [, docs] = dissolveFolder(tree, f("work"))
+		expect(docs).toMatchObject({ _tag: "Folder", name: "Docs", collapsed: false })
+	})
 })
 
 describe("settle", () => {
@@ -113,6 +135,18 @@ describe("saving", () => {
 	it("reads a tab whose folder is not before it at the top", () => {
 		const read = treeOfSaved([{ kind: "Tab", tab: t("a"), zone: "Pinned", folder: "gone" }])
 		expect(outline(read)).toEqual(["a"])
+	})
+
+	it("reads a folder saved twice once, where it first was, with what either held", () => {
+		const folder = (name: string) => ({ kind: "Folder" as const, id: "one", name, collapsed: false })
+		const tab = (id: string) => ({
+			kind: "Tab" as const,
+			tab: t(id),
+			zone: "Pinned" as const,
+			folder: "one",
+		})
+		const read = treeOfSaved([folder("First"), tab("a"), folder("Second"), tab("b")])
+		expect(outline(read)).toEqual([{ First: ["a", "b"] }])
 	})
 
 	it("leaves Favorites out of the tree", () => {

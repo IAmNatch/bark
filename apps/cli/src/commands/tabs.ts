@@ -20,10 +20,21 @@ export const tabCommands = {
 				Flag.withSchema(GroupId),
 				Flag.optional,
 			),
+			// Not `--profile`, which every command takes for the directory of the Bark to drive.
+			in: Flag.String("in").pipe(
+				Flag.withDescription("Open it in this profile, by name (default: the one on screen)"),
+				Flag.optional,
+			),
 		},
-		({ url, background, zone, group }) =>
+		({ url, background, zone, group, in: profile }) =>
 			run((client) =>
-				client("tab_open", { url, background, zone: optional(zone), group: optional(group) }),
+				client("tab_open", {
+					url,
+					background,
+					zone: optional(zone),
+					group: optional(group),
+					profile: optional(profile),
+				}),
 			).pipe(Effect.flatMap(printStatus)),
 	).pipe(Command.withDescription("Open a tab and wait for it to load")),
 

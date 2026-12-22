@@ -4,8 +4,20 @@
  * `downloads`, and `cards`. Dynamic anchor/viewport geometry (`editorBox`, `pickerBox`,
  * `downloadsBox`, `tileColumns`), profile-theme repaints, and canvas/blur maths stay here.
  */
-import { backdropOf, type BrowserState, CONTENT_INSET, DEFAULT_THEME, pageTopOf } from "@bark/protocol"
+import {
+	backdropOf,
+	type BrowserState,
+	CONTENT_INSET,
+	DEFAULT_THEME,
+	pageTopOf,
+	SHADER_STARTERS,
+	textureOf,
+	ThemeTexture,
+	withShader,
+	withTexture,
+} from "@bark/protocol"
 import type { BrandedStyle, PrimitiveStateKey } from "@mapletechlabs/tessera/style"
+import { Schema } from "effect"
 import { averageColor, blendedColors, grainOpacity, shownTheme } from "../theme.ts"
 import {
 	barkThemes,
@@ -22,13 +34,17 @@ import { mixSrgb } from "./mix.ts"
 import { backdropPaint, nativeStyle, type ShellStyle, themePaint } from "./Styles.ts"
 import { numberRow } from "./Wire.ts"
 
+const isTexture = Schema.is(ThemeTexture)
+
 type Size = { width: number; height: number }
 type Attrs = Record<string, string>
 
 /** `.te-popover`: its width, the padding round its parts, and the pad's height. */
 const EDITOR = { width: 292, padding: 6, pad: 278 }
-/** What the popover holds: the pad, the themes' row (12 + 32 + 6) and the dials' (4 + 60 + 8). */
-const EDITOR_HEIGHT = 2 * EDITOR.padding + EDITOR.pad + 50 + 72
+/** What the popover holds: the pad, the themes' row (12 + 32 + 6), the textures' (4 + 28 + 8) and the dials' (4 + 60 + 8). */
+const EDITOR_HEIGHT = 2 * EDITOR.padding + EDITOR.pad + 50 + 40 + 72
+/** `.te-shader`: how wide it is where the window has the room, how far from the popover, and its parts apart. */
+const SHADER_PANEL = { width: 520, least: 300, gap: 10, padding: 14, between: 10 }
 /** `.te-dials`: its insets, the gap between the wave and the dial, and the dial's side. */
 const DIALS = { left: 12, right: 10, gap: 14, dial: 60 }
 /** `.te-glow.at-<n>`: where each glow's box starts, as shares of the page. It is 28% of it wide. */
@@ -66,9 +82,21 @@ const TE_CLASS_STYLES = new Map<string, BrandedStyle<"bark">>([
 	["te-theme", cardStyles.teTheme],
 	["te-swatch", cardStyles.teSwatch],
 	["te-theme-delete", cardStyles.teThemeDelete],
+	["te-textures", cardStyles.teTextures],
+	["te-texture", cardStyles.teTexture],
 	["te-dials", cardStyles.teDials],
 	["te-wave", cardStyles.teWave],
 	["te-dial", cardStyles.teDial],
+	["te-shader-header", cardStyles.teShaderHeader],
+	["te-shader-title", cardStyles.teShaderTitle],
+	["te-starters", cardStyles.teStarters],
+	["te-shader-field", cardStyles.teShaderField],
+	["te-shader-said", cardStyles.teShaderSaid],
+	["wrong", cardStyles.teShaderWrong],
+	["te-knobs", cardStyles.teKnobs],
+	["te-knob", cardStyles.teKnob],
+	["te-knob-label", cardStyles.teKnobLabel],
+	["te-knob-value", cardStyles.teKnobValue],
 ])
 
 const DL_CLASS_STYLES = new Map<string, BrandedStyle<"bark">>([
@@ -114,6 +142,7 @@ const BOX = [
 
 const GLYPHS: readonly (readonly [part: string, side: string])[] = [
 	["te-import", "13"],
+	["te-texture", "13"],
 	["te-theme-delete", "8"],
 	["dl-round", "14"],
 	["dl-show-all", "12"],
@@ -166,6 +195,18 @@ const pageLeft = (state: BrowserState) => (state.sidebarVisible ? state.sidebarW
 export const editorBox = (state: BrowserState, h: number) => {
 	const height = Math.max(1, Math.min(EDITOR_HEIGHT, h - 32))
 	return { left: pageLeft(state) + 14, top: h - CONTENT_INSET - 8 - height, width: EDITOR.width, height }
+}
+
+/**
+ * The shader's panel, beside the popover and as tall. A window without the room for both keeps the panel
+ * whole, over the popover, which closing it uncovers.
+ */
+export const shaderBox = (state: BrowserState, { width: w, height: h }: Size) => {
+	const { left, top, width: popover, height } = editorBox(state, h)
+	const end = w - CONTENT_INSET - 8
+	const beside = left + popover + SHADER_PANEL.gap
+	const width = Math.min(SHADER_PANEL.width, Math.max(SHADER_PANEL.least, end - beside))
+	return { left: Math.max(CONTENT_INSET, Math.min(beside, end - width)), top, width, height }
 }
 
 /** The wave's track: what the dials' row leaves beside the dial. */
@@ -425,12 +466,16 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 	const inner = EDITOR.width - 2 * EDITOR.padding
 	if (has("te-page-blank") && state) {
 		const left = pageLeft(state)
-		const top = pageTopOf(state.addressBar)
+		const top = pageTopOf(state.addressBar, state.windowButtons === "Caption")
 		const width = Math.max(1, w - left - CONTENT_INSET)
 		const { backdrop } = shownTheme(state)
 		const colors = blendedColors(backdrop)
-		delete a.end
-		delete a.middle
+		// A texture shows whole here, with no page over it.
+		const plain = textureOf(backdrop) === "Smooth"
+		if (plain) {
+			delete a.end
+			delete a.middle
+		}
 		const radius = 0.14 * width
 		const reach = radius + 2.5 * GLOW.blur
 		const fall = Array.from({ length: 9 }, (_, i) => i / 8)
@@ -452,6 +497,8 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 				left: String(left),
 				top: String(top),
 				clip: "1",
+			},
+			plain && {
 				fill: mixSrgb("#ffffff", backdrop.scheme === "Light" ? 0.34 : 0.09, averageColor(colors)),
 				lights: colors
 					.slice(0, GLOWS.length)
@@ -469,7 +516,8 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 	if (has("te-glow") || has("te-wave-track") || has("te-wave-line")) a.hidden = "1"
 	if (parent?.has("te-dial")) a.hidden = "1"
 	if (has("te-popover") && state) {
-		const box = editorBox(state, h)
+		const shader = has("te-shader")
+		const box = shader ? shaderBox(state, { width: w, height: h }) : editorBox(state, h)
 		Object.assign(
 			a,
 			nativeStyle(
@@ -478,9 +526,9 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 					shadow: "palette",
 					width: box.width,
 					height: box.height,
-					padding: EDITOR.padding,
+					padding: shader ? SHADER_PANEL.padding : EDITOR.padding,
 					radius: 20,
-					gap: 0,
+					gap: shader ? SHADER_PANEL.between : 0,
 				},
 				false,
 			),
@@ -489,7 +537,7 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 				left: String(box.left),
 				top: String(box.top),
 				panel: "1",
-				scroll: "1",
+				...(!shader && { scroll: "1" }),
 				shadows: "0 0 0 0.5 #0000001a|#ffffff1f inset",
 				color: "ink-text",
 			},
@@ -526,7 +574,7 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 		if (theme && state) {
 			const backdrop = backdropOf(theme, state.appearance)
 			Object.assign(a, backdropPaint(backdrop), { flat: "1" })
-			if (backdrop.grain > 0)
+			if (backdrop.grain > 0 && textureOf(backdrop) === "Smooth")
 				a.noise = [grainOpacity(backdrop.grain), 60, averageColor(blendedColors(backdrop))].join(" ")
 		}
 		if (parent?.has("selected"))
@@ -538,9 +586,38 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 			Object.assign(a, { fill: "#0000000f|#ffffff17", color: "ink-muted", hoverGroup: "1" })
 		}
 	}
+	if (has("te-texture") && state) {
+		const { backdrop } = shownTheme(state)
+		// The theme as it is, in each texture and in each shader to start from.
+		const shader = get("data-shader")
+		const texture = get("data-texture")
+		const shown =
+			shader !== undefined
+				? withShader(backdrop, shader)
+				: texture === "Custom"
+					? withShader(backdrop, backdrop.shader ?? SHADER_STARTERS[0].shader)
+					: isTexture(texture)
+						? withTexture(backdrop, texture)
+						: undefined
+		if (shown) Object.assign(a, backdropPaint(shown), { flat: "1", backdrop: "1" })
+		a.after = has("selected")
+			? numberRow("after", [-3, -3, -3, -3, null, null, 11], "-", "1.5", "ink-text")
+			: numberRow("after", [0, 0, 0, 0, null, null, 8], "-", "0.5", "#00000024|#ffffff2e")
+	}
 	if (n.tag === "input" && parent?.has("te-wave")) {
 		for (const key of ["radius", "grow", "fill", "justify"]) delete a[key]
 		Object.assign(a, { width: String(waveWidth()), height: "52", wave: String(waveWidth()) })
+	}
+	if (n.tag === "input" && parent?.has("te-knob")) {
+		for (const key of ["radius", "fill", "justify"]) delete a[key]
+		Object.assign(a, resolveStyle(cardStyles.teKnobInput, { theme: barkThemes.cards }), {
+			slider: numberRow("slider", [4, 14]),
+			sliderTrack: "ink-text@0.14",
+			range: get("value") ?? "0",
+			min: "0",
+			step: "1",
+			label: get("aria-label") ?? "",
+		})
 	}
 	if (has("te-dial")) {
 		const grain = Number(get("aria-valuenow") ?? "0") / 100

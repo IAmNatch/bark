@@ -61,8 +61,6 @@ export const AppMessage = UiSchema.TaggedEnum({
 	RightClickedProfile: { id: ProfileId, x: Schema.Finite, y: Schema.Finite },
 	ClickedProfileHeader: { id: ProfileId },
 	DoubleClickedProfileName: { id: ProfileId, x: Schema.Finite, y: Schema.Finite },
-	CompletedHeaderClick: {},
-	PressedEnterOnProfileHeader: { id: ProfileId },
 	PressedRenameOnProfileHeader: { id: ProfileId },
 	CompletedMeasureProfileHeader: { id: ProfileId, anchor: Schema.NullOr(Rect) },
 	SwipedToProfile: { id: ProfileId },
@@ -116,6 +114,7 @@ export const AppMessage = UiSchema.TaggedEnum({
 	StartedDraggingTab: { id: TabId },
 	StartedDraggingFolder: { id: FolderId },
 	EndedDragging: {},
+	DroppedOnPage: { point: Rect },
 	DraggedOver: { slot: DropTarget },
 	Dropped: { item: Dragged, slot: DropTarget },
 	ClickedFolderHeader: { id: FolderId },
@@ -259,12 +258,6 @@ export const AppModel = Schema.Struct({
 	 * it had over `slot`, until the tab's new row or tile comes in to fly from it.
 	 */
 	landing: Schema.NullOr(Schema.Struct({ id: TabId, slot: DropSlot, lifted: Schema.Array(TabId) })),
-	/**
-	 * The profile whose header was clicked a moment ago. A lone click (`quiet` false) folds Pinned once no
-	 * second click has made it a double-click; after a second click or a double-click (`quiet` true) more
-	 * clicks are ignored for as long, so a triple-click does not fold Pinned under the name editor.
-	 */
-	headerClick: Schema.NullOr(Schema.Struct({ id: ProfileId, quiet: Schema.Boolean })),
 	/** Where the pointer has the hidden sidebar's edge: waiting to bring it out, or keeping it out. */
 	edge: FloatingEdge,
 })

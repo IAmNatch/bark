@@ -25,6 +25,13 @@ fn main() {
             );
         }
     }
+    // At illustration sizes, keep the app icon's ear and hind-leg cutouts. Only the ink changes.
+    let mark = "../../../../assets/brand/mark-color.svg";
+    println!("cargo:rerun-if-changed={mark}");
+    glyphs.insert(
+        "mark-full".to_owned(),
+        std::fs::read_to_string(mark).unwrap().replace("#1C1C1E", "black"),
+    );
     let mut source = String::from("fn glyph(name:&str)->&'static str { match name {");
     for (name, svg) in glyphs {
         source.push_str(&format!("{name:?}=>{svg:?},"));
@@ -50,6 +57,9 @@ fn main() {
     }
     source.push_str("_=>None}}");
     std::fs::write(format!("{dir}/app_icons.rs"), source).unwrap();
+    if env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "wasm32" {
+        return;
+    }
     match env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
         "macos" => (),
         "linux" => {
@@ -63,12 +73,10 @@ fn main() {
     let host = "../../../shell/native/macos";
     println!("cargo:rerun-if-changed={host}");
     for file in [
-        "Window", "Intro", "GlassPill", "Toast", "LinkPreview", "Surface", "Frames", "Reader", "Pointer",
+        "Window", "Intro", "GlassPill", "Toast", "LinkPreview", "Surface", "Frames", "Orb", "Reader", "Pointer",
     ] {
         println!("cargo:rerun-if-changed={file}.swift");
     }
-    println!("cargo:rerun-if-changed=body.svg");
-    println!("cargo:rerun-if-changed=../../../../assets/brand/mark-color.svg");
     // The Swift half is built for the arch the Rust half is, and for the oldest macOS Bark runs on
     // (`MACOSX_DEPLOYMENT_TARGET`, as `scripts/rune.ts` sets it), not only the Mac that builds it.
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");

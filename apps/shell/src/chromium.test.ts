@@ -111,7 +111,7 @@ describe("placeBookmarks", () => {
 	let next = 0
 	const newId = () => FolderId.make(`folder-${next++}`)
 
-	it("makes the browser's folder, collapsed, with the bookmarks' folders in it", () => {
+	it("makes the browser's folder and the bookmarks' folders in it collapsed", () => {
 		next = 0
 		const tree = placeBookmarks([tabNode(TabId.make("mine"))], placed, newId)
 		expect(tree).toEqual([
@@ -121,11 +121,26 @@ describe("placeBookmarks", () => {
 				"Imported from Brave",
 				[
 					tabNode(TabId.make("tab-0")),
-					folderNode(FolderId.make("folder-1"), "Work", [
-						tabNode(TabId.make("tab-1")),
-						folderNode(FolderId.make("folder-2"), "Design", [tabNode(TabId.make("tab-2"))]),
-					]),
-					folderNode(FolderId.make("folder-3"), "Other bookmarks", [tabNode(TabId.make("tab-3"))]),
+					folderNode(
+						FolderId.make("folder-1"),
+						"Work",
+						[
+							tabNode(TabId.make("tab-1")),
+							folderNode(
+								FolderId.make("folder-2"),
+								"Design",
+								[tabNode(TabId.make("tab-2"))],
+								true,
+							),
+						],
+						true,
+					),
+					folderNode(
+						FolderId.make("folder-3"),
+						"Other bookmarks",
+						[tabNode(TabId.make("tab-3"))],
+						true,
+					),
 				],
 				true,
 			),

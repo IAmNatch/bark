@@ -57,24 +57,46 @@ it("carries Tessera’s glass capsules to AppKit and leaves dismissal commands p
 	expect(JSON.parse(encodeHostCommand(preview)!)).toEqual(preview)
 })
 
+const RUNE = join(import.meta.dirname, "../../../ui/native/rune")
+const WEBKIT = join(import.meta.dirname, "../../native/webkit")
+
+const checkNative = (source: string, check: string, native = RUNE) => {
+	const dir = mkdtempSync(join(tmpdir(), "bark-rune-"))
+	try {
+		const program = join(dir, "check")
+		execFileSync("swiftc", [
+			"-parse-as-library",
+			join(native, source),
+			join(native, "tests", check),
+			"-o",
+			program,
+		])
+		execFileSync(program)
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
+}
+
 it.runIf(process.platform === "darwin")(
 	"resizes native glass and switches to accessible fills in place",
-	() => {
-		const dir = mkdtempSync(join(tmpdir(), "bark-pill-"))
-		try {
-			const program = join(dir, "check")
-			const rune = join(import.meta.dirname, "../../../ui/native/rune")
-			execFileSync("swiftc", [
-				"-parse-as-library",
-				join(rune, "GlassPill.swift"),
-				join(rune, "tests/GlassPillCheck.swift"),
-				"-o",
-				program,
-			])
-			execFileSync(program)
-		} finally {
-			rmSync(dir, { recursive: true, force: true })
-		}
-	},
+	() => checkNative("GlassPill.swift", "GlassPillCheck.swift"),
+	30000,
+)
+
+it.runIf(process.platform === "darwin")(
+	"draws menus when the update window takes keys before its occlusion changes",
+	() => checkNative("Frames.swift", "SurfaceCheck.swift"),
+	30000,
+)
+
+it.runIf(process.platform === "darwin")(
+	"compiles the downloaded blocking lists for the first WebKit page, which has the bundled one until then",
+	() => checkNative("Blocking.swift", "BlockingCheck.swift", WEBKIT),
+	30000,
+)
+
+it.runIf(process.platform === "darwin")(
+	"draws the agent's orb once as a film that loops, and plays it cut to its list",
+	() => checkNative("Orb.swift", "OrbCheck.swift"),
 	30000,
 )

@@ -34,7 +34,8 @@ export class Updater extends Context.Service<
 		readonly state: () => UpdateState
 		readonly setBetaUpdates: (enabled: boolean) => void
 		readonly check: () => void
-		readonly restart: () => void
+		/** Restarts into the update. `covered` runs briefly once nothing the pages do is seen any more. */
+		readonly restart: (covered?: Effect.Effect<void>) => void
 		readonly onChange: (listener: () => void) => () => void
 	}
 >()("bark/Updater") {

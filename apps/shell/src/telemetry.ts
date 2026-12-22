@@ -16,7 +16,7 @@
  * chooses to share, or dropped. Spans and logs from before then are not sent at all.
  *
  * Both go to Bark's own proxy (`apps/events`), which adds Maple's ingest key, so no Bark carries it.
- * Only a release reports: run as `electron .` nothing is sent unless `BARK_TELEMETRY=1`, and
+ * Only a release reports: run from the workspace nothing is sent unless `BARK_TELEMETRY=1`, and
  * `BARK_EVENTS_URL` sends elsewhere (a local `wrangler dev`). `BARK_TELEMETRY=0` turns it off anywhere,
  * and the user turns sharing off in Settings ▸ Privacy, which is kept in `telemetry.json`.
  */

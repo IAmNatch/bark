@@ -16,15 +16,23 @@ import {
 } from "./layout.ts"
 
 describe("windowButtonsOf", () => {
+	const system = { drawn: false, caption: false, shown: true, fullScreen: false }
+
 	it("draws the window's buttons off macOS, or none when the user hid them", () => {
-		expect(windowButtonsOf({ drawn: true, shown: true, fullScreen: false })).toBe("Windows")
-		expect(windowButtonsOf({ drawn: true, shown: false, fullScreen: false })).toBe("Hidden")
-		expect(windowButtonsOf({ drawn: true, shown: false, fullScreen: true })).toBe("Hidden")
+		expect(windowButtonsOf({ ...system, drawn: true })).toBe("Windows")
+		expect(windowButtonsOf({ ...system, drawn: true, shown: false })).toBe("Hidden")
+		expect(windowButtonsOf({ ...system, drawn: true, shown: false, fullScreen: true })).toBe("Hidden")
 	})
 
 	it("keeps macOS's traffic lights whatever was chosen, and stands in for them in full screen", () => {
-		expect(windowButtonsOf({ drawn: false, shown: false, fullScreen: false })).toBe("System")
-		expect(windowButtonsOf({ drawn: false, shown: true, fullScreen: true })).toBe("FullScreen")
+		expect(windowButtonsOf({ ...system, shown: false })).toBe("System")
+		expect(windowButtonsOf({ ...system, fullScreen: true })).toBe("FullScreen")
+	})
+
+	it("leaves them to Windows, which takes them away in full screen, whatever was chosen elsewhere", () => {
+		const caption = { ...system, caption: true, shown: false }
+		expect(windowButtonsOf(caption)).toBe("Caption")
+		expect(windowButtonsOf({ ...caption, fullScreen: true })).toBe("Hidden")
 	})
 })
 

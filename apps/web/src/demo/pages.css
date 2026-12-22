@@ -1,0 +1,282 @@
+/* Only the local sample documents and their slot. Rune owns the entire browser frame. */
+:host {
+	--ink: light-dark(#362b22, #faf6f4);
+	--accent: light-dark(#805734, #edc9a8);
+	--hover: color-mix(in srgb, var(--ink) 8%, transparent);
+	--card: light-dark(#fffcfb, #221f20);
+
+	font:
+		500 13px/1.3 system-ui,
+		sans-serif;
+	text-align: left;
+	letter-spacing: normal;
+	color: var(--ink);
+}
+*,
+*::after,
+*::before {
+	box-sizing: border-box;
+}
+button,
+input {
+	font: inherit;
+	color: inherit;
+}
+button {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	padding: 0;
+	cursor: pointer;
+}
+button:where(:hover:not(:disabled), :focus-visible) {
+	background: var(--hover);
+}
+button:focus-visible,
+input:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+button:disabled {
+	opacity: 0.33;
+	cursor: default;
+}
+button:active:not(:disabled) {
+	opacity: 0.75;
+}
+
+[hidden] {
+	display: none;
+}
+p,
+h2 {
+	margin: 0;
+}
+.frame {
+	position: relative;
+	height: 100%;
+	isolation: isolate;
+	border-radius: inherit;
+	corner-shape: inherit;
+	overflow: hidden;
+}
+::slotted(canvas) {
+	height: 100% !important;
+}
+/* The agents' orbs, over Rune's canvas and under the page. */
+.orbs {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+}
+.orb,
+.orb > div {
+	position: absolute;
+	overflow: hidden;
+}
+.orb > div > div {
+	width: 1500%;
+	height: 1200%;
+	background-size: 100% 100%;
+}
+/* The page occupies the native engine's slot. */
+.page {
+	position: absolute;
+	inset: 8px;
+	overflow: auto;
+	background: #fffcfb;
+	color: #1c1c1e;
+	--accent: #805734;
+	color-scheme: light;
+	border-radius: 10px;
+	corner-shape: squircle;
+	box-shadow:
+		0 1px 3px #0001,
+		0 3px 14px #0001;
+	container-type: inline-size;
+}
+.page.dark {
+	background: #221f20;
+	color: #f9f8f6;
+	--accent: #edc9a8;
+	color-scheme: dark;
+}
+.page.zapping [data-zap]:hover {
+	outline: 2px solid var(--accent);
+	outline-offset: 3px;
+	border-radius: 6px;
+	cursor: crosshair;
+}
+.page.zapping [data-zap] > * {
+	pointer-events: none;
+}
+.document {
+	max-width: 700px;
+	padding: clamp(28px, 8.5cqw, 72px) 30px 32px;
+	margin: auto;
+	font: 400 clamp(15px, 2.2cqw, 18px)/1.5 system-ui;
+	letter-spacing: -0.006em;
+	overflow-wrap: anywhere;
+}
+.document {
+	position: relative;
+	min-height: 100%;
+}
+.document.newsprint {
+	filter: grayscale(1);
+}
+.stardust {
+	position: absolute;
+	pointer-events: none;
+	z-index: 20;
+	color: #ffc136;
+	text-shadow: 0 0 6px #ff8f00;
+	animation: stardust 640ms ease-out forwards;
+}
+@keyframes stardust {
+	from {
+		transform: translate(-50%, 0) rotate(0) scale(1.2);
+	}
+	to {
+		transform: translate(-50%, -42px) rotate(90deg) scale(0.1);
+		opacity: 0;
+	}
+}
+.notice {
+	position: absolute;
+	bottom: 22px;
+	left: 50%;
+	transform: translateX(-50%);
+	padding: 10px 16px;
+	text-align: center;
+	pointer-events: none;
+	background: var(--card);
+	border-radius: 8px;
+	corner-shape: squircle;
+	box-shadow: 0 2px 8px #0002;
+}
+.notice:empty {
+	display: none;
+}
+@container (max-width: 640px) {
+	.frame:not(.hidden-sidebar) .page {
+		visibility: hidden;
+	}
+}
+
+/* The page's toast surface, aligned with the content pane. ToastPill supplies the markup. */
+.toasts {
+	position: absolute;
+	right: 8px;
+	bottom: 24px;
+	display: grid;
+	justify-items: center;
+	pointer-events: none;
+}
+.toast {
+	padding: 0 14px 0 12px;
+	height: 40px;
+	display: flex;
+	align-items: center;
+	border-radius: 12px;
+	corner-shape: squircle;
+	color: var(--ink-text);
+	background: linear-gradient(var(--sheet), var(--sheet-end));
+	box-shadow:
+		inset 0 0 0 1px var(--rim),
+		0 0 0 0.5px var(--edge),
+		0 4px 14px #0002;
+}
+.toast > div {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+}
+.toast > div > span:first-child {
+	position: relative;
+	width: 18px;
+	height: 18px;
+	display: grid;
+	place-items: center;
+}
+.toast .icon-link {
+	width: 16px;
+	height: 16px;
+	mask: url("../../../ui/src/glyphs/icon-link.svg") center/contain no-repeat;
+	background: var(--ink-muted);
+}
+.toast .icon-link + span {
+	position: absolute;
+	bottom: -3px;
+	right: -4px;
+	display: grid;
+	place-items: center;
+	width: 11px;
+	height: 11px;
+	border-radius: 50%;
+	background: var(--ink-accent);
+	box-shadow: 0 0 0 1.5px var(--sheet-end);
+}
+.toast .icon-check {
+	width: 9px;
+	height: 9px;
+	background: var(--ink-palette);
+	mask: url("../../../ui/src/glyphs/icon-check.svg") center/contain no-repeat;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.toast {
+		animation: rise 520ms cubic-bezier(0.18, 1.48, 0.3, 1);
+	}
+	.leaving .toast {
+		animation: sink 160ms ease-in forwards;
+	}
+	.toast .icon-link,
+	.toast .icon-link + span {
+		animation: pop 560ms 60ms cubic-bezier(0.18, 1.48, 0.3, 1) backwards;
+	}
+	.toast .icon-link + span {
+		animation-duration: 480ms;
+		animation-delay: 200ms;
+	}
+}
+@keyframes rise {
+	from {
+		transform: translateY(12px) scale(0.9);
+		opacity: 0;
+	}
+	30% {
+		opacity: 1;
+	}
+}
+@keyframes sink {
+	to {
+		transform: translateY(8px) scale(0.94);
+		opacity: 0;
+	}
+}
+@keyframes pop {
+	from {
+		transform: rotate(-14deg) scale(0.3);
+		opacity: 0;
+	}
+	30% {
+		opacity: 1;
+	}
+}
+.palette > .page,
+.palette > .orbs {
+	filter: brightness(0.78);
+}
+.document ::highlight(bark-match) {
+	background: #ffe287;
+	color: #2d220e;
+}
+.document ::highlight(bark-current) {
+	background: #ff985b;
+	color: #2d220e;
+}

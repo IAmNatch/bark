@@ -1,12 +1,15 @@
 {
 	"name": "@bark/shell",
-	"version": "0.2.0",
+	"version": "0.2.5",
 	"private": true,
 	"description": "Bark's browser shell, drawn by Rune on macOS",
 	"license": "MIT",
 	"type": "module",
 	"exports": {
 		"./package.json": "./package.json",
+		"./boosts": "./src/boosts.ts",
+		"./floating-sidebar": "./src/floating-sidebar.ts",
+		"./layout": "./src/layout.ts",
 		"./profiles": "./src/profiles.ts",
 		"./saved": "./src/saved.ts"
 	},

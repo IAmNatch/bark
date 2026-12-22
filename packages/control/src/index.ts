@@ -20,12 +20,16 @@ import {
 	TabGroup,
 	TabId,
 	TabZone,
+	Theme,
+	ThemeId,
+	ThemeShader,
 	ZoomDirection,
 } from "@bark/protocol"
 import { Schema } from "effect"
 import { Rpc, RpcGroup } from "effect/rpc"
 import { DeviceShot, ImageFormat } from "./devices.ts"
 import { ShotLook, StyledShot } from "./shot.ts"
+import { MAX_THEME_NAME, ThemeDesign, ThemeList, ThemePicture } from "./theme.ts"
 
 /** Bumped when a request changes shape, so an old CLI says so instead of failing oddly. */
 export const PROTOCOL_VERSION = 1
@@ -224,6 +228,10 @@ export const ControlRpcs = RpcGroup.make(
 			background: optional(Schema.Boolean, "Open without switching the user to it"),
 			zone: optional(TabZone, "Sidebar section, default Today"),
 			group: optional(GroupId, "Put the tab in this group, an id from group_create"),
+			profile: optional(
+				Schema.String,
+				"Open it in this profile, with its sign-ins: a name or id from state, default the one on screen",
+			),
 		},
 		PageStatus,
 	),
@@ -345,6 +353,33 @@ export const ControlRpcs = RpcGroup.make(
 		Boost,
 	),
 	make("boost_delete", { site: boostSite }, Schema.Void),
+
+	make("theme_list", { id: optional(ThemeId, "Only this theme, with all of it") }, ThemeList),
+	make(
+		"theme_preview",
+		{
+			id: optional(ThemeId, "The theme to start from; default a new one"),
+			...ThemeDesign.fields,
+		},
+		Schema.Array(ThemePicture),
+	),
+	make(
+		"theme_save",
+		{
+			id: optional(ThemeId, "The theme to change; leave it out for a new one"),
+			name: optional(
+				Schema.NonEmptyString.check(Schema.isMaxLength(MAX_THEME_NAME)),
+				"What the picker calls it; needed for a new one",
+			),
+			wear: optional(Schema.Boolean, "Whether the window shows it now, default true"),
+			...ThemeDesign.fields,
+			// The guide to writing one is long, and `theme_preview` has it.
+			shader: optional(ThemeShader, "WGSL, as theme_preview takes it"),
+		},
+		Theme,
+	),
+	make("theme_select", { id: described(ThemeId, "From theme_list") }, Schema.Void),
+	make("theme_delete", { id: described(ThemeId, "From theme_list") }, Schema.Void),
 
 	make(
 		"snapshot",
@@ -522,4 +557,5 @@ export {
 	ToolGroup,
 	untrusted,
 } from "./commands.ts"
+export { designedLook, MAX_THEME_NAME, ThemeDesign, themeLine, ThemeList, ThemePicture } from "./theme.ts"
 export { diffSnapshots, type SnapshotDiff, type SnapshotDiffOptions } from "./diff.ts"

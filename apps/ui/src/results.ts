@@ -21,6 +21,7 @@ import {
 	EMPTY_PALETTE_MEMORY,
 	keywordShortcut,
 	LEARNED_PICK_BOOST,
+	linksIn,
 	learnedFor,
 	type PaletteMemory,
 	paletteModeOf,
@@ -40,7 +41,7 @@ import {
 import { Data, Match } from "effect"
 import { unopenedSharedFavorites } from "./favorites-grid.ts"
 import { fuzzyScore, PREFIX_BONUS, warmFuzzy } from "./fuzzy.ts"
-import { dedupeKeys, keptRows } from "./palette-dedupe.ts"
+import { dedupeKeys, keptRows, pageKeys } from "./palette-dedupe.ts"
 import { rankActionScope, rankTabScope, recencyBoost } from "./palette-ranking.ts"
 import type { PaletteScope } from "./palette-scope.ts"
 import { titleOf } from "./tabs.ts"
@@ -48,6 +49,8 @@ import { titleOf } from "./tabs.ts"
 export type PaletteItem = Data.TaggedEnum<{
 	/** The typed text is an address: `url` is where it leads. */
 	Go: { readonly input: string; readonly url: string }
+	/** Several links pasted at once (`linksIn`): they open together, in a new Pinned folder. */
+	OpenLinks: { readonly urls: ReadonlyArray<string> }
 	/** The typed text is not an address, so it is searched for. */
 	Search: { readonly input: string }
 	/** The typed text is a keyword of the user's that stands for an address (no `%s`), which Enter opens. */
@@ -109,10 +112,12 @@ const KEYWORDS = new Map<ActionId, ReadonlyArray<string>>([
 	["ReopenClosedTab", ["undo close", "restore"]],
 	["CopyUrl", ["link", "share"]],
 	["CopyMarkdownUrl", ["link"]],
+	["CopyCleanUrl", ["link", "share", "tracking", "utm"]],
 	["Reload", ["refresh"]],
 	["ReloadWithoutCache", ["hard refresh", "hard reload"]],
 	["ClearCache", ["empty cache", "purge cache"]],
 	["ClearCacheAndReload", ["empty cache", "hard refresh", "hard reload"]],
+	["StopLoading", ["cancel load"]],
 	["ZoomIn", ["bigger", "larger"]],
 	["ZoomOut", ["smaller"]],
 	["ActualSize", ["reset zoom"]],
@@ -121,7 +126,8 @@ const KEYWORDS = new Map<ActionId, ReadonlyArray<string>>([
 	["TogglePin", ["pin", "unpin"]],
 	["ToggleFavorite", ["bookmark", "star", "favorite"]],
 	["ClearToday", ["close all", "archive tabs"]],
-	["ShowArchive", ["closed tabs"]],
+	// It holds how long Today tabs wait for it, Never among them.
+	["ShowArchive", ["closed tabs", "auto archive", "auto-archive", "tabs disappear", "keep tabs"]],
 	["ShowHistory", ["history", "visits", "browsing history"]],
 	["NewProfile", ["new space", "workspace"]],
 	["NextProfile", ["switch space", "switch profile"]],
@@ -137,6 +143,7 @@ const KEYWORDS = new Map<ActionId, ReadonlyArray<string>>([
 	["ClearBrowsingData", ["delete history", "clear history", "cookies", "cache", "privacy"]],
 	["ToggleFullScreen", ["fullscreen"]],
 	["PictureInPicture", ["pip"]],
+	["ToggleMute", ["mute", "unmute", "silence", "sound", "audio"]],
 	["PauseAllMedia", ["stop", "music", "video", "sound", "audio", "mute"]],
 	["OpenDevTools", ["devtools", "inspect", "console"]],
 	["OpenUiDevTools", ["devtools", "inspect"]],
@@ -210,6 +217,42 @@ const best = (...scores: ReadonlyArray<number | null>) => {
 /** An address as the palette matches it: without its scheme and `www.`. */
 const bareUrl = (url: string) => url.replace(/^https?:\/\/(www\.)?/, "")
 
+/** A web address as a completion reads it: its host and what follows it, lowercased where it is compared. */
+interface Address {
+	/** Its scheme and host, as written: the site's front page, without its slash. */
+	readonly site: string
+	readonly host: string
+	/** The page without its scheme, `www.` and a lone trailing slash, and that lowercased. */
+	readonly page: string
+	readonly lowerPage: string
+}
+
+/**
+ * What `read` makes of each page's address, kept while the page is in the state or the history: every key
+ * typed asks it of every page.
+ */
+const keptByPage = <A>(read: (url: string) => A) => {
+	const kept = new WeakMap<object, { readonly url: string; readonly value: A }>()
+	return (page: { readonly url: string }): A => {
+		const known = kept.get(page)
+		if (known !== undefined && known.url === page.url) return known.value
+		const value = read(page.url)
+		kept.set(page, { url: page.url, value })
+		return value
+	}
+}
+
+const bareUrlOf = keptByPage(bareUrl)
+
+const addressOf = keptByPage((url): Address | null => {
+	const match = /^(https?:\/\/)(?:www\.)?([^/?#]+)(.*)$/i.exec(url)
+	if (match === null) return null
+	const [, scheme = "", written = "", rest = ""] = match
+	const host = written.toLowerCase()
+	const page = `${host}${rest === "/" ? "" : rest}`
+	return { site: `${scheme}${written}`, host, page, lowerPage: page.toLowerCase() }
+})
+
 /**
  * What the typed text completes to inline, as in Chrome and Arc: the address it starts that was visited
  * most, as `text` (the typed text, as typed, and the rest) and the `url` it goes to. Text without a `/`
@@ -230,24 +273,23 @@ export const inlineCompletion = (
 	const typed = query.toLowerCase().replace(/^www\./, "")
 	const site = !typed.includes("/")
 	const candidates = new Map<string, { url: string; visits: number; lastVisit: number }>()
-	const consider = (url: string, visits: number, lastVisit: number) => {
-		const match = /^(https?:\/\/)(?:www\.)?([^/?#]+)(.*)$/i.exec(url)
-		if (match === null) return
-		const [, scheme = "", host = "", rest = ""] = match
+	const consider = (page: { readonly url: string }, visits: number, lastVisit: number) => {
+		const address = addressOf(page)
+		if (address === null) return
 		// A site completes to its front page; a page, to itself, without a lone trailing slash.
-		const bare = site ? host.toLowerCase() : `${host.toLowerCase()}${rest === "/" ? "" : rest}`
-		const lower = bare.toLowerCase()
+		const lower = site ? address.host : address.lowerPage
 		if (!lower.startsWith(typed) || lower === typed) return
+		const bare = site ? address.host : address.page
 		const before = candidates.get(bare)
 		candidates.set(bare, {
-			url: site ? `${scheme}${host}/` : url,
+			url: site ? `${address.site}/` : page.url,
 			visits: (before?.visits ?? 0) + visits,
 			lastVisit: Math.max(before?.lastVisit ?? 0, lastVisit),
 		})
 	}
-	for (const entry of history) consider(entry.url, entry.visits ?? 1, entry.lastVisit)
+	for (const entry of history) consider(entry, entry.visits ?? 1, entry.lastVisit)
 	// An open tab counts as a visit, the history aside: it may be on a page the history has not kept.
-	for (const tab of tabs) consider(tab.url, 1, 0)
+	for (const tab of tabs) consider(tab, 1, 0)
 	let chosen: { bare: string; url: string; visits: number; lastVisit: number } | null = null
 	for (const [bare, candidate] of candidates) {
 		if (
@@ -306,11 +348,16 @@ const usesOf = (memory: PaletteMemory, item: Command) =>
 
 /** The texts a page is matched on: its title, or its address without one, and its bare address. */
 const pageTexts = (page: { readonly title: string; readonly url: string }) =>
-	[page.title === "" ? page.url : page.title, bareUrl(page.url)] as const
+	[page.title === "" ? page.url : page.title, bareUrlOf(page)] as const
 
-/** Prepares the history's texts for matching before the first key (`warmFuzzy`). */
-export const warmHistory = (history: ReadonlyArray<{ readonly title: string; readonly url: string }>) =>
+/** Prepares the history's texts and keys before the first key typed (`warmFuzzy`, `pageKeys`). */
+export const warmHistory = (history: ReadonlyArray<{ readonly title: string; readonly url: string }>) => {
 	warmFuzzy(history.flatMap(pageTexts))
+	for (const entry of history) {
+		pageKeys(entry)
+		addressOf(entry)
+	}
+}
 
 /** The tab's or page's title or address, as well as the text matches either. */
 const pageScore = (text: string, page: { readonly title: string; readonly url: string }) => {
@@ -434,6 +481,9 @@ export const paletteSections = (
 	if (text === current?.url) {
 		return [{ title: "Go to", items: [PaletteItem.Go({ input: text, url: text })] }, ...suggestions]
 	}
+	// Several links pasted at once open together in a folder, as in Arc; beside the page, one at a time.
+	const links = splitting ? [] : linksIn(text)
+	if (links.length > 1) return [{ title: "Links", items: [PaletteItem.OpenLinks({ urls: links })] }]
 	const url = resolveInput(text, browser.searchEngine)
 	const lately = (at: number | undefined) => recencyBoost(ageOf(context.now, at))
 	const lifted = (score: number | null, at: number | undefined) =>
@@ -463,7 +513,7 @@ export const paletteSections = (
 		// page. Pages are matched on their own titles: an untitled tab's address or a name the user gave is
 		// no title.
 		...open.map((tab) => ({
-			keys: dedupeKeys(tab.url, offered.has(tab.id) ? tab.title : ""),
+			keys: offered.has(tab.id) ? pageKeys(tab) : dedupeKeys(tab.url, ""),
 			score:
 				taught(
 					tab.url,
@@ -476,12 +526,12 @@ export const paletteSections = (
 			tab: true,
 		})),
 		...archive.map((tab) => ({
-			keys: dedupeKeys(tab.url, tab.title),
+			keys: pageKeys(tab),
 			score: taught(tab.url, pageScore(text, { title: titleOf(tab), url: tab.url })) ?? -Infinity,
 			priority: 1,
 		})),
 		...history.map((entry) => ({
-			keys: dedupeKeys(entry.url, entry.title),
+			keys: pageKeys(entry),
 			score: taught(entry.url, lifted(pageScore(text, entry), entry.lastVisit)) ?? -Infinity,
 			priority: 0,
 		})),

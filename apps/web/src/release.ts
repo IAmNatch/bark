@@ -2,18 +2,18 @@
  * The release the page offers, and where Bark's public releases are. Each platform's files are named in
  * `downloads.ts`.
  *
- * The version is the one in the shell's `package.json`, which the Release workflow tags and publishes on
- * the public releases repo. A link to that version's release goes stale when a newer one ships before the
- * site is built again, and is a 404 when the version was bumped but its release failed. A release that
- * also carries each file under a name without the version (`ASSET_NAMES`) is reached through
- * `releases/latest/download/<name>`, which always means the newest release, so the page needs no
- * rebuilding at all.
+ * Versioned installer names use the shell version. The website links to the stable installer and shows
+ * the latest published stable version from releases.json so a failed tag never creates a broken link.
  */
 import shell from "@bark/shell/package.json" with { type: "json" }
 
 export const VERSION = shell.version
 
-const RELEASES_REPO_URL = "https://github.com/Makisuo/bark-releases"
+export const RELEASES_REPO = "Makisuo/bark-releases"
+const RELEASES_REPO_URL = `https://github.com/${RELEASES_REPO}`
+
+export const RELEASES_PATH = "releases"
+export const releasePath = (version: string) => `${RELEASES_PATH}/${version}`
 
 /** Every release, each with what changed in it: the changelog. */
 export const RELEASES_URL = `${RELEASES_REPO_URL}/releases`

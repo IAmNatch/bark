@@ -12,6 +12,7 @@
 {"op":"navigate","id":1,"url":"https://example.com/back","offset":-1,"state":"entry","root":"/bark/Chromium","engine":"chromium"}
 {"op":"reload","id":1,"root":"/bark/Chromium","engine":"chromium"}
 {"op":"reload","id":1,"fromOrigin":true,"root":"/bark/Chromium","engine":"chromium"}
+{"op":"stop","id":1,"root":"/bark/Chromium","engine":"chromium"}
 {"op":"focus","id":1,"root":"/bark/Chromium","engine":"chromium"}
 {"op":"print","id":1,"root":"/bark/Chromium","engine":"chromium"}
 {"op":"devtools","id":1,"root":"/bark/Chromium","engine":"chromium"}

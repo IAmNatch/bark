@@ -6,6 +6,7 @@
  * Arc's own themes import into this shape (`apps/shell/src/arc-themes.ts`).
  */
 import { Match, Schema } from "effect"
+import { ThemeShader } from "./shader.ts"
 
 export const ThemeId = Schema.String.pipe(Schema.brand("ThemeId"))
 export type ThemeId = typeof ThemeId.Type
@@ -22,6 +23,14 @@ export type Scheme = typeof Scheme.Type
 
 export const MAX_THEME_COLORS = 3
 
+/**
+ * How a backdrop lays its colours out: `Smooth`, a plain gradient, or a shape the window's own shader draws
+ * (`backdrop.wgsl`) out of those same colours: pools that run together, folds of silk, curtains of
+ * light, a sun, or an ordered dither. `Custom` is drawn by the theme's own (`shader.ts`).
+ */
+export const ThemeTexture = Schema.Literals(["Smooth", "Mesh", "Silk", "Aurora", "Halo", "Dither", "Custom"])
+export type ThemeTexture = typeof ThemeTexture.Type
+
 export const Backdrop = Schema.Struct({
 	colors: Schema.Array(ThemeColor).check(Schema.isBetweenLength(1, MAX_THEME_COLORS)),
 	/**
@@ -32,6 +41,10 @@ export const Backdrop = Schema.Struct({
 	/** Film grain over the colours, from 0 (none) to 1. */
 	grain: Fraction,
 	scheme: Scheme,
+	/** Left out for `Smooth`, as every theme saved before there were textures is. */
+	texture: Schema.optionalKey(ThemeTexture),
+	/** What `Custom` draws. Kept while another texture shows, so going back to it brings it back. */
+	shader: Schema.optionalKey(ThemeShader),
 })
 export type Backdrop = typeof Backdrop.Type
 
@@ -42,6 +55,33 @@ export const ThemeLook = Schema.TaggedUnion({
 	Adaptive: { light: Backdrop, dark: Backdrop },
 })
 export type ThemeLook = typeof ThemeLook.Type
+
+export const textureOf = (backdrop: Backdrop): ThemeTexture => backdrop.texture ?? "Smooth"
+
+export const withTexture = ({ texture: _, ...plain }: Backdrop, texture: ThemeTexture): Backdrop =>
+	texture === "Smooth" ? plain : { ...plain, texture }
+
+/** Each version a look has. */
+export const versionsOf = (look: ThemeLook): ReadonlyArray<Backdrop> =>
+	ThemeLook.match(look, {
+		Fixed: ({ backdrop }) => [backdrop],
+		Adaptive: ({ light, dark }) => [light, dark],
+	})
+
+/** The look with each of its backdrops changed by `change`. */
+export const mapLook = (look: ThemeLook, change: (backdrop: Backdrop) => Backdrop): ThemeLook =>
+	ThemeLook.match(look, {
+		Fixed: ({ backdrop }) => ThemeLook.cases.Fixed.make({ backdrop: change(backdrop) }),
+		Adaptive: ({ light, dark }) =>
+			ThemeLook.cases.Adaptive.make({ light: change(light), dark: change(dark) }),
+	})
+
+/** The backdrop drawn by `shader`. */
+export const withShader = (backdrop: Backdrop, shader: string): Backdrop => ({
+	...backdrop,
+	texture: "Custom",
+	shader,
+})
 
 /** Where a theme came from: Bark's own presets, one the user made, or a space's theme imported from Arc. */
 export const ThemeOrigin = Schema.Literals(["Preset", "Custom", "Arc"])
@@ -96,11 +136,18 @@ export const DEFAULT_THEME = preset(
 
 export const DEFAULT_THEME_ID = DEFAULT_THEME.id
 
-/**
- * Bark's own themes, always there and never edited in place: editing one saves a copy. Each is adaptive,
- * so it suits the system's light and dark mode alike, and each keeps its colours close on the wheel:
- * pale and quiet when light, deep and low in saturation when dark.
- */
+const fixed = (colors: ReadonlyArray<ThemeColor>, scheme: Scheme, grain = 0.18) =>
+	ThemeLook.cases.Fixed.make({ backdrop: backdrop(colors, scheme, 1, grain) })
+
+const textured = (
+	texture: ThemeTexture,
+	colors: ReadonlyArray<ThemeColor>,
+	scheme: Scheme,
+	grain: number,
+): Backdrop => withTexture(backdrop(colors, scheme, 1, grain), texture)
+
+/** Editing a preset saves a copy. Keep the original adaptive themes and their profile order.
+ * The fixed gradients let a space keep its light or dark appearance across system changes. */
 export const PRESET_THEMES: ReadonlyArray<Theme> = [
 	DEFAULT_THEME,
 	preset(
@@ -164,6 +211,61 @@ export const PRESET_THEMES: ReadonlyArray<Theme> = [
 		adaptive(
 			backdrop(["#d8efe7", "#d5e3f3", "#e4daf2"], "Light"),
 			backdrop(["#113a35", "#15234a", "#2a1a45"], "Dark", 1, 0.2),
+		),
+	),
+	preset("honey", "Honey", fixed(["#fff1a8", "#ffcf82", "#ffb290"], "Light")),
+	preset("poppy", "Poppy", fixed(["#ffcca8", "#ffabb7", "#eda4d9"], "Light")),
+	preset("lilac", "Lilac", fixed(["#c2bcff", "#f6c2ee", "#ffdcad"], "Light")),
+	preset("mint", "Mint", fixed(["#d5ffc0", "#82e6c6", "#80caef"], "Light")),
+	preset("lagoon", "Lagoon", fixed(["#105450", "#0b3049", "#171931"], "Dark")),
+	preset("midnight", "Midnight", fixed(["#34417c", "#212053", "#0b1024"], "Dark")),
+	preset("orchid", "Orchid", fixed(["#472483", "#762863", "#34102c"], "Dark")),
+	preset("ember", "Ember", fixed(["#7a311b", "#511931", "#25111f"], "Dark", 0.26)),
+	preset(
+		"afterglow",
+		"Afterglow",
+		adaptive(
+			textured("Mesh", ["#ffb99a", "#ffa3cb", "#bfb0ff"], "Light", 0.6),
+			textured("Mesh", ["#8e1f4e", "#4b1a8c", "#120a24"], "Dark", 0.6),
+		),
+	),
+	preset(
+		"sherbet",
+		"Sherbet",
+		ThemeLook.cases.Fixed.make({
+			backdrop: textured("Mesh", ["#ffe08a", "#9fe0c8", "#9cc7ff"], "Light", 0.6),
+		}),
+	),
+	preset(
+		"satin",
+		"Satin",
+		adaptive(
+			textured("Silk", ["#fff4ea", "#f3d6dc", "#cfc0e8"], "Light", 0.35),
+			textured("Silk", ["#7d1f2c", "#4a1220", "#14080e"], "Dark", 0.45),
+		),
+	),
+	preset(
+		"borealis",
+		"Borealis",
+		adaptive(
+			textured("Aurora", ["#f6fffb", "#bfeadd", "#b9c8f7"], "Light", 0.4),
+			textured("Aurora", ["#0a5140", "#1b3f7c", "#0b0b20"], "Dark", 0.45),
+		),
+	),
+	preset(
+		"solstice",
+		"Solstice",
+		adaptive(
+			textured("Halo", ["#ffd08a", "#ffb0a8", "#e9d4f5"], "Light", 0.6),
+			textured("Halo", ["#8a2a10", "#5a1636", "#140a1c"], "Dark", 0.5),
+		),
+	),
+	preset(
+		"arcade",
+		"Arcade",
+		adaptive(
+			textured("Dither", ["#d9f2b8", "#a9dcc0", "#9cc7ea"], "Light", 0.2),
+			textured("Dither", ["#5b2a9c", "#1c2f7a", "#0a0d24"], "Dark", 0.2),
 		),
 	),
 ]

@@ -16,6 +16,7 @@ import { Match } from "effect"
 import { findFolder, insertNode, parentOf, type PinnedTree, removeNode, settle, tabNode } from "./pinned.ts"
 import {
 	gatherTabs,
+	insertTab,
 	moveTab,
 	moveTabs,
 	type Placed,
@@ -332,8 +333,14 @@ export const reduce = (state: SidebarState, action: BrowserAction): SidebarState
 	Match.value(action).pipe(
 		Match.tag("Insert", ({ id, zone, index }) => {
 			if (zoneOf(state, id) !== undefined) return
-			next.order = moveTab([...state.order, { id, zone }], id, zone, index, withZone)
-			if (zone === "Pinned") settlePinned(next)
+			next.order = insertTab(state.order, { id, zone }, index)
+			if (zone !== "Pinned") return
+			// After the other Pinned tabs it goes at the end of the tree's top, where `settle` would put it.
+			const at = next.order.findLastIndex((placed) => placed.zone === "Pinned")
+			if (next.order[at]?.id === id && next.order[at - 1]?.zone === "Pinned") {
+				next.pinnedTree = [...state.pinnedTree, tabNode(id)]
+				keepSplitsWhole(next)
+			} else settlePinned(next)
 		}),
 		Match.tag("Select", ({ id }) => {
 			if (zoneOf(state, id) !== undefined) next.activeTabId = id

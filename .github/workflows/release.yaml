@@ -8,8 +8,8 @@ name: Release
 # prereleases on both repositories, and may be built from a branch other than main (`ref`), which a stable
 # release may not. `scripts/release.sh <version> [--beta [--ref <branch>]]` starts it, from that branch, so
 # the workflow that runs is the branch's own. Deploy
-# barkbrowser.com after a stable release, from a Mac signed in to Wrangler (`bun run deploy` in apps/web):
-# its downloads link to the release.
+# barkbrowser.com from main after every stable or beta release (bun run deploy in apps/web)
+# to publish the version page linked from What’s new.
 #
 # The Electron Bark reads the same feed (RELEASES.json, in Squirrel.Mac's format) and its code signature
 # check passes for the Rune app (same identifier, same team), so the first Rune release also updates every
@@ -97,7 +97,7 @@ jobs:
                     [[ $tagged == "$VERSION $BETA" ]] || { echo "$TAG has a different version or channel"; exit 1; }
                     echo "tagged=true" >> "$GITHUB_OUTPUT"
                   fi
-            # The release commit only bumps apps/shell/package.json, so the commit under it is the code that
+            # The release commit only bumps Bark's version, so the commit under it is the code that
             # ships. When the Rune workflow's Smoke step passed on it (on the same macOS image, with the same
             # CEF), the macOS job packs without smoking it again; otherwise (a beta from a branch, or Rune not
             # done or failed) it runs the smoke itself, as before.
@@ -153,6 +153,9 @@ jobs:
               run: |
                   sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" apps/shell/package.json
                   sed -i "s/\"beta\": [a-z]*/\"beta\": $BETA/" apps/shell/package.json
+                  # The lockfile names each workspace's version too: left behind, it changes in every checkout that
+                  # runs `bun install`.
+                  sed -i "/\"name\": \"@bark\/shell\"/{n;s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/;}" bun.lock
                   git config user.name "github-actions[bot]"
                   git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
                   git commit -q -am "Release $VERSION"

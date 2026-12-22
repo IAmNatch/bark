@@ -27,6 +27,8 @@ pub(super) enum Pace {
     // A `fades` part changed its fill, or a part its `scale`: `background-color 120ms`
     // and the scale's own spring, with everything else in the patch landing at once.
     Fades,
+    // A profile slides in (`sliding_track`), with everything else in the patch landing at once.
+    Slides,
     Moves,
     // A folder shut or opened: the rows below keep to its edge, on the spring it folds on.
     Folds,
@@ -157,6 +159,11 @@ impl Item {
                 el = el.animated_changes();
             }
         }
+        // The title gives up space for Close immediately. Let the agent move across
+        // that space in either direction, including inside the tab list's growth rows.
+        if class(cls::TAB_AGENT) && !reduced {
+            return el.animated_changes().animate_layout().motion(m::TAB_AGENT);
+        }
         // A switch (`glidingSwitch`) glides its knob from end to end in 200ms, inside a sheet whose other
         // changes land at once, and not at all under Reduce Motion. A switch that arrives with its
         // section is there at once: only a flip moves.
@@ -248,31 +255,65 @@ impl Item {
     }
 }
 impl Tree {
-    // Draw only the panes under the fingers. The outgoing profile remains
-    // mounted and inert while the target settles into its final position.
-    pub(super) fn sliding_track(&self, item: &Item, env: super::DrawEnv, span: f32) -> El {
+    // The profiles' panes side by side on one strip, which alone moves: under the fingers, or on its
+    // spring to the profile switched to. A pane that joins it mid-slide comes in beside the last.
+    // Only the panes the slide passes are drawn, and at rest the shown one alone. The outgoing
+    // profile stays mounted and inert until the strip has settled.
+    pub(super) fn sliding_track(&self, item: &Item, env: super::DrawEnv) -> El {
         let number = |key: &str| item.attrs.get(key).and_then(|v| v.parse::<f32>().ok());
+        let hidden = |key| self.nodes.get(&key).is_some_and(|n| n.attrs.contains_key("hidden"));
+        let span = number("span").filter(|_| !env.reduced_motion);
         let origin = number("origin").unwrap_or_default();
-        let position = number("position").unwrap_or(origin);
-        let mut track = rune::col().clip_rounded(0.);
-        for (i, &key) in item.children.iter().enumerate() {
-            let i = i as f32;
-            if (i - origin).abs() > 1. || (i - origin) * (position - origin) < 0. {
-                continue;
+        let position = span.map_or(0., |_| number("position").unwrap_or(origin));
+        let listed = item.attrs.get("panes");
+        let place = |i: usize, key: u64| {
+            if span.is_none() {
+                return (!hidden(key)).then_some(0.);
             }
-            let mut pane = self
-                .element(key, env)
-                .absolute(0., 0.)
-                .w_full()
-                .h_full()
-                .offset((i - position) * span, 0.)
-                .offset_motion(m::SWIPE);
-            if self.nodes.get(&key).is_some_and(|n| n.attrs.contains_key("hidden")) {
+            if let Some(listed) = listed {
+                return listed.split(' ').find_map(|pane| {
+                    let (id, place) = pane.split_once(':')?;
+                    (id.parse() == Ok(key)).then(|| place.parse().ok())?
+                });
+            }
+            let i = i as f32;
+            ((i - origin).abs() <= 1. && (i - origin) * (position - origin) >= 0.).then_some(i)
+        };
+        let span = span.unwrap_or_default();
+        let settles = item.attrs.contains_key("settle");
+        let mut strip = rune::col()
+            .key("strip")
+            .absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .offset(-position * span, 0.)
+            .offset_motion(m::SWIPE)
+            .animated_changes();
+        for (i, &key) in item.children.iter().enumerate() {
+            let Some(place) = place(i, key) else { continue };
+            // It comes in whole: the travel is its entrance, with no fade over it.
+            let mut pane = self.element(key, env).w_full().h_full().transition(Transition::none());
+            if hidden(key) {
                 pane = pane.inert();
             }
-            track = track.child(pane);
+            if settles {
+                pane = pane.instant_changes();
+            }
+            // On the strip's own spring, so the two cancel out should its places be numbered anew
+            // in a frame that moves.
+            strip = strip.child(
+                rune::col()
+                    .key(format!("pane-{key}"))
+                    .absolute(0., 0.)
+                    .w_full()
+                    .h_full()
+                    .offset(place * span, 0.)
+                    .offset_motion(m::SWIPE)
+                    .transition(Transition::none())
+                    .child(pane),
+            );
         }
-        track
+        rune::col().clip_rounded(0.).child(strip)
     }
 
     // Animate changes to surface visibility and live controls. Typing, scroll
@@ -334,6 +375,12 @@ impl Tree {
             Pace::Folds
         } else if self.moves(patch) {
             Pace::Moves
+        } else if patch
+            .put
+            .iter()
+            .any(|next| next.class(cls::PROFILE_TRACK) && next.attrs.contains_key("settle"))
+        {
+            Pace::Slides
         } else if patch.put.iter().any(|next| {
             self.nodes.contains_key(&next.id)
                 && ((next.attrs.contains_key("fades") && changed(next, "fill"))
@@ -356,7 +403,7 @@ impl Tree {
             {
                 return true;
             }
-            next.attrs.contains_key("settle")
+            (next.attrs.contains_key("settle") && !next.class(cls::PROFILE_TRACK))
                 // A grid that takes another number of columns, as the Favorites do as the sidebar
                 // is sized, moves its tiles to their new rows rather than landing them there.
                 || (next.attrs.contains_key("columns")
@@ -441,7 +488,20 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
     }
     #[cfg(feature = "settings-player")]
     tree.settings.get_mut().poll(now, tx);
+    // A ring that has turned its rounds is drawn at rest. No wake is asked for that: a turning ring
+    // draws frames of its own, and one that draws none has nothing to stop.
+    let ringing = tree.rings.len();
+    tree.rings
+        .retain(|_, began| now - *began.get_or_insert(now) < super::metal::SHOW);
+    let rested = tree.rings.len() < ringing;
+    // The theme's texture, as a ring, draws its own frames while it flows, and is then drawn at rest.
+    let settled = tree
+        .flow
+        .take_if(|began| now - *began.get_or_insert(now) >= super::texture::FLOW)
+        .is_some();
+    let rested = rested || settled;
     let turns = due > 0 || ended;
+    tree.sliding = tree.moving == Some(Pace::Slides);
     match tree.moving.take() {
         Some(Pace::Glides) => {
             tx.animated();
@@ -463,6 +523,11 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
         }
         // An instant frame would land the turn, or the list's glide to the open row, at once. Its
         // layout and colours still snap.
+        Some(Pace::Slides) => {
+            tx.animated();
+            tx.motion(Spring::NONE);
+            tx.color_motion(Spring::NONE)
+        }
         Some(Pace::Still) if turns || revealed => {
             tx.animated();
             tx.motion(Spring::NONE);
@@ -476,7 +541,7 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
             tx.color_motion(Spring::NONE)
         }
         None if keyed => tx.instant(),
-        None => return revealed,
+        None => return revealed || rested,
     }
     // What is left was drawn anew this frame, turned back: it goes round on the next.
     tree.turned = tree.turning.len();
@@ -1526,6 +1591,49 @@ mod tests {
     }
 
     #[test]
+    fn tab_agent_glides_as_the_close_button_takes_and_releases_room() {
+        let row = &[("class", "tab"), ("axis", "row"), ("hot", "1"), ("width", "240"), ("height", "38")];
+        let select = &[("class", "tab-select"), ("axis", "row"), ("grow", "1"), ("height", "38")];
+        let agent = &[("class", "tab-agent"), ("width", "16"), ("height", "16")];
+        let close = &[
+            ("collapse", "4"), ("reveal", "1"), ("width", "24"), ("height", "24"), ("margin-right", "6"),
+        ];
+        for reduced in [false, true] {
+            let mut rt = scene(
+                vec![
+                    item(0, &[], &[1]),
+                    item(1, row, &[2, 5]),
+                    item(2, select, &[3, 4]),
+                    item(3, &[("grow", "1")], &[]),
+                    item(4, agent, &[]),
+                    item(5, close, &[]),
+                ],
+                reduced,
+            );
+            let orb = |rt: &Runtime<Tree>| shown(rt, "4").unwrap().rect[0];
+            let rest = orb(&rt);
+            for (over, x) in [(true, 50.), (false, 300.)] {
+                rt.pointer_move(x, 15.);
+                advance(&mut rt, 1);
+                let width = shown(&rt, "5").unwrap().rect[2].round();
+                assert_eq!(width, if over { 24. } else { 0. });
+                advance(&mut rt, 4);
+                let during = orb(&rt);
+                advance(&mut rt, frames(200.) - 5);
+                let end = orb(&rt);
+                // Close takes 24 + 6 points in place of its collapsed margin of 4.
+                let expected = if over { rest - 26. } else { rest };
+                assert!((end - expected).abs() < 0.3, "from {rest} to {end}");
+                if reduced {
+                    assert_eq!(during, end);
+                } else {
+                    assert!(during > rest - 25. && during < rest - 1., "through {during} to {end}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn tabs_glide_to_a_new_arrangement_and_land_at_once_otherwise() {
         let list = |order: &[u64], glide: Option<&'static str>| {
             let mut list = item(1, &[("class", "tab-scroll")], order);
@@ -1660,10 +1768,86 @@ mod tests {
         assert_eq!(left(&rt, "3"), 240.);
         let mut land = track("1");
         land.attrs.insert("settle".into(), "1".into());
-        change(&mut rt, vec![land]);
+        send(&mut rt, vec![land]);
+        advance(&mut rt, 6);
         assert!(left(&rt, "3") > 0. && left(&rt, "3") < 240.);
         advance(&mut rt, 90);
         assert_eq!(left(&rt, "3"), 0.);
+    }
+
+    #[test]
+    fn a_switch_slides_the_next_pane_in_beside_the_last_and_turns_back_mid_way() {
+        let track = |attrs: &[(&str, &str)]| {
+            let mut all = vec![("class", "profile-track"), ("grow", "1")];
+            all.extend(attrs);
+            item(1, &all, &[2, 3, 4])
+        };
+        let to = |panes, position| {
+            track(&[("span", "320"), ("panes", panes), ("position", position), ("settle", "1")])
+        };
+        let pane = |id, shown: bool| item(id, if shown { &[] } else { &[("hidden", "1")] }, &[]);
+        for reduced in [false, true] {
+            let mut rt = scene(
+                vec![
+                    item(0, &[], &[1, 5]),
+                    item(5, &[], &[6]),
+                    item(6, &[("width", "16"), ("height", "16")], &[]),
+                    track(&[]),
+                    pane(2, true),
+                    pane(3, false),
+                    pane(4, false),
+                ],
+                reduced,
+            );
+            let at = |rt: &Runtime<Tree>, id| rt.presented(id).map(|(rect, alpha)| (rect[0], alpha));
+            assert_eq!(at(&rt, "2"), Some((0., 1.)));
+            assert_eq!(at(&rt, "4"), None);
+            // Past the profile between, which is never drawn.
+            // The bottom bar's icon, drawn anew by the same patch, does not fade in.
+            send(
+                &mut rt,
+                vec![
+                    to("2:0 4:1", "1"),
+                    pane(2, false),
+                    pane(4, true),
+                    item(5, &[], &[7]),
+                    item(7, &[("width", "16"), ("height", "16")], &[]),
+                ],
+            );
+            advance(&mut rt, 1);
+            assert_eq!(at(&rt, "7").unwrap().1, 1.);
+            if reduced {
+                assert_eq!(at(&rt, "4"), Some((0., 1.)));
+                continue;
+            }
+            let (first, alpha) = at(&rt, "4").unwrap();
+            assert!(first > 280. && first < 320. && alpha == 1., "starts at {first}, {alpha}");
+            assert_eq!(at(&rt, "3"), None);
+            advance(&mut rt, 7);
+            let (mid, _) = at(&rt, "4").unwrap();
+            assert!(mid > 20. && mid < first);
+            assert!((at(&rt, "2").unwrap().0 - (mid - 320.)).abs() < 0.01);
+            // A page's title landing now neither stops the slide nor ends it.
+            send(&mut rt, vec![item(3, &[("hidden", "1"), ("label", "Loaded")], &[])]);
+            advance(&mut rt, 1);
+            let (next, _) = at(&rt, "4").unwrap();
+            assert!(next > 1. && next < mid, "from {mid} to {next}");
+            // Another switch: the pane it brings joins the strip where that has got to.
+            send(&mut rt, vec![to("2:0 4:1 3:2", "2"), pane(4, false), pane(3, true)]);
+            advance(&mut rt, 1);
+            let (left, right) = (at(&rt, "4").unwrap().0, at(&rt, "3").unwrap().0);
+            assert!(left < next && left > next - 60., "from {next} to {left}");
+            assert!((right - left - 320.).abs() < 0.01);
+            // And back, from there.
+            send(&mut rt, vec![to("4:1 3:2", "1"), pane(4, true), pane(3, false)]);
+            advance(&mut rt, frames(380.));
+            assert!(at(&rt, "4").unwrap().0.abs() < 0.5);
+            // Let go, the shown pane alone is drawn, where it was.
+            send(&mut rt, vec![track(&[])]);
+            advance(&mut rt, 1);
+            assert_eq!(at(&rt, "4"), Some((0., 1.)));
+            assert_eq!(at(&rt, "3"), None);
+        }
     }
 
     #[test]

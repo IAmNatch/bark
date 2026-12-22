@@ -386,6 +386,7 @@ pub unsafe extern "C" fn drive(
         if let Some(handle) = super::MAIN_HANDLE.get() {
             handle.update(move |tree, tx| {
                 tree.glass_enabled = y != 0.;
+                tree.plays_orbs = true;
                 tx.instant();
             });
         }

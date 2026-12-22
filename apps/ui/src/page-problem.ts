@@ -18,7 +18,7 @@ export interface ProblemText {
 const NET_ERRORS = new Map<number, Pick<ProblemText, "title" | "detail">>([
 	[-105, { title: "This site can’t be found", detail: "Check the address for a typo, then try again." }],
 	[-106, { title: "You’re offline", detail: "Check your connection to the internet, then try again." }],
-	[-102, { title: "This site refused to connect", detail: "It may be down, or not take visitors here." }],
+	[-102, { title: "This site refused to connect", detail: "Check the address or try again in a moment." }],
 	[
 		-118,
 		{ title: "This site took too long to respond", detail: "It may be busy or down. Try again soon." },

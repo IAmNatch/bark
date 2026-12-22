@@ -106,16 +106,23 @@ impl Tree {
     fn drop_event(&self, kind: &str, [x, y]: [f32; 2]) -> Option<Value> {
         // Input can arrive after a patch but before the next layout. The old
         // bounds can still cover a live target underneath a removed row.
-        for (id, bounds) in self.targets.borrow().iter().rev() {
+        for &(id, ref bounds, inset) in self.targets.borrow().iter().rev() {
             let rect @ [l, t, w, h] = bounds.get();
-            if x >= l
-                && x < l + w
-                && y >= t
-                && y < t + h
-                && let Some(value) = self.nodes.get(id).and_then(Item::drop_value)
+            // Keep the preview in page coordinates when the pointer reaches the window frame.
+            // A sidebar or toolbar between the page and the frame still owns its own space.
+            let left = if l <= inset { 0. } else { l };
+            let top = if t <= inset { 0. } else { t };
+            if w > 0.
+                && h > 0.
+                && x >= left
+                && x < l + w + inset
+                && y >= top
+                && y < t + h + inset
+                && let Some(value) = self.nodes.get(&id).and_then(Item::drop_value)
             {
                 return Some(json!({
-                    "kind":kind, "id":id, "x":x-l, "y":y-t, "rect":rect, "value":value
+                    "kind":kind, "id":id, "x":(x-l).clamp(0.,w), "y":(y-t).clamp(0.,h),
+                    "rect":rect, "value":value
                 }));
             }
         }
@@ -161,8 +168,8 @@ mod tests {
             drop: vec![],
         });
         tree.targets.get_mut().extend([
-            (1, Live::new([10., 20., 80., 40.])),
-            (2, Live::new([15., 22., 50., 30.])),
+            (1, Live::new([10., 20., 80., 40.]), 0.),
+            (2, Live::new([15., 22., 50., 30.]), 0.),
         ]);
         let point = [20., 25.];
         assert_eq!(tree.drop_event("dragover", point).unwrap()["id"], 2);
@@ -188,11 +195,30 @@ mod tests {
     }
 
     #[test]
+    fn page_edges_reach_the_window_frame_but_leave_the_sidebar_and_toolbar_alone() {
+        let mut tree = Tree::default();
+        tree.apply(Patch {
+            put: vec![item(1, json!({"class":"split-panes","dropInset":"8"}))],
+            drop: vec![],
+        });
+        let page = Live::new([260., 48., 732., 544.]);
+        tree.targets.get_mut().push((1, page.clone(), 8.));
+        assert_eq!(tree.drop_event("drop", [999., 300.]).unwrap()["x"], 732.);
+        assert_eq!(tree.drop_event("drop", [500., 599.]).unwrap()["y"], 544.);
+        assert_eq!(tree.drop_event("drop", [259., 300.]), None);
+        assert_eq!(tree.drop_event("drop", [500., 47.]), None);
+        assert_eq!(tree.drop_event("drop", [1000., 300.]), None);
+        page.set([8., 8., 984., 584.]);
+        assert_eq!(tree.drop_event("dragover", [500., 0.]).unwrap()["y"], 0.);
+        assert_eq!(tree.drop_event("drop", [0., 300.]).unwrap()["x"], 0.);
+    }
+
+    #[test]
     fn patch_can_revoke_a_drop_without_removing_the_node() {
         let mut tree = Tree::default();
         tree.targets
             .get_mut()
-            .push((1, Live::new([0., 0., 50., 30.])));
+            .push((1, Live::new([0., 0., 50., 30.]), 0.));
         for attrs in [
             json!({"events":"dragover"}),
             json!({"events":"drop","disabled":"1"}),

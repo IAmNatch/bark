@@ -57,7 +57,7 @@ export function runeDocument(
 	write: (line: string) => void,
 	send: (...message: Outgoing) => void,
 	observe?: (patch: Patch) => void,
-	widgetDir?: string | Launch,
+	launchWidget?: Launch,
 	pictures?: PictureStream,
 	// BOUNDARY: whatever the document died with.
 	failed?: (view: string, error: unknown) => void,
@@ -113,7 +113,7 @@ export function runeDocument(
 	const control = (
 		action: DocumentControlAction,
 		data: string,
-		motion?: { duration?: number; replay?: boolean; hole?: ReadonlyArray<number> },
+		motion?: { duration?: number; replay?: boolean; onboarding?: boolean; hole?: ReadonlyArray<number> },
 	) => write(JSON.stringify({ op: "control", id, action, data, ...motion }))
 	let coverReady = Deferred.makeUnsafe<void>()
 	const ready = Effect.suspend(() => Deferred.await(coverReady)).pipe(
@@ -142,6 +142,7 @@ export function runeDocument(
 					phase === "Opening" && state?.overlay && state.overlay._tag !== "Intro" ? "" : phase,
 					{
 						duration: INTRO_BEATS.revealLength,
+						onboarding: intro?.attrs.class?.split(" ").includes("tour") ?? false,
 						replay: intro?.attrs.class?.split(" ").includes("replay") ?? false,
 					},
 				)
@@ -157,7 +158,7 @@ export function runeDocument(
 		patch,
 		bridge.sendNow,
 		{ size: () => size, control, view: () => currentView },
-		widgetDir,
+		launchWidget,
 	)
 	/**
 	 * The document's own scope, closed as it is disposed: its mount runs in it, one at a time, and a new

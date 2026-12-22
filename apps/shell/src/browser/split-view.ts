@@ -14,6 +14,8 @@ import {
 	paneMinimum,
 	type Split,
 	SplitDropTarget,
+	proposeSplitDrop,
+	tabDropScene,
 	SplitId,
 	SplitLink,
 	splitLinksAllowed,
@@ -52,6 +54,7 @@ export interface SplitViewOptions {
 	readonly isShown: (id: TabId) => boolean
 	readonly placeOf: (id: TabId) => { readonly zone: TabZone } | undefined
 	readonly splitWith: (id: TabId) => Split | undefined
+	readonly sidebarVisible: () => boolean
 	/** Where the page goes in the window as it is now. */
 	readonly pageBounds: () => Bounds
 	readonly select: (id: TabId) => void
@@ -279,7 +282,12 @@ export const makeSplitView = (options: SplitViewOptions) => {
 	}
 
 	const commands: CommandHandlers<
-		"HoverSplitDrop" | "DropInSplit" | "SplitWithTab" | "SplitWithNewTab" | "ResizeSplit"
+		| "HoverSplitDrop"
+		| "DropInSplit"
+		| "DropTabOnPage"
+		| "SplitWithTab"
+		| "SplitWithNewTab"
+		| "ResizeSplit"
 	> = {
 		// Where the dragged tab would land now, which the page shows; only a change is published.
 		HoverSplitDrop: ({ target }) => {
@@ -289,6 +297,13 @@ export const makeSplitView = (options: SplitViewOptions) => {
 			if (!shown()) layout()
 		},
 		DropInSplit: ({ id, target }) => dropIn(id, target),
+		DropTabOnPage: ({ id, point }) => {
+			const current = overlays.current()
+			if (!Overlay.guards.SplitDrop(current) || current.tab !== id) return
+			const scene = tabDropScene(shown(), id, options.sidebarVisible())
+			const target = proposeSplitDrop({ ...scene, ...point }, point.x, point.y, current.target)
+			if (target) dropIn(id, target)
+		},
 		SplitWithTab: ({ id, side }) => withTab(id, side),
 		// Opens the typed address or search in a new tab at the end of the active tab's split.
 		SplitWithNewTab: ({ input }) => {

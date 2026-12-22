@@ -148,6 +148,7 @@ const archived = (id: string, title: string, url: string): ArchivedTab => ({
 const label = (item: PaletteItem) =>
 	PaletteItem.$match(item, {
 		Go: ({ input }) => input,
+		OpenLinks: ({ urls }) => `${urls.length} links`,
 		Search: ({ input }) => input,
 		SwitchTab: ({ tab }) => tab.title,
 		RestoreTab: ({ tab }) => tab.title,
@@ -215,6 +216,9 @@ describe("paletteSections", () => {
 	it("finds actions by what they do as well as by name", () => {
 		expect(labels("prefs", "Commands")[0]).toBe("Settings…")
 		expect(labels("inspect", "Commands")[0]).toBe("Developer Tools")
+		// The Archive has the setting that keeps Today tabs from ever going there (feedback#17).
+		for (const query of ["auto archive", "auto-archive", "tabs disappear", "keep tabs"])
+			expect(labels(query, "Commands")[0]).toBe("Archive")
 		// The import names bookmarks outright, so it comes first; a Favorite is what Bark calls one.
 		expect(labels("bookmark", "Commands").slice(0, 2)).toEqual([
 			"Import Bookmarks and History…",

@@ -9,7 +9,10 @@
  * the sheet gives Escape to the page that has something, in the order it always has, before it closes.
  */
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
-import { Context, Effect, Layer, PubSub, Schema, Stream } from "effect"
+import { HtmlCommand } from "@effect/ui/html"
+import { Context, Effect, Layer, PubSub, Schema, Stream, SubscriptionRef } from "effect"
+import { silent } from "../overlay-exit.ts"
+import { SettingRow } from "./ts-parts.ts"
 
 /** The pages that hold drafts of their own, in the order Escape puts their drafts back. */
 export const DRAFT_PAGES = ["Profiles", "Extensions", "Privacy", "General"] as const
@@ -62,8 +65,48 @@ export class ForwardSignal extends Command.Service<ForwardSignal>()("settings/Fo
 
 export const forward = (signal: SheetSignal) => ForwardSignal.make({ signal })
 
-/** The channel and the Command that writes to it, built once for each sheet. */
-export const signalsLayer = ForwardSignal.layer.pipe(Layer.provideMerge(SettingsSignals.layer))
+/**
+ * The setting the sheet's search is on, by its name, or `null`. It is held rather than sent, so a page the search
+ * has just brought up hears it too.
+ */
+export class FoundSetting extends Context.Service<
+	FoundSetting,
+	SubscriptionRef.SubscriptionRef<string | null>
+>()("settings/FoundSetting") {
+	static readonly layer = Layer.effect(FoundSetting, SubscriptionRef.make<string | null>(null))
+}
+
+/** Tells the sheet's pages which setting the search is on. */
+export class ShowFound extends Command.Service<ShowFound>()("settings/ShowFound", {
+	args: { title: Schema.NullOr(Schema.String) },
+	success: Component.Noop,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const found = yield* FoundSetting
+			return ({ title }) => SubscriptionRef.set(found, title).pipe(Effect.as(Component.noop))
+		}),
+	)
+}
+
+/** The channels and the Commands that write to them, built once for each sheet. */
+export const signalsLayer = Layer.mergeAll(ForwardSignal.layer, ShowFound.layer).pipe(
+	Layer.provideMerge(Layer.mergeAll(SettingsSignals.layer, FoundSetting.layer)),
+)
+
+/** A tall page's Subscription to the setting the search is on, as its own message, to scroll to (`scrolledTo`). */
+export const foundSetting = <M>(message: (title: string) => M) =>
+	Subscription.make(
+		"foundSetting",
+		Stream.unwrap(FoundSetting.useSync(SubscriptionRef.changes)).pipe(
+			Stream.filter((title) => title !== null),
+			Stream.map(message),
+		),
+	)
+
+/** Scrolls the page to a setting on it. A ref is its own component's, so the page does this, not the sheet. */
+export const scrolledTo = (title: string) =>
+	Command.map(HtmlCommand.ScrollIntoView.make({ ref: SettingRow.at(title) }), silent)
 
 /** A page's Subscription to what the sheet tells it, as its own message. */
 export const sheetSignals = <M>(message: (signal: SheetSignal) => M) =>

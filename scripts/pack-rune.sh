@@ -199,7 +199,7 @@ for helper in $HELPERS; do
 	hplist "Add :LSEnvironment:MallocNanoZone string 0"
 	plutil -lint -s $H/Info.plist
 done
-cp $DIST/{bark-shell,widget.js,shot-stage.js,widget,haptics,intro.mp3,intro-specks-1.png,intro-specks-2.png,intro-specks-3.png} $C/Resources/app/
+cp $DIST/{bark-shell,widget.js,shot-stage.js,widget,haptics,intro.mp3,welcome.mp3,intro-specks-1.png,intro-specks-2.png,intro-specks-3.png} $C/Resources/app/
 cp $SECURITY_KEY $C/Resources/app/bark-security-key
 cp -R $DIST/dock-icons $C/Resources/dock-icons
 cp $WORK/cli/bark $C/Resources/bark
@@ -226,7 +226,11 @@ plist "Add :CFBundleName string Bark"
 plist "Add :CFBundleDisplayName string Bark"
 plist "Add :CFBundlePackageType string APPL"
 plist "Add :CFBundleShortVersionString string $VERSION"
-plist "Add :BarkUpdatePreflight integer 1"
+# Version 1 installers start the shell directly on a match. Give them a nonmatching
+# version so even the update from those builds opens Bark.app through Launch Services.
+plist "Add :BarkUpdatePreflight integer 2"
+# This Bark can be opened before the one it replaces has quit: it waits for the profile (`ProfileLock`).
+plist "Add :BarkUpdateOverlap integer 1"
 plist "Add :CFBundleVersion string $VERSION"
 plist "Add :CFBundleIconFile string Bark"
 plist "Add :CFBundleIconName string Bark"

@@ -116,7 +116,8 @@ answers itself (`on_file_dialog`). The shell asks with `op: "extensions"` and on
   discarding its folder. Borrowed packages are read-only.
 - **Toolbar buttons and popups.** A click opens the extension's popup page in a Chromium view of the
   profile that the browser puts over its window, hanging from the button, sized to its content
-  within Chrome's 25–800 by 25–600. It closes on a press in a page, another tab, another profile, a
+  within Chrome's 25–800 by 25–600, and follows it while it shows (measured every 200 ms), so a popup
+  that draws after it loads, as Proton Pass's does, is not cut off. It closes on a press in a page, another tab, another profile, a
   second click of its button or `window.close()`. Before its own scripts run, the popup is given
   `tabs.query`, `windows.getCurrent` and `windows.getLastFocused` answered from Bark's tabs
   (`popup-script.ts`), with the tab it was opened over active. An extension that declares `activeTab`
