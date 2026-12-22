@@ -276,9 +276,13 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 		.pipe(
 			// A Little Arc's own, which it answers before this is asked.
 			Match.when("OpenLittleArcIn", () => false),
-			Match.when("StopLoading", () => tab?.loading === true),
+			// Peek's page, which these act on while it is shown.
+			Match.when("StopLoading", () => (state.peek ?? tab)?.loading === true),
 			// Only where Copy URL would copy more.
-			Match.when("CopyCleanUrl", () => tab !== undefined && cleanUrl(tab.url) !== tab.url),
+			Match.when("CopyCleanUrl", () => {
+				const url = (state.peek ?? tab)?.url
+				return url !== undefined && cleanUrl(url) !== url
+			}),
 			// Nothing installed while the Private profile is open would stay.
 			Match.when("AddExtension", () => !inPrivate),
 			Match.when(
@@ -322,8 +326,9 @@ export const actionTitle = Match.fn((action: Action, _state: BrowserState) => ac
 	Match.when("ToggleFavorite", (_id, _action, state) =>
 		activeTabOf(state)?.zone === "Favorite" ? "Remove from Favorites" : "Add to Favorites",
 	),
-	Match.when("ToggleMute", (_id, _action, state) =>
-		activeTabOf(state)?.muted === true ? "Unmute Tab" : "Mute Tab",
+	// Peek's page is the one muted while it is shown, and nothing here says whether it is.
+	Match.when("ToggleMute", (_id, action, state) =>
+		state.peek !== null ? action.title : activeTabOf(state)?.muted === true ? "Unmute Tab" : "Mute Tab",
 	),
 	Match.when("SwitchAddressBar", (_id, _action, state) =>
 		Match.value(nextAddressBar(state.addressBar, drawsOwnButtons(state.windowButtons))).pipe(

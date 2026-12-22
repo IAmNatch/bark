@@ -367,6 +367,21 @@ describe("actionAvailable", () => {
 		)
 	})
 
+	it("asks Peek's page, not the tab beneath it, what there is to stop and to copy", () => {
+		const frame = { x: 0, y: 0, width: 100, height: 100 }
+		const peek = { url: "https://a.example/?gclid=x", title: "", loading: true, frame }
+		const idle = tab("a", { url: "https://b.example/" })
+		const over = browser([idle], { overlay: { _tag: "Peek" }, peek })
+		const busy = tab("a", { url: "https://b.example/?gclid=x", loading: true })
+		const under = browser([busy], { peek: { ...peek, url: "https://a.example/", loading: false } })
+		for (const id of ["StopLoading", "CopyCleanUrl"] as const) {
+			expect(actionAvailable(id, browser([idle], {}))).toBe(false)
+			expect(actionAvailable(id, over)).toBe(true)
+			expect(actionAvailable(id, under)).toBe(false)
+		}
+		expect(actionTitle(actionOf("ToggleMute"), over)).toBe("Mute or Unmute Tab")
+	})
+
 	it("offers Clear Today only while a Today tab besides the one in front is open", () => {
 		expect(actionAvailable("ClearToday", browser([tab("a", { zone: "Pinned" })], {}))).toBe(false)
 		expect(actionAvailable("ClearToday", browser([tab("a", {})], {}))).toBe(false)
