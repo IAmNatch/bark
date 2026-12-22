@@ -62,7 +62,7 @@ impl Tree {
                 panels.push(panel);
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
         if self.plays_orbs && attr("orb").is_some() {
             let size = number("width").unwrap_or_default();
             let mut orbs = self.orbs.borrow_mut();

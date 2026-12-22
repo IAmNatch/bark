@@ -112,6 +112,7 @@ final class OrbStudio {
   }
 
   /// Everything that moves goes round a whole number of times in the film, so its end meets its start.
+  /// The landing page's demo has a copy in GLSL (`apps/web/src/demo/orb.ts`): change them together.
   private static let shader = """
     #include <metal_stdlib>
     using namespace metal;

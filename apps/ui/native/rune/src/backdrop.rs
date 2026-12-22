@@ -173,10 +173,13 @@ struct Noise {
     mean: f32,
 }
 
+/// The grain's noise, grey with an alpha of its own. One static, so the binary holds it once.
+pub static NOISE_TILE: &[u8] = include_bytes!("../../../src/grain/noise.webp");
+
 fn noise() -> &'static Noise {
     static NOISE: OnceLock<Noise> = OnceLock::new();
     NOISE.get_or_init(|| {
-        let tile = image::load_from_memory(include_bytes!("../../../src/grain/noise.png"))
+        let tile = image::load_from_memory(NOISE_TILE)
             .expect("Bark grain tile")
             .into_rgba8();
         let strength: Vec<f32> = tile
@@ -311,7 +314,7 @@ pub fn specks() -> Pixels {
     static SPECKS: OnceLock<Pixels> = OnceLock::new();
     SPECKS
         .get_or_init(|| {
-            let tile = image::load_from_memory(include_bytes!("../../../src/grain/noise.png"))
+            let tile = image::load_from_memory(NOISE_TILE)
                 .expect("Bark grain tile")
                 .into_rgba8();
             let (w, h) = tile.dimensions();
@@ -360,7 +363,7 @@ pub fn grain() -> Pixels {
 }
 
 fn grain_tile() -> Pixels {
-    let tile = image::load_from_memory(include_bytes!("../../../src/grain/noise.png"))
+    let tile = image::load_from_memory(NOISE_TILE)
         .expect("Bark grain tile")
         .into_luma8();
     let (w, h) = tile.dimensions();

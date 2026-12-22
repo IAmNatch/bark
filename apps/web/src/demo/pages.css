@@ -67,6 +67,23 @@ h2 {
 ::slotted(canvas) {
 	height: 100% !important;
 }
+/* The agents' orbs, over Rune's canvas and under the page. */
+.orbs {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+}
+.orb,
+.orb > div {
+	position: absolute;
+	overflow: hidden;
+}
+.orb > div > div {
+	width: 1500%;
+	height: 1200%;
+	background-size: 100% 100%;
+}
 /* The page occupies the native engine's slot. */
 .page {
 	position: absolute;
@@ -251,7 +268,8 @@ h2 {
 		opacity: 1;
 	}
 }
-.page.palette {
+.palette > .page,
+.palette > .orbs {
 	filter: brightness(0.78);
 }
 .document ::highlight(bark-match) {

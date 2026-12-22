@@ -488,6 +488,9 @@ impl Compositor<crate::Tree> for Metal {
                 f.ui.draw_with(f.encoder, f.target, clear, &mut draw_ring);
             }
         }
+        // Only desktop windows run Rune's own hook after a frame.
+        #[cfg(target_arch = "wasm32")]
+        crate::orb::present(f.rt);
         #[cfg(target_os = "macos")]
         if self.captures {
             let waiters = take_captures();

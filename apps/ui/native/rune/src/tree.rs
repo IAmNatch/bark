@@ -20,9 +20,9 @@ pub(crate) struct Tree {
     pub(crate) glass_enabled: bool,
     #[cfg(target_os = "macos")]
     pub(crate) glass: RefCell<Vec<crate::surface::Glass>>,
-    /// AppKit plays the agents' orbs on this document (`orb.rs`).
+    /// AppKit, or the web page, plays the agents' orbs on this document (`orb.rs`).
     pub(crate) plays_orbs: bool,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
     pub(crate) orbs: RefCell<Vec<crate::orb::Orb>>,
     pub(crate) intro: Option<intro::Scene>,
     pub(crate) probe: Option<(String, bool)>,

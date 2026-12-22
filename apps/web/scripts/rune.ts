@@ -1,5 +1,5 @@
 /** Build the same Rust tree as the desktop shell, with Rune's web entry point. */
-import { copyFileSync, mkdirSync, rmSync } from "node:fs"
+import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { $ } from "bun"
@@ -22,6 +22,11 @@ await cargo`cargo build --locked --target ${target} --release --no-default-featu
 		...process.env,
 		RUSTFLAGS: flags,
 		CARGO_PROFILE_RELEASE_OPT_LEVEL: "s",
+		// A smaller download for a few more minutes of linking, which the dev server goes without.
+		...(!process.argv.includes("--dev") && {
+			CARGO_PROFILE_RELEASE_LTO: "fat",
+			CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1",
+		}),
 		CARGO_PROFILE_RELEASE_DEBUG: "0",
 	},
 )
@@ -42,10 +47,32 @@ if (!Bun.which(cli) || (await cargo`${cli} --version`.text()).trim() !== `wasm-b
 	cli = local
 }
 const wasm = join(meta.target_directory, target, "release/examples/bark_web.wasm")
+const bound = join(meta.target_directory, "web-bindgen")
+rmSync(bound, { force: true, recursive: true })
+await cargo`${cli} --target web --no-typescript --remove-name-section --out-dir ${bound} --out-name bark ${wasm}`
+// One script in place of wasm-bindgen's dozen, so nothing waits on a second round of requests.
+const bundle = await Bun.build({
+	entrypoints: [join(bound, "bark.js")],
+	format: "esm",
+	minify: true,
+	target: "browser",
+})
+const script = bundle.outputs[0]
+if (!script) throw new Error("Rune's script did not bundle")
+const code = await script.text()
+
+// Named by its contents, so browsers can keep it for good (`public/_headers`). `vite.config.ts` finds it.
+const hash = new Bun.CryptoHasher("sha256")
+	.update(readFileSync(join(bound, "bark_bg.wasm")))
+	.update(code)
+	.digest("hex")
+	.slice(0, 12)
 rmSync(out, { force: true, recursive: true })
-mkdirSync(out, { recursive: true })
-await cargo`${cli} --target web --no-typescript --remove-name-section --out-dir ${out} --out-name bark ${wasm}`
+const versioned = join(out, hash)
+mkdirSync(versioned, { recursive: true })
+await Bun.write(join(versioned, "bark.js"), code)
+copyFileSync(join(bound, "bark_bg.wasm"), join(versioned, "bark_bg.wasm"))
 for (const weight of ["Regular", "Medium", "SemiBold"]) {
 	const face = `Inter-${weight}.ttf`
-	copyFileSync(join(dirname(rune.manifest_path), "assets/web", face), join(out, face))
+	copyFileSync(join(dirname(rune.manifest_path), "assets/web", face), join(versioned, face))
 }

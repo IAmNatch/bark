@@ -1,8 +1,10 @@
 //! The orb of an agent at work, which AppKit plays on a layer over the window (`Orb.swift`), so that its
-//! motion draws no frame of the window. Rune lays it out, and says after each frame where it is.
+//! motion draws no frame of the window. Rune lays it out, and says after each frame where it is. The landing
+//! page does the same with a layer over its canvas (`apps/web/src/demo/orb.ts`).
 
 use super::{Id, Tree, contract::cls};
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn bark_orb(
         key: u64, ball: *const f32, cut: *const f32, alpha: f32, size: f32, accent: u32, light: bool,
@@ -87,6 +89,15 @@ pub(super) fn present(rt: &rune::Runtime<Tree>) {
     tree.orbs.borrow_mut().retain_mut(|orb| {
         let pose = orb.pose(rt);
         let (ball, cut, alpha) = pose.unwrap_or_default();
+        #[cfg(target_arch = "wasm32")]
+        super::write_line(&format!(
+            "orb {} {} {} {alpha} {} {accent} {light}",
+            orb.id,
+            ball.map(|v| v.to_string()).join(" "),
+            cut.map(|v| v.to_string()).join(" "),
+            orb.size
+        ));
+        #[cfg(target_os = "macos")]
         // SAFETY: the frame hook runs on AppKit's main thread. The view reads both rectangles before it returns.
         unsafe { bark_orb(orb.id, ball.as_ptr(), cut.as_ptr(), alpha, orb.size, accent, light) }
         // One out of its list's sight for now is drawn again without being laid out anew.

@@ -109,7 +109,7 @@ fn noise(tile: f32, base: [u8; 3], opacity: f32) -> El {
             if !noise.scaled.iter().any(|known| known.side == side) {
                 let source = SOURCE.get_or_init(|| {
                     // The picture is grey noise whose alpha is noise too: both count.
-                    let picture = image::load_from_memory(include_bytes!("../../../src/grain/noise.png"))
+                    let picture = image::load_from_memory(super::backdrop::NOISE_TILE)
                         .expect("Bark grain tile")
                         .into_luma_alpha8();
                     Tile::drawn(picture.width().min(picture.height()), |x, y| {

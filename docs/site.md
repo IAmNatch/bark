@@ -8,11 +8,25 @@ and ink, light or dark as the system is. It is one Effect UI component (`src/Pag
 arrives, and `src/main.ts` hydrates it. `dist/` is the whole site, with relative paths, for any static
 host. `bun run dev` in `apps/web` serves it at `http://localhost:5198`, mounted in the browser instead.
 
-The browser on the page is the browser, photographed: the window in the hero, in each theme the swatches
-under it offer, and the pieces of it on the cards (an agent's group in the sidebar, the Stop bar, the
-question Bark asks before an agent types into a password field). The pictures in
-`public/shots` and the pieces' sizes in `src/shots.json` are committed. The script that took them drove
-the Electron app, which is gone; they are taken by hand until the Rune app has a script of its own.
+The browser in the hero is the browser: Bark's own UI and renderer, on made-up sites
+([its README](../apps/web/README.md)). A picture holds its place until it has drawn a frame, and stays
+where there is no WebGPU. That picture, one for each theme the swatches offer, and the pieces of the
+sidebar on the cards (an agent's group, the Stop bar) are frames of the same demo, so the two look alike.
+They are in `public/shots`, with the pieces' sizes in `src/shots.json`. After a change to how the sidebar,
+the themes or the demo look, take them again and commit them, or the page opens on the old browser:
+
+```sh
+bun run build && bun run shots   # in apps/web; needs Chrome, and cwebp from `brew install webp`
+```
+
+It runs Chrome headless, and takes `public/og.jpg` too. The question Bark asks before an agent types into
+a password field (`ask-*.webp`) is macOS's own alert, taken by hand.
+
+The page asks for a GPU adapter before it hydrates. Once the window nears the screen it fetches the demo,
+the renderer's script and its Wasm side by side. `scripts/rune.ts` puts the renderer in a folder named by
+its contents, which browsers keep for good (`public/_headers`). The Wasm is most of the page's weight. It is
+built with link-time optimization. `wasm-opt` is left out on purpose: it makes the file smaller but the
+compressed download larger.
 
 Primary download buttons use the latest stable release’s versionless installer name. The version beside
 each button links to the notes for that published build, even if the shell has already bumped its version.

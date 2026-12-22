@@ -180,7 +180,7 @@ impl Item {
     pub(super) fn dressed(&self, tree: &Tree, mut el: El, reduced: bool) -> El {
         let attr = |key: &str| self.attrs.get(key).map(String::as_str);
         let number = |key: &str| attr(key).and_then(|v| v.parse::<f32>().ok());
-        // `orb`: a layer of AppKit's plays it over its place (`orb.rs`); where none does, its shadows do.
+        // `orb`: a layer of the host's plays it over its place (`orb.rs`); where none does, its shadows do.
         let played = tree.plays_orbs && attr("orb").is_some();
         if let Some(layers) = attr("shadows").filter(|_| !played) {
             // CSS paints the first layer of the list on top, Rune the last one added.

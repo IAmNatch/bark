@@ -6,26 +6,16 @@ import { makeDemo, type DemoEvent } from "./shell.ts"
 import { boostCss } from "@bark/shell/boosts"
 import { capture } from "./capture.ts"
 import { pageFind } from "./find.ts"
+import { orbLayer } from "./orb.ts"
 import { pagePanels } from "./panels.ts"
 import { documents } from "./pages.ts"
 import { element } from "./document.ts"
 import type { LocalSession } from "./engine.ts"
+import type { RuneModule } from "./rune.ts"
 import { sidebarDisplay } from "./sidebar.ts"
 import { css } from "./styles.ts"
 
-interface Rune {
-	sidebar(docked?: number, floating?: number): void
-	patch(json: string): void
-	control(action: string, data: string): void
-	free(): void
-}
-interface Wasm {
-	default(): Promise<WebAssembly.Exports>
-	Browser: new (canvas: string, height: number, output: (line: string) => void) => Rune
-}
-const url = new URL("rune/bark.js", document.baseURI).href
-const module: Wasm = await import(/* @vite-ignore */ url)
-await module.default()
+let module: RuneModule
 
 class BarkDemo extends HTMLElement {
 	static observedAttributes = ["theme"]
@@ -44,7 +34,8 @@ class BarkDemo extends HTMLElement {
 		// Rune looks up its inline canvas on document, outside the shadow root.
 		this.replaceChildren(canvas)
 		const page = element("div", "page")
-		const panels = pagePanels(page)
+		const orbs = orbLayer()
+		const panels = pagePanels(page, orbs.layer)
 		const finder = pageFind(page)
 		const boostSheet = new CSSStyleSheet()
 		root.adoptedStyleSheets = [boostSheet]
@@ -53,7 +44,7 @@ class BarkDemo extends HTMLElement {
 		const notice = element("div", "notice")
 		notice.role = "status"
 		const frame = element("div", "frame")
-		frame.append(element("slot", ""), page, toasts, notice)
+		frame.append(element("slot", ""), orbs.layer, page, toasts, notice)
 		root.replaceChildren(style, frame)
 		const send: ShellBridge["Service"]["sendNow"] = (cmd) => this.bridge?.sendNow(cmd)
 		let state: BrowserState
@@ -123,7 +114,7 @@ class BarkDemo extends HTMLElement {
 			display.layout(state, this.clientWidth)
 			if (state.overlay?._tag !== "Find") finder.clear()
 			page.hidden = !state.activeTabId
-			page.classList.toggle("palette", state.overlay?._tag === "Palette")
+			frame.classList.toggle("palette", state.overlay?._tag === "Palette")
 			panels.show(state)
 			if (state.overlay || state.menu) stopZap()
 			page.classList.toggle("dark", !!state.site?.darkMode)
@@ -183,11 +174,12 @@ class BarkDemo extends HTMLElement {
 			const rune = yield* Effect.acquireRelease(
 				Effect.sync(
 					() =>
-						new module.Browser(canvas.id, this.clientHeight, (line) => {
+						new module.Browser(canvas.id, this.clientHeight, orbs.plays, (line) => {
 							if (line === "ready") {
 								this.setAttribute("ready", "")
 								this.dispatchEvent(new CustomEvent("mounted", { detail: {} }))
-							} else if (line.startsWith("panel ")) panels.measure(line)
+							} else if (line.startsWith("orb ")) orbs.show(line)
+							else if (line.startsWith("panel ")) panels.measure(line)
 							else ui.input(line)
 						}),
 				),
@@ -256,6 +248,7 @@ class BarkDemo extends HTMLElement {
 		const fiber = Effect.runFork(run.pipe(Effect.scoped))
 		this.stop = () => {
 			docs.close()
+			orbs.close()
 			finder.clear()
 			stopZap()
 			window.clearTimeout(timeout)
@@ -267,4 +260,9 @@ class BarkDemo extends HTMLElement {
 		this.stop?.()
 	}
 }
-customElements.define("bark-demo", BarkDemo)
+
+/** Starts the demo in the page's `<bark-demo>`, drawn by `rune`. */
+export const startDemo = (rune: RuneModule) => {
+	module = rune
+	customElements.define("bark-demo", BarkDemo)
+}
