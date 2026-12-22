@@ -34,8 +34,8 @@ interface Found {
 
 /**
  * Scrolls the page's own scroller to a match that lies out of view (`top` and `bottom` are its place in
- * the viewport), to a third of the way down. Chromium finds a match without scrolling to it; WebKit
- * selects it, and scrolls itself.
+ * the viewport, in the page's CSS pixels), to a third of the way down. Chromium finds a match without
+ * scrolling to it; WebKit selects it, and scrolls itself.
  */
 const scrollToMatch = ({ top, bottom }: { readonly top: number; readonly bottom: number }) =>
 	`(()=>{const h=innerHeight;if(${top}<0||${bottom}>h)scrollBy({top:${top}-h/3,behavior:"instant"})})()`
@@ -51,16 +51,13 @@ export const makeFind = ({
 }: FindOptions) => {
 	/**
 	 * The find bar's search while it is open: the tab it searches, the text it last searched for (empty
-	 * before the first), and the engine's id for that request, whose `FoundInPage` answers count.
+	 * before the first), the engine's id for that request, whose `FoundInPage` answers count, and the match
+	 * it scrolled the page to. The engine says a match's place once or twice, each time from where the page
+	 * was then: scrolling by it again would overshoot.
 	 */
-	let finding: { tab: TabId; text: string; requestId: number } | null = null
+	let finding: { tab: TabId; text: string; requestId: number; scrolledTo?: number } | null = null
 	/** How many times ⌘F was pressed: `Overlay.Find.request`. */
 	let requests = 0
-	/**
-	 * The search and match the page was last scrolled to. The engine says a match's place as it counts, once
-	 * or twice, and each time from where the page was then: scrolling by it again would overshoot.
-	 */
-	let scrolledTo = ""
 
 	/**
 	 * Opens the find bar over the active tab, or, open already, gives its field the keyboard again with
@@ -119,11 +116,16 @@ export const makeFind = ({
 			const shown = overlay()
 			if (!Overlay.guards.Find(shown) || finding?.tab !== id || result.requestId !== finding.requestId)
 				return
-			const place = `${result.requestId}:${result.active}`
-			const contents = result.rect === undefined || place === scrolledTo ? undefined : pageOf(id)
-			if (contents !== undefined && result.rect !== undefined) {
-				scrolledTo = place
-				runFork(contents.run(scrollToMatch(result.rect)))
+			const contents = pageOf(id)
+			if (contents !== undefined && result.rect !== undefined && finding.scrolledTo !== result.active) {
+				finding.scrolledTo = result.active
+				// The engine's pixels are the page's enlarged by its zoom; the page scrolls by its own.
+				const zoom = contents.zoom()
+				runFork(
+					contents.run(
+						scrollToMatch({ top: result.rect.top / zoom, bottom: result.rect.bottom / zoom }),
+					),
+				)
 			}
 			setOverlay(
 				Overlay.cases.Find.make({

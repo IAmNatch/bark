@@ -574,35 +574,39 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 	)
 	const inView = `[...document.querySelectorAll(".bark-find-far")].findIndex((p)=>{const top=p.getBoundingClientRect().top;return top>=0&&top<innerHeight-20})`
 	const farFind = ShellCommand.cases.FindInPage.make({ text: "zebrafind", forward: true })
-	const seen: Array<number> = []
-	for (let step = 0; step <= far; step++) {
-		browser.run(farFind)
-		const last = seen.at(-1)
-		const index = yield* page.run(inView).pipe(
-			Effect.repeat({
-				schedule: Schedule.spaced(100),
-				until: (now) => typeof now === "number" && now >= 0 && now !== last,
-			}),
-			Effect.timeout("5 seconds"),
-			Effect.orElseSucceed(() => -1),
-		)
-		if (typeof index !== "number" || index < 0)
-			return yield* Effect.die(
-				"Find did not scroll to match " +
-					(step + 1) +
-					" of " +
-					far +
-					"; it showed " +
-					JSON.stringify(seen),
+	// Zoomed too: Chromium says where a match is in pixels its zoom enlarged.
+	const unzoomed = page.zoom()
+	for (const zoom of [unzoomed, unzoomed * 2]) {
+		page.setZoom(zoom)
+		yield* page.run("scrollTo(0,0),true")
+		const seen: Array<number> = []
+		for (let step = 0; step <= far; step++) {
+			browser.run(farFind)
+			const last = seen.at(-1)
+			const index = yield* page.run(inView).pipe(
+				Effect.repeat({
+					schedule: Schedule.spaced(100),
+					until: (now) => typeof now === "number" && now >= 0 && now !== last,
+				}),
+				Effect.timeout("5 seconds"),
+				Effect.orElseSucceed(() => -1),
 			)
-		seen.push(index)
+			if (typeof index !== "number" || index < 0)
+				return yield* Effect.die(
+					`Find at zoom ${zoom} did not scroll to match ${step + 1} of ${far}; it showed ` +
+						JSON.stringify(seen),
+				)
+			seen.push(index)
+		}
+		if (new Set(seen).size !== far)
+			return yield* Effect.die(
+				`Find at zoom ${zoom} did not scroll through its matches: ` + JSON.stringify(seen),
+			)
+		console.log("Find scrolled to each of", far, "matches below the fold at zoom", zoom, seen.join(", "))
 	}
-	if (new Set(seen).size !== far)
-		return yield* Effect.die("Find did not scroll through its matches: " + JSON.stringify(seen))
+	page.setZoom(unzoomed)
 	browser.run(ShellCommand.cases.FindInPage.make({ text: "", forward: true }))
 	yield* page.run(`document.getElementById("bark-find-far")?.remove();scrollTo(0,0);true`)
-	console.log("Find scrolled to each of", far, "matches below the fold:", seen.join(", "))
-	browser.run(ShellCommand.cases.FindInPage.make({ text: "", forward: true }))
 	// What clearing undoes differs by engine. WebKit's match was the page's selection, checked above: it
 	// is collapsed again. Chromium marks its match without selecting it, and no script can see the mark:
 	// what is checked is that Chromium ended its search, so the same words searched again start a new one

@@ -190,8 +190,8 @@ export type PageEvent = Data.TaggedEnum<{
 		readonly active: number
 		readonly uncounted?: boolean
 		/**
-		 * Where the active match is in the page's viewport, in pixels, from an engine that finds it but does not
-		 * scroll to it (Chromium): the shell does.
+		 * Where the active match is in the page's viewport, from an engine that finds it but does not scroll to
+		 * it (Chromium): the shell does. In the view's pixels: the page's CSS pixels times its zoom.
 		 */
 		readonly rect?: { readonly top: number; readonly bottom: number }
 	}
