@@ -158,9 +158,10 @@ fn parse(wgsl: &str) -> Result<naga::Module, naga::front::wgsl::ParseError> {
     naga::front::wgsl::parse_str(wgsl)
 }
 
-fn validate(module: &naga::Module) -> Result<naga::valid::ModuleInfo, naga::WithSpan<naga::valid::ValidationError>> {
+fn validate(module: &naga::Module) -> Result<naga::valid::ModuleInfo, Box<naga::WithSpan<naga::valid::ValidationError>>> {
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
         .validate(module)
+        .map_err(Box::new)
 }
 
 /// Lets a shader in with its loops priced, or says why not. `lines` is how many are its own.

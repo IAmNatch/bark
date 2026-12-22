@@ -517,16 +517,13 @@ impl Gpu {
         at
     }
 
-    /// The picture of a look's shapes for a part at `instance`, by its place in `fields`.
+    /// The picture of a part's shapes, by its place in `fields`.
     fn look(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        look: Look,
-        size: [f32; 2],
-        scale: f32,
-        time: f32,
+        Part { look, size, scale, time }: Part,
     ) -> usize {
         let shader = shader::of(look.kind);
         let own = shader.as_ref().and_then(|shader| Some((shader, self.own(device, &shader.program)?)));
@@ -536,17 +533,17 @@ impl Gpu {
         self.shapes(device, queue, encoder, shape, own)
     }
 
-    /// Draws `look` at `site`, over the shapes of `fields[field]`, told what it needs in `slot`.
+    /// Draws `site`'s look there, over the shapes of `fields[field]`, told what it needs in `slot`.
     fn draw(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         pass: &mut wgpu::RenderPass<'_>,
-        look: Look,
         site: &Site,
         slot: usize,
         field: usize,
     ) {
+        let look = site.look;
         let pipe = self.pipelines.iter().position(|(format, _)| *format == site.format).unwrap_or_else(|| {
             let target = wgpu::ColorTargetState {
                 format: site.format,
@@ -622,7 +619,7 @@ impl Studio {
         for field in &mut self.gpu.fields {
             field.seen = false;
         }
-        let field = self.gpu.look(device, queue, &mut encoder, look, size, 1., REST);
+        let field = self.gpu.look(device, queue, &mut encoder, Part { look, size, scale: 1., time: REST });
         self.gpu.reserve(device, 1);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -640,6 +637,7 @@ impl Studio {
             });
             let whole = [0., 0., size[0], size[1]];
             let site = Site {
+                look,
                 rect: whole,
                 clip: [-16., -16., size[0] + 16., size[1] + 16.],
                 fade: [0.; 4],
@@ -649,7 +647,7 @@ impl Studio {
                 format: rune::render::OFFSCREEN_FORMAT,
                 srgb_blend: false,
             };
-            self.gpu.draw(device, queue, &mut pass, look, &site, 0, field);
+            self.gpu.draw(device, queue, &mut pass, &site, 0, field);
         }
         target.copy(&mut encoder);
         queue.submit(Some(encoder.finish()));
@@ -701,10 +699,7 @@ impl Textures {
                 f.device,
                 f.queue,
                 f.encoder,
-                look,
-                [instance.rect[2], instance.rect[3]],
-                instance.params[3],
-                time,
+                Part { look, size: [instance.rect[2], instance.rect[3]], scale: instance.params[3], time },
             );
             self.slots.push((index as u32, at));
         }
@@ -741,6 +736,7 @@ impl Textures {
         };
         let Some((_, gpu)) = self.gpu.as_mut() else { return };
         let place = Site {
+            look: Look::unpack(site.data),
             rect: site.instance.rect,
             clip: site.instance.clip,
             fade: site.instance.fade.map(f32::from_bits),
@@ -750,12 +746,22 @@ impl Textures {
             format: site.format,
             srgb_blend: site.srgb_blend,
         };
-        gpu.draw(device, queue, pass, Look::unpack(site.data), &place, slot, self.slots[slot].1);
+        gpu.draw(device, queue, pass, &place, slot, self.slots[slot].1);
     }
+}
+
+/// What a part's shapes are drawn for: its look, its size in device pixels, `scale` of them to a point, and
+/// the shader's clock.
+struct Part {
+    look: Look,
+    size: [f32; 2],
+    scale: f32,
+    time: f32,
 }
 
 /// What a texture's slot is drawn on and where, as Rune says of one (`EffectSite`) and `picture` does.
 struct Site {
+    look: Look,
     rect: [f32; 4],
     clip: [f32; 4],
     fade: [f32; 4],
