@@ -214,7 +214,7 @@ it("pauses every page that plays from the command bar, a Little Arc's too, and c
 		}),
 	))
 
-it("pauses the page in Peek too", () =>
+it("pauses and mutes the page in Peek too", () =>
 	withBrowserPlay(({ memory }, browser) =>
 		Effect.gen(function* () {
 			const home = browser.openTab("https://home.example/", true, "Pinned")
@@ -237,6 +237,11 @@ it("pauses the page in Peek too", () =>
 			yield* publish
 			expect(memory.commands).toContainEqual({ op: "mediaAction", id: peek, value: "pause" })
 			expect(pausedInFrames(memory.scripts, peek)).toBe(true)
+			// Mute Tab is for the page in front, not the tab under it.
+			browser.runUserAction("ToggleMute", "Menu")
+			expect(memory.commands.filter((each) => each.op === "mute")).toEqual([
+				{ op: "mute", id: peek, value: true },
+			])
 		}),
 	))
 
@@ -329,5 +334,26 @@ it("plays again what the pause paused in a page's frames, and guesses only when 
 			yield* app.click(control("Play"))
 			yield* publish
 			expect(guesses()).toHaveLength(1)
+		}),
+	))
+
+it("mutes and unmutes the tab on screen from the palette", () =>
+	withBrowserPlay(({ play, memory }, browser) =>
+		Effect.gen(function* () {
+			const page = pageOf(browser, browser.openTab("https://loud.example/", true, "Today"))
+			const pick = Effect.fnUntraced(function* (typed: string, name: RegExp) {
+				browser.runUserAction("NewTab", "Ui")
+				yield* publish
+				yield* play.type(HtmlLocator.role("combobox", { name: "Search or enter URL" }), typed)
+				yield* play.click(HtmlLocator.role("option", { name }))
+				yield* publish
+				yield* TestClock.adjust(PALETTE_EXIT_MS)
+			})
+			yield* publish
+			yield* pick("mute", /^Mute Tab/)
+			expect(memory.commands).toContainEqual({ op: "mute", id: page, value: true })
+			yield* pick("unmute", /^Unmute Tab/)
+			expect(memory.commands.findLast((each) => each.op === "mute")).toMatchObject({ value: false })
+			expect(browser.state().tabs.some((tab) => tab.muted)).toBe(false)
 		}),
 	))

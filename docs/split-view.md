@@ -55,8 +55,8 @@ tab's menu) makes them rows of their own again; closing a pane closes that tab o
 - **Keys**: ⌃⇧1 to ⌃⇧4 focus the split's first to fourth pane, its page taking the keyboard, and ⌃⇧−
   (**Close Split View Pane**) closes the focused pane's tab while the split keeps the others. A Pinned
   tab stays pinned and only leaves the split. Either way its neighbour takes the focus, and the split
-  stays on screen. These keys are Bark's only while a split is on screen (`shortcutsFor`); with none, the
-  page gets them.
+  stays on screen. Flip, Separate and Expand have no keys until you give them some in Settings ▸ Shortcuts. These
+  keys are Bark's only while a split is on screen (`shortcutsFor`); with none, the page gets them.
 - **Dismissing Split View with New Tab**: Arc's ⌃⇧= opens an empty pane with its command bar, and Esc
   closes both. Bark opens no pane until something is picked, so Esc (or a click away) leaves the page as
   it was, with no empty pane behind.

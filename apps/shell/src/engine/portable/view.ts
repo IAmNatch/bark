@@ -345,6 +345,9 @@ export const makeView = (
 			target = history.index >= 0 ? history.index : undefined
 			send({ op: "reload", id, fromOrigin: true })
 		},
+		stop: () => {
+			if (loading) send({ op: "stop", id })
+		},
 		forceReload: () => navigate(url, history.index),
 		focus: () => send({ op: "focus", id }),
 		close: (how: PageClose = "Now") =>

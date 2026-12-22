@@ -22,13 +22,20 @@ in Settings ▸ General, or from the palette) and kept in `layout.json`:
   start flush with the page's top edge and hiding the sidebar leaves the bar steady. On Windows the buttons are
   the system's own.
 
+Stop Loading (⌘., in the View menu and the palette while the page loads) ends the load: the page that was there,
+or what came of the new one, stays. A page that has ⌘. for itself gets it first.
+
 With no tab on screen, the page's place is a blank tab with a field that opens the palette, and Reopen
 Closed Tab when there is one.
 
 What is typed that is not an address is searched for with the engine chosen in Settings ▸ General: Google
 until another is picked, or DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Perplexity, or an http or https
 address of one's own with `%s` where the search goes. It is kept in `layout.json`, and the palette, the
-address bar and agents' `open` all search with it (`packages/protocol/src/address.ts`). Script typed or
+address bar and agents' `open` all search with it (`packages/protocol/src/address.ts`). A name or a number
+with a dot whose end is no domain's (`node.js`, `package.json`, `3.14`) is a search too, unless its scheme is
+typed. An address without a scheme opens over `https://`, or over `http://` where no public certificate is
+given: IP addresses, single names (`localhost`, `macbook:3000`), and names ending in `.localhost`, `.local`,
+`.lan`, `.test`, `.internal` or `.home.arpa`. Script typed or
 pasted as an address (`javascript:`, however its letters are broken up by tabs or line breaks) never
 runs: it is searched for as text. Nor is a page drawn from the address itself: a `data:` URL opens only as
 a picture, sound, video, plain text or a PDF, and one holding a page (HTML, XHTML, SVG, XML) is searched

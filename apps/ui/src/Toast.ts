@@ -38,6 +38,7 @@ const ToastDef = barkScreen({ name: "Toast", model: ToastModel, message: ToastMe
 export const toastHasCheck = (kind: ToastState["kind"]) =>
 	kind !== "PressAgain" &&
 	kind !== "WindowFailed" &&
+	kind !== "DownloadMissing" &&
 	kind !== "ScreenshotFailed" &&
 	kind !== "ScreenshotClipboardOnly" &&
 	kind !== "ScreenshotFileOnly"
@@ -66,6 +67,7 @@ export const wordsOf = (
 		Match.when("OpeningWebKit", () => ({ glyph: "expand" as const, text: "Opening in WebKit…" })),
 		Match.when("CopiedUrl", () => ({ glyph: "link" as const, text: "Copied URL" })),
 		Match.when("CopiedMarkdownUrl", () => ({ glyph: "link" as const, text: "Copied URL as Markdown" })),
+		Match.when("CopiedCleanUrl", () => ({ glyph: "link" as const, text: "Copied Clean URL" })),
 		Match.when("CopiedLinks", () => ({ glyph: "link" as const, text: "Copied Links" })),
 		Match.whenOr(
 			"CopiedScreenshot",
@@ -78,6 +80,10 @@ export const wordsOf = (
 			}),
 		),
 		Match.when("ClearedCache", () => ({ glyph: "clear" as const, text: "Cleared Cache" })),
+		Match.when("DownloadMissing", () => ({
+			glyph: "downloads" as const,
+			text: "File was moved or deleted",
+		})),
 		Match.when("SentFeedback", () => ({ glyph: "chat" as const, text: "Thanks, Feedback Sent" })),
 		Match.when("PausedMedia", () => ({ glyph: "pause-solid" as const, text: pausedText(count ?? 0) })),
 		Match.when("HidSidebar", () => ({

@@ -3,7 +3,7 @@
  * launch, and how many are kept. `downloads.ts` does the Electron half.
  */
 import { Download, DownloadId, ProfileId, DEFAULT_PROFILE_ID } from "@bark/protocol"
-import { Schema } from "effect"
+import { Schema, Struct } from "effect"
 import { extname } from "node:path"
 
 /** How many downloads the bucket remembers; older ones fall off the end. */
@@ -15,7 +15,7 @@ export const MAX_DOWNLOADS = 100
  * wrote itself).
  */
 export const SavedDownload = Schema.Struct({
-	...Download.fields,
+	...Struct.omit(Download.fields, ["secondsLeft"]),
 	path: Schema.String,
 	profile: Schema.optionalKey(ProfileId),
 	/** Read legacy records written before profile IDs replaced Electron partitions. */
@@ -46,6 +46,34 @@ export const freeName = (name: string, taken: (candidate: string) => boolean): s
 		const candidate = `${stem} (${copy})${extension}`
 		if (!taken(candidate)) return candidate
 	}
+}
+
+/** How much of a download had arrived at a time. */
+export interface Arrived {
+	readonly at: number
+	readonly bytes: number
+}
+
+/** The pace is of the last ten seconds, so a slower network shows, and a burst does not. */
+const PACE_MS = 10_000
+/** Less than this says too little of the pace to go by. */
+const PACE_LEAST_MS = 2000
+const PACE_STEP_MS = 250
+
+/** What had arrived over the last ten seconds, with what has `now`. */
+export const paced = (before: ReadonlyArray<Arrived>, now: Arrived): ReadonlyArray<Arrived> => {
+	const recent = before.filter((each) => now.at - each.at <= PACE_MS)
+	const last = recent.at(-1)
+	return last !== undefined && now.at - last.at < PACE_STEP_MS ? recent : [...recent, now]
+}
+
+/** How many seconds the rest takes at the pace it arrived, or none while that cannot be said. */
+export const secondsLeft = (arrived: ReadonlyArray<Arrived>, total: number): number | undefined => {
+	const first = arrived[0]
+	const last = arrived.at(-1)
+	if (first === undefined || last === undefined || last.at - first.at < PACE_LEAST_MS) return undefined
+	if (last.bytes <= first.bytes || total <= last.bytes) return undefined
+	return ((total - last.bytes) * (last.at - first.at)) / (last.bytes - first.bytes) / 1000
 }
 
 /**

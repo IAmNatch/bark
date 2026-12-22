@@ -255,6 +255,8 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
   /// How far the load the shell was told of (`Start`) is: it hears the end of every one.
   private enum Load { case none, started, committed }
   private var load = Load.none
+  /// Stop Loading was asked for, and the shell has yet to hear that the load is over.
+  var stopping = false
   private var watchingSound = false
   let view: WKWebView
   // WebKit can release named worlds between evaluations. Keep each one for the tab's lifetime
@@ -408,14 +410,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
       // WebKit is done before it tells the delegate, in the same turn. Asked after that turn, a
       // load nobody ended is one WebKit will say no more of: a page back from its cache as it
       // was left mid-load never finishes, and a load that was stopped is not said to have failed.
-      DispatchQueue.main.async { [weak self] in
-        guard let self, !self.view.isLoading, !self.provisional else { return }
-        if self.load == .committed {
-          self.finished()
-        } else if self.load == .started {
-          self.stopped()
-        }
-      }
+      DispatchQueue.main.async { [weak self] in self?.settle() }
     }
     // WebKit empties the title as the next document commits, before it says that it has: that is
     // not the page being left losing its name.
@@ -702,7 +697,10 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
       // A link with the `download` attribute: its file is kept, whatever it is.
       decisionHandler(.download)
     } else {
-      beforeNavigating(id, action) { [weak self] go in
+      beforeNavigating(id, action) { [weak self] allowed in
+        // WebKit asks about a load even once it was stopped. Let go on, that one never starts and
+        // never ends.
+        let go = allowed && !(mainFrame && self?.stopping == true)
         // What the page loads is blocked as its new site's blocking says, before it asks for any of it;
         // a navigation that does not go on leaves the page's own as they were.
         if go, mainFrame { self?.blockLoads(url.host?.lowercased()) }
@@ -720,9 +718,31 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     engineLine.emit("InPage", id, moved)
     return true
   }
+  /// WebKit is done loading: ends the load it said nothing more of, if there is one.
+  private func settle() {
+    guard !view.isLoading else { return }
+    if stopping && load != .committed {
+      // Stopped before its document was on its way, a load ends with no word from WebKit at all.
+      provisional = false
+      return stopped()
+    }
+    guard !provisional else { return }
+    if load == .committed {
+      finished()
+    } else if load == .started {
+      stopped()
+    }
+  }
+  /// Stop Loading. The shell hears that the load ended whatever WebKit says of it.
+  func stop() {
+    stopping = true
+    view.stopLoading()
+    DispatchQueue.main.async { [weak self] in self?.settle() }
+  }
   /// The shell hears that the load it waits for was stopped, with nothing to show for it.
   private func stopped() {
     load = .none
+    stopping = false
     engineLine.emit(
       "Failed", id,
       ["message": "Stopped", "domain": NSURLErrorDomain, "code": NSURLErrorCancelled])
@@ -732,6 +752,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     // A response can set cookies without an observer callback before the next sync.
     cookieWatches[profile]?.invalidate()
     load = .none
+    stopping = false
     if let title = view.title, !title.isEmpty { engineLine.emit("Title", id, ["title": title]) }
     engineLine.emit("Finish", id)
     resolveIcon()
@@ -770,6 +791,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     // left to say of it is known once WebKit has settled (`loading`).
     if failure.code != NSURLErrorCancelled {
       load = .none
+      stopping = false
       // The domain and code say which failure it is, where the message is only for reading.
       engineLine.emit(
         "Failed", id,
@@ -1694,7 +1716,9 @@ private func apply(_ cmd: Object) {
   case "focus": view?.window?.makeFirstResponder(view)
   case "zoom": view?.pageZoom = cmd.number("value")
   case "reload":
+    tab?.stopping = false
     if cmd["fromOrigin"] as? Bool == true { view?.reloadFromOrigin() } else { view?.reload() }
+  case "stop": tab?.stop()
   case "navigate":
     guard let tab, let raw = cmd["url"] as? String,
       let url = URL(string: raw)
@@ -1702,6 +1726,7 @@ private func apply(_ cmd: Object) {
       engineLine.emit("Failed", id, ["message": "Invalid navigation"])
       return
     }
+    tab.stopping = false
     // A page that slept, or closed and is back: as it was, where WebKit kept that.
     if let kept = cmd["state"] as? String, restorePage(kept, to: url, in: tab.view) { return }
     if tab.loadsItself(url) { return }
