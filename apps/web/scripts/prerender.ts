@@ -14,7 +14,7 @@ import { Page } from "../src/Page.ts"
 import { releasePage } from "../src/Releases.ts"
 import archiveData from "../src/releases.json" with { type: "json" }
 import { PRIVACY_PATH, releasePath, RELEASES_PATH, SITE_URL } from "../src/release.ts"
-import { NotFound } from "../src/NotFound.ts"
+import { MissingNotes, NotFound } from "../src/NotFound.ts"
 import { Privacy } from "../src/Privacy.ts"
 
 const dist = (name: string) => new URL(`../dist/${name}`, import.meta.url).pathname
@@ -80,9 +80,12 @@ for (const release of archiveData.releases) {
 	await write(`${path}.html`, nested, detail, "")
 	paths.push(path)
 }
-// Served at any address the site has nothing for, however deep: its links resolve from the root.
+// Served at any address the site has nothing for, however deep, the nearest one: links resolve from the root.
+const rooted = template.replace("<head>", '<head><base href="/">')
 const notFound = await Effect.runPromise(HtmlServer.renderToHtml(NotFound, {}, { static: true }))
-await write("404.html", template.replace("<head>", '<head><base href="/">'), notFound, "")
+await write("404.html", rooted, notFound, "")
+const missingNotes = await Effect.runPromise(HtmlServer.renderToHtml(MissingNotes, {}, { static: true }))
+await write(`${RELEASES_PATH}/404.html`, rooted, missingNotes, "")
 await Bun.write(
 	dist("sitemap.xml"),
 	`<?xml version="1.0" encoding="UTF-8"?>
