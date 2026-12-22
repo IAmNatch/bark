@@ -79,13 +79,28 @@ const exceptionRule = ({ pattern, domains, notDomains }: ContentException): Rule
 /** One compiled list: the identifier WebKit keeps it under, and its rules as WebKit reads them. */
 export interface CompiledList {
 	readonly id: string
-	readonly json: string
+	/** Its rules as WebKit reads them, written out only when asked: a list already on disk needs none. */
+	readonly json: () => string
 	readonly rules: number
 }
 
+const blockRule = (domain: string): Rule => ({
+	trigger: { "url-filter": hostFilter(domain), "load-type": ["third-party"] },
+	action: { type: "block" },
+})
+
 /**
- * The lists to compile for the domains blocked and allowed, each named by a hash of its rules, so a list
- * already compiled with the same rules is looked up rather than compiled again. None for no blocked domain.
+ * How a blocked domain is written as a rule, with every printable ASCII character in it. It is part of each
+ * list's name, so writing or escaping domains another way compiles the lists again.
+ */
+const BLOCK_RULES = JSON.stringify(
+	blockRule(Array.from({ length: 94 }, (_, at) => String.fromCharCode(33 + at)).join("")),
+)
+
+/**
+ * The lists to compile for the domains blocked and allowed, each named by a hash of what its rules are made
+ * of, so a list already compiled with the same rules is looked up rather than compiled again. None for no
+ * blocked domain.
  */
 export const webKitLists = (
 	list: {
@@ -104,16 +119,20 @@ export const webKitLists = (
 		...(list.exceptions ?? []).map(exceptionRule),
 	]
 	const room = Math.max(1, max - exceptions.length)
-	const blocks: ReadonlyArray<Rule> = [...list.blocked].toSorted().map((domain) => ({
-		trigger: { "url-filter": hostFilter(domain), "load-type": ["third-party"] },
-		action: { type: "block" },
-	}))
+	const ending = JSON.stringify(exceptions)
+	const domains = [...list.blocked].toSorted()
 	const lists: CompiledList[] = []
-	for (let start = 0; start < blocks.length; start += room) {
-		const rules = [...blocks.slice(start, start + room), ...exceptions]
-		const json = JSON.stringify(rules)
-		const hash = createHash("sha256").update(json).digest("hex").slice(0, 16)
-		lists.push({ id: `bark-blocking-${hash}`, json, rules: rules.length })
+	for (let start = 0; start < domains.length; start += room) {
+		const some = domains.slice(start, start + room)
+		const hash = createHash("sha256")
+			.update(`${BLOCK_RULES}\n${some.join("\n")}\n${ending}`)
+			.digest("hex")
+			.slice(0, 16)
+		lists.push({
+			id: `bark-blocking-${hash}`,
+			json: () => JSON.stringify([...some.map(blockRule), ...exceptions]),
+			rules: some.length + exceptions.length,
+		})
 	}
 	return lists
 }

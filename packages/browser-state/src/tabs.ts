@@ -21,6 +21,20 @@ export const sidebarOrder = <T extends Placed>(tabs: ReadonlyArray<T>): Array<T>
 		.map(({ tab }) => tab)
 
 /**
+ * Puts a tab that is not in `order` where `moveTab` would: before the tab now at `index` in its zone, or at the
+ * zone's end when `index` is past it. `order` is in the sidebar's order, as every change leaves it, so the zone
+ * is one stretch of it and nothing is sorted: a launch opens every saved tab this way.
+ */
+export const insertTab = <T extends Placed>(order: ReadonlyArray<T>, tab: T, index: number): Array<T> => {
+	const rank = RANK[tab.zone]
+	let start = 0
+	while (start < order.length && RANK[order[start]?.zone ?? "Today"] < rank) start++
+	let end = start
+	while (end < order.length && RANK[order[end]?.zone ?? "Today"] === rank) end++
+	return order.toSpliced(Math.min(start + Math.max(0, index), end), 0, tab)
+}
+
+/**
  * Moves `id` into `zone`, before the tab now at `index` among that zone's other tabs, or to the zone's end
  * when `index` is past it. An unknown id leaves the order as it is.
  */

@@ -55,15 +55,24 @@ export const withRestored = (groups: Groups, saved: Omit<TabGroup, "tabs">, tab:
 export const shownGroups = (
 	groups: Groups,
 	orderOf: (tab: TabId) => ReadonlyArray<{ readonly id: TabId }> | undefined,
-): Array<TabGroup> =>
-	groups.flatMap((group) => {
+): Array<TabGroup> => {
+	/** Each tab's place in its order, worked out once for all the groups of a profile. */
+	const places = new Map<ReadonlyArray<{ readonly id: TabId }>, ReadonlyMap<TabId, number>>()
+	const placesIn = (order: ReadonlyArray<{ readonly id: TabId }>) => {
+		const known = places.get(order)
+		if (known !== undefined) return known
+		const made = new Map(order.map(({ id }, at) => [id, at]))
+		places.set(order, made)
+		return made
+	}
+	return groups.flatMap((group) => {
 		const [first] = group.tabs
 		const order = first === undefined ? undefined : orderOf(first)
-		const ordered =
-			order === undefined
-				? []
-				: order.flatMap(({ id }) =>
-						group.tabs.includes(id) && orderOf(id) !== undefined ? [id] : [],
-					)
+		if (order === undefined) return []
+		const at = placesIn(order)
+		const ordered = [...new Set(group.tabs)]
+			.filter((id) => at.has(id) && orderOf(id) !== undefined)
+			.sort((a, b) => (at.get(a) ?? 0) - (at.get(b) ?? 0))
 		return ordered.length === 0 ? [] : [{ ...group, tabs: ordered }]
 	})
+}

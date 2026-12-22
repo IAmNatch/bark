@@ -4,7 +4,7 @@ import { chmodSync } from "node:fs"
 import { join } from "node:path"
 import { Schema } from "effect"
 import {
-	History,
+	type History,
 	type HistoryEntry,
 	isRemembered,
 	MAX_HISTORY,
@@ -34,19 +34,27 @@ const searchable = (title: string, url: string) => {
 	}
 	return fold(title + "\n" + url + (decoded && decoded !== url ? "\n" + decoded : ""))
 }
-const decodeCache = Schema.decodeUnknownSync(History)
-const decodeRows = Schema.decodeUnknownSync(
-	Schema.Array(
-		Schema.Struct({
-			id: Schema.Int,
-			url: Schema.String,
-			title: Schema.String,
-			at: Schema.Finite,
-			source: Schema.String,
-			hidden: Schema.Int,
-		}),
-	),
+const RecentVisit = Schema.Struct({ url: Schema.String, title: Schema.String, lastVisit: Schema.Finite })
+const recentVisit = Schema.decodeUnknownSync(RecentVisit)
+const lastTitle = Schema.decodeUnknownSync(Schema.UndefinedOr(Schema.Struct({ title: Schema.String })))
+const decodeWeights = Schema.decodeUnknownSync(
+	Schema.Array(Schema.Struct({ url: Schema.String, extra: Schema.Int })),
 )
+const VisitRow = Schema.Struct({
+	id: Schema.Int,
+	url: Schema.String,
+	title: Schema.String,
+	at: Schema.Finite,
+	source: Schema.String,
+	hidden: Schema.Int,
+})
+const decodeRows = Schema.decodeUnknownSync(Schema.Array(VisitRow))
+/** A search's page, each row with how many visits the search found. */
+const decodeFound = Schema.decodeUnknownSync(
+	Schema.Array(Schema.Struct({ ...VisitRow.fields, total: Schema.Int })),
+)
+/** Up to this many visits in a range are read through the time index, each looked up on its own. */
+const FEW_VISITS = 5000
 const countOf = Schema.decodeUnknownSync(Schema.Struct({ total: Schema.Int }))
 const removedUrl = Schema.decodeUnknownOption(Schema.Struct({ url: Schema.String }))
 /** Clamps a millisecond boundary to a safe SQLite microsecond integer without overflowing JS Number. */
@@ -121,6 +129,21 @@ export function openVisitStore(dir: string, legacy: History) {
 		const describe = db.prepare(
 			"UPDATE visits SET title=?,search=? WHERE url=? AND source='Bark' AND id=?",
 		)
+		const newest = db.prepare(
+			"SELECT url,title,us/1000 AS lastVisit FROM visits INDEXED BY visits_time WHERE hidden=0 ORDER BY us DESC,id DESC",
+		)
+		const named = db.prepare(
+			"SELECT title FROM visits WHERE url=? AND hidden=0 AND title!='' ORDER BY us DESC,id DESC LIMIT 1",
+		)
+		const visitsTo = db.prepare("SELECT count(*) AS total FROM visits WHERE hidden=0 AND url=?")
+		// Only a summary from before the journal stands for more than one visit.
+		const summaries = db.prepare(
+			"SELECT url,sum(weight-1) AS extra FROM visits INDEXED BY visits_legacy WHERE source='Legacy' AND hidden=0 GROUP BY url",
+		)
+		const everyVisit = db.prepare("SELECT count(*) AS total FROM visits")
+		const visibleVisits = db.prepare(
+			"SELECT (SELECT count(*) FROM visits)-(SELECT count(*) FROM visits WHERE hidden=1) AS total",
+		)
 		return {
 			close: () => db.close(),
 			importVisits: (visits: Iterable<IncomingVisit>) =>
@@ -188,45 +211,93 @@ export function openVisitStore(dir: string, legacy: History) {
 			/** Refill the palette after imports and deletions. The journal has no retention limit. */
 			recent: (previous: History): History => {
 				const icons = new Map(previous.map((e) => [e.url, e.favicon]))
-				const rows = decodeCache(
-					db
-						.prepare(`WITH latest AS (
-					SELECT url,max(us) AS newest,sum(weight) AS visits FROM visits
-					WHERE hidden=0 AND (url LIKE 'http://%' OR url LIKE 'https://%')
-					GROUP BY url ORDER BY newest DESC LIMIT ?)
-					SELECT url, coalesce(
-						(SELECT title FROM visits v WHERE v.url=latest.url AND hidden=0 AND title!='' ORDER BY us DESC,id DESC LIMIT 1),
-						''
-					) AS title,
-					NULL AS favicon, newest/1000 AS lastVisit, visits FROM latest ORDER BY newest DESC`)
-						.all(MAX_HISTORY),
-				)
-				return rows.map((row): HistoryEntry => ({ ...row, favicon: icons.get(row.url) ?? null }))
+				// Newest first, only as far back as it takes to find the pages the palette keeps.
+				const latest = new Map<string, typeof RecentVisit.Type>()
+				for (const row of newest.iterate()) {
+					const visit = recentVisit(row)
+					if (latest.has(visit.url) || !isRemembered(visit.url)) continue
+					latest.set(visit.url, visit)
+					if (latest.size === MAX_HISTORY) break
+				}
+				const extra = new Map(decodeWeights(summaries.all()).map((row) => [row.url, row.extra]))
+				return [...latest.values()].map(({ url, title, lastVisit }): HistoryEntry => ({
+					url,
+					title: title || (lastTitle(named.get(url))?.title ?? ""),
+					favicon: icons.get(url) ?? null,
+					lastVisit,
+					visits: countOf(visitsTo.get(url)).total + (extra.get(url) ?? 0),
+				}))
 			},
 			page: (filter: VisitFilter): Pick<VisitPage, "total" | "offset" | "rows"> => {
-				const parts = ["us>=?", "us<?"]
-				const values: Array<number | string> = [
-					boundUs(filter.from, Number.MIN_SAFE_INTEGER),
-					boundUs(filter.until, Number.MAX_SAFE_INTEGER),
-				]
+				const parts: string[] = []
+				const values: Array<number | string> = []
+				if (filter.from !== null) {
+					parts.push("us>=?")
+					values.push(boundUs(filter.from, Number.MIN_SAFE_INTEGER))
+				}
+				if (filter.until !== null) {
+					parts.push("us<?")
+					values.push(boundUs(filter.until, Number.MAX_SAFE_INTEGER))
+				}
+				const ranged = parts.length > 0
+				const inRange = parts.join(" AND ")
 				if (!filter.includeHidden) parts.push("hidden=0")
 				const query = fold(filter.text.trim())
+				const offsetIn = (total: number) =>
+					Math.max(
+						0,
+						Math.min(filter.offset, Math.floor((total - 1) / VISITS_PER_PAGE) * VISITS_PER_PAGE),
+					)
 				if (query) {
 					parts.push("instr(search,?)>0")
-					values.push(query)
+					// Reading a visit's text through an index is a lookup for each visit, many times slower than
+					// reading the table through: only a range of few visits is worth its index.
+					const few =
+						ranged &&
+						countOf(
+							db
+								.prepare(
+									`SELECT count(*) AS total FROM (SELECT 1 FROM visits WHERE ${inRange} LIMIT ${FEW_VISITS})`,
+								)
+								.get(...values),
+						).total < FEW_VISITS
+					// The text is matched once, for the count and the page alike.
+					const found = decodeFound(
+						db
+							.prepare(`WITH hits AS MATERIALIZED (
+								SELECT id,us FROM visits ${few ? "INDEXED BY visits_time" : "NOT INDEXED"}
+								WHERE ${parts.join(" AND ")}
+							), counted AS MATERIALIZED (SELECT count(*) AS total FROM hits)
+							SELECT v.id,v.url,v.title,v.us/1000 AS at,v.source,v.hidden,
+								(SELECT total FROM counted) AS total
+							FROM (
+								SELECT id FROM hits ORDER BY us DESC,id DESC LIMIT ${VISITS_PER_PAGE}
+								OFFSET max(0,min(?,((SELECT total FROM counted)-1)/${VISITS_PER_PAGE}*${VISITS_PER_PAGE}))
+							) page JOIN visits v ON v.id=page.id
+							ORDER BY v.us DESC,v.id DESC`)
+							.all(...values, query, filter.offset),
+					)
+					const total = found[0]?.total ?? 0
+					return {
+						total,
+						offset: offsetIn(total),
+						rows: found.map(({ total: _, ...row }) => ({ ...row, hidden: !!row.hidden })),
+					}
 				}
-				const where = parts.join(" AND ")
+				// Hidden visits are few and indexed, so without a range they are counted rather than the rest.
 				const { total } = countOf(
-					db.prepare("SELECT count(*) AS total FROM visits WHERE " + where).get(...values),
+					ranged
+						? db
+								.prepare("SELECT count(*) AS total FROM visits WHERE " + parts.join(" AND "))
+								.get(...values)
+						: (filter.includeHidden ? everyVisit : visibleVisits).get(),
 				)
-				const offset = Math.max(
-					0,
-					Math.min(filter.offset, Math.floor((total - 1) / VISITS_PER_PAGE) * VISITS_PER_PAGE),
-				)
+				const offset = offsetIn(total)
 				const rows = decodeRows(
 					db
-						.prepare(`SELECT id,url,title,us/1000 AS at,source,hidden FROM visits WHERE ${where}
-					ORDER BY us DESC,id DESC LIMIT ? OFFSET ?`)
+						.prepare(`SELECT id,url,title,us/1000 AS at,source,hidden
+							FROM visits INDEXED BY visits_time ${parts.length ? "WHERE " + parts.join(" AND ") : ""}
+							ORDER BY us DESC,id DESC LIMIT ? OFFSET ?`)
 						.all(...values, VISITS_PER_PAGE, offset),
 				)
 				return { total, offset, rows: rows.map((row) => ({ ...row, hidden: !!row.hidden })) }

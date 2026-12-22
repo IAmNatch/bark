@@ -32,6 +32,15 @@ describe("listOf", () => {
 		expect(numbers.readable("[1,3]")).toBe("Whole")
 	})
 
+	it("reads the text it is given, not the one checked before it, and gives each reader its own list", () => {
+		const numbers = listOf(decodeNumber)
+		expect(numbers.readable("[1,2]")).toBe("Whole")
+		expect(numbers.read("[3]")).toEqual([3])
+		expect(numbers.readable("[1,2]")).toBe("Whole")
+		numbers.read("[1,2]").push(9)
+		expect(numbers.read("[1,2]")).toEqual([1, 2])
+	})
+
 	it("reads a missing file, or one that is no list, as no entries", () => {
 		const numbers = listOf(decodeNumber)
 		expect(numbers.read(undefined)).toEqual([])
