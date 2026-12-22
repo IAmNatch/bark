@@ -7,12 +7,19 @@ use std::{
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    COLOR_WINDOW, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    COLOR_WINDOW, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
+    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromRect, MonitorFromWindow,
+};
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows_sys::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn,
+};
 thread_local! {static PRESS: RefCell<Option<crate::Press>> = const { RefCell::new(None) };}
 /// Hooks the mouse messages of the main window's thread, which is Rune's and CEF's: Chromium's windows
 /// for its pages are made on it, inside each page's container.
@@ -105,6 +112,29 @@ pub fn place(parent: usize, child: usize, x: i32, y: i32, w: i32, h: i32) {
         );
     }
 }
+pub fn client_width(id: usize) -> i32 {
+    let mut rect = NO_RECT;
+    // SAFETY: a query on a live window of this thread's.
+    unsafe {
+        GetClientRect(id as _, &mut rect);
+    }
+    rect.right
+}
+/// Cuts the corner `[width, height, cut width, cut height]` out of the top right of a view of that size, or
+/// makes it whole: what is under it shows there, and takes the presses.
+pub fn cut(id: usize, shape: Option<[i32; 4]>) {
+    // SAFETY: the regions are made here, and Windows owns the one the window is given.
+    unsafe {
+        let region = shape.map_or(std::ptr::null_mut(), |[w, h, cut_w, cut_h]| {
+            let region = CreateRectRgn(0, 0, w, h);
+            let corner = CreateRectRgn(w - cut_w, 0, w, cut_h);
+            CombineRgn(region, region, corner, RGN_DIFF);
+            DeleteObject(corner);
+            region
+        });
+        SetWindowRgn(id as _, region, 1);
+    }
+}
 pub fn adopt(parent: usize, handle: RawWindowHandle) -> usize {
     let RawWindowHandle::Win32(win) = handle else {
         panic!("expected HWND")
@@ -139,6 +169,45 @@ pub fn reparent(child: usize, parent: usize) {
     // SAFETY: both HWNDs belong to Rune's UI thread. The container is already WS_CHILD.
     unsafe {
         SetParent(child as _, parent as _);
+    }
+}
+
+/// How far in from a title bar's ends, and how far down it, it must be in sight to be dragged by.
+const GRIP: (i32, i32) = (64, 16);
+/// The work area (left, top, width and height, in pixels) of the display the title bar of a window at
+/// `x`, `y` is in reach on, and whether it is on one: otherwise the area is the main display's. Asked
+/// before there is a window, so it says for itself that it counts in each display's own pixels.
+pub fn room(x: i32, y: i32, width: i32) -> Option<([i32; 4], bool)> {
+    let grip = RECT {
+        left: x + GRIP.0,
+        top: y,
+        right: (x + width - GRIP.0).max(x + GRIP.0 + 1),
+        bottom: y + GRIP.1,
+    };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        rcMonitor: NO_RECT,
+        rcWork: NO_RECT,
+        dwFlags: 0,
+    };
+    // SAFETY: plain queries on this thread, whose DPI awareness is put back as it was.
+    unsafe {
+        let before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let on = MonitorFromRect(&grip, MONITOR_DEFAULTTONULL);
+        let display = if on.is_null() {
+            MonitorFromRect(&grip, MONITOR_DEFAULTTOPRIMARY)
+        } else {
+            on
+        };
+        let known = GetMonitorInfoW(display, &mut info) != 0;
+        SetThreadDpiAwarenessContext(before);
+        let area = info.rcWork;
+        known.then(|| {
+            (
+                [area.left, area.top, area.right - area.left, area.bottom - area.top],
+                !on.is_null(),
+            )
+        })
     }
 }
 

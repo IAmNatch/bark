@@ -63,7 +63,8 @@ profile; a tab that is closed, archived, moved away or put in a split leaves the
 are not picked: ⌘-click one to open it.
 
 Shortcuts: ⌘S slides the sidebar away, ⌘D pins or unpins the tab, ⇧⌘C copies its URL (⌥⇧⌘C as a
-Markdown link) and says so in a toast at the page's foot, ⇧⌘2 copies a screenshot of it, ⌘1 to ⌘8 go to the
+Markdown link; Copy Clean URL, in the palette and the File menu, leaves out `utm_source`, `fbclid` and other
+parameters that only track who follows it) and says so in a toast at the page's foot, ⇧⌘2 copies a screenshot of it, ⌘1 to ⌘8 go to the
 tab at that place (⌘9 to the last), counting other profiles’ Favorites while they are [shared](profiles.md),
 and ⌃1 to ⌃9 to the profile at that place. As in Arc and Chrome, ⇧⌘R reloads without the cache, ⌘+, ⌘- and ⌘0 zoom, ⌥⌘U views the page’s source and ⌘P prints. ⌘/ (or Help ▸ Keyboard Shortcuts) lists them all, searchable.
 
@@ -174,4 +175,6 @@ Quitting, relaunching or updating brings the window back as it was: every tab, F
 Today, in its place, with its groups, splits and folders, and the tab on screen shown again. Each tab
 comes back asleep and wakes where it was, with up to 50 pages of Back and Forward either side (their
 addresses and titles, not form or scroll state). The tabs ⇧⌘T can bring back are kept too, in
-`closed-tabs.json`. The Private profile does not come back: nothing of it was kept (see [Profiles](profiles.md)).
+`closed-tabs.json`. On Windows the window opens where it was too, at its size and maximized if it was
+(`window.json`, which [the host](../apps/ui/native/rune/src/place.rs) keeps); if that display is gone, it opens
+in the middle of the main one. The Private profile does not come back: nothing of it was kept (see [Profiles](profiles.md)).

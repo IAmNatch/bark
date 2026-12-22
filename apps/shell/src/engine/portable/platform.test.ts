@@ -19,7 +19,7 @@ import {
 } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import { join } from "node:path"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import type { Browser } from "../../browser.ts"
 import { makeUiUpdates } from "../../ui-updates.ts"
 import { webAddress } from "../../web-address.ts"
@@ -121,7 +121,7 @@ describe("Browser on the portable host", () => {
 					memory.emit({ _tag: "Shortcut", id: main.id, key: "⌃⌥⌘N" })
 					const little = windows().find((cmd) => cmd.role === "little")!
 					expect([...little.shortcuts].sort()).toEqual(
-						["⌘O", "⇧⌘O", "⌘W", "⌘R", "⇧⌘C", "⌘[", "⌘]", "⌘+", "⌘-", "⌘0"].sort(),
+						["⌘O", "⇧⌘O", "⌘W", "⌘R", "⌘.", "⇧⌘C", "⌘[", "⌘]", "⌘+", "⌘-", "⌘0"].sort(),
 					)
 					const target = memory.commands.findLast((cmd) => cmd.op === "create")!.id
 					expect(target).not.toBe(page.id)
@@ -1617,6 +1617,28 @@ describe("What a portable host cannot do", () => {
 			}),
 		))
 
+	it("stops a load under way with ⌘., and offers it only then", () =>
+		withBrowser((browser, memory) =>
+			Effect.gen(function* () {
+				const id = browser.openTab("https://slow.example/", true, "Today")
+				const page = browser.contentsOf(id)!
+				yield* Effect.yieldNow
+				const stops = () => memory.commands.filter((each) => each.op === "stop")
+				memory.emit({ _tag: "Start", id: page.id })
+				yield* Effect.yieldNow
+				expect(actionAvailable("StopLoading", browser.state())).toBe(true)
+				browser.runUserAction("StopLoading", "Menu")
+				expect(stops()).toEqual([{ op: "stop", id: page.id }])
+				memory.emit({ _tag: "Failed", id: page.id, message: "Stopped", code: -3 })
+				while (browser.state().tabs.some((tab) => tab.loading)) yield* Effect.sleep(1)
+				// It stays where it was stopped, with no error page over it.
+				expect(browser.state().tabs.find((tab) => tab.id === id)?.problem).toBeNull()
+				expect(actionAvailable("StopLoading", browser.state())).toBe(false)
+				browser.runUserAction("StopLoading", "Menu")
+				expect(stops()).toHaveLength(1)
+			}),
+		))
+
 	it("reloads from the origin when the cache is to be passed over", () =>
 		withBrowser((browser, memory) =>
 			Effect.gen(function* () {
@@ -1835,6 +1857,62 @@ describe("A portable host's downloads", () => {
 				expect(browser.state().downloads).toHaveLength(1)
 				expect(readFileSync(file, "utf8")).toBe(url)
 			}),
+		))
+
+	it("say so when opened after their file is gone, and show the folder from their menu", () => {
+		const opened: Array<string> = []
+		const revealed: Array<string> = []
+		return withBrowser(
+			(browser, memory, _engine, root) =>
+				Effect.gen(function* () {
+					memory.downloads.arrive(
+						memory.downloads.start({ profile: browser.session().profile, url }),
+					)
+					const { id } = yield* newest(browser, (each) => each.state === "Completed")
+					rmSync(join(root, "Downloads", "notes.txt"))
+					browser.run(ShellCommand.cases.OpenDownload.make({ id }))
+					expect(browser.state().toast?.kind).toBe("DownloadMissing")
+					expect(opened).toEqual([])
+					browser.run(ShellCommand.cases.ShowDownloadMenu.make({ id, x: 0, y: 0 }))
+					const menu = browser.state().menu!
+					const show = menu.items.find(
+						(each) => each._tag === "Action" && each.label.startsWith("Show in"),
+					)
+					if (show?._tag !== "Action") throw new Error("The menu has no Show in Finder")
+					browser.run(ShellCommand.cases.ChooseMenuItem.make({ menu: menu.id, item: show.id }))
+					expect(revealed).toEqual([])
+					expect(opened).toEqual([join(root, "Downloads")])
+				}),
+			{
+				desktop: {
+					drawsMenus: true,
+					openPath: (path) => void opened.push(path),
+					reveal: (path) => void revealed.push(path),
+				},
+			},
+		)
+	})
+
+	it("say how long they still take until nothing more of them arrives", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const id = memory.downloads.start({
+						profile: browser.session().profile,
+						url,
+						content: "x".repeat(100),
+					})
+					yield* TestClock.adjust("1 second")
+					for (const _ of [1, 2, 3, 4]) {
+						memory.downloads.arrive(id, 10)
+						yield* TestClock.adjust("1 second")
+					}
+					expect(browser.state().downloads[0]?.secondsLeft).toBe(6)
+					yield* TestClock.adjust("20 seconds")
+					expect(browser.state().downloads[0]?.receivedBytes).toBe(40)
+					expect(browser.state().downloads[0]?.secondsLeft).toBeUndefined()
+				}),
+			{ runtime: memoryBrowser().pipe(Layer.provideMerge(TestClock.layer())) },
 		))
 
 	it("stop and lose their file when cancelled from the bucket", () =>
