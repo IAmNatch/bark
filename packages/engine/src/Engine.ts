@@ -350,6 +350,8 @@ export interface Page {
 	readonly goForward: () => void
 	readonly reload: () => void
 	readonly reloadIgnoringCache: () => void
+	/** Ends the load under way, as `StoppedLoading` then says: what came of the page stays. */
+	readonly stop: () => void
 	/** Ends the page's renderer, stuck or not, and loads the page again in a new one. */
 	readonly forceReload: () => void
 

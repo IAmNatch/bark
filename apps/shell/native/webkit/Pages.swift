@@ -255,6 +255,8 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
   /// How far the load the shell was told of (`Start`) is: it hears the end of every one.
   private enum Load { case none, started, committed }
   private var load = Load.none
+  /// Stop Loading was asked for, and the shell has yet to hear that the load is over.
+  var stopping = false
   private var watchingSound = false
   let view: WKWebView
   // WebKit can release named worlds between evaluations. Keep each one for the tab's lifetime
@@ -408,14 +410,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
       // WebKit is done before it tells the delegate, in the same turn. Asked after that turn, a
       // load nobody ended is one WebKit will say no more of: a page back from its cache as it
       // was left mid-load never finishes, and a load that was stopped is not said to have failed.
-      DispatchQueue.main.async { [weak self] in
-        guard let self, !self.view.isLoading, !self.provisional else { return }
-        if self.load == .committed {
-          self.finished()
-        } else if self.load == .started {
-          self.stopped()
-        }
-      }
+      DispatchQueue.main.async { [weak self] in self?.settle() }
     }
     // WebKit empties the title as the next document commits, before it says that it has: that is
     // not the page being left losing its name.
@@ -702,7 +697,10 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
       // A link with the `download` attribute: its file is kept, whatever it is.
       decisionHandler(.download)
     } else {
-      beforeNavigating(id, action) { [weak self] go in
+      beforeNavigating(id, action) { [weak self] allowed in
+        // WebKit asks about a load even once it was stopped. Let go on, that one never starts and
+        // never ends.
+        let go = allowed && !(mainFrame && self?.stopping == true)
         // What the page loads is blocked as its new site's blocking says, before it asks for any of it;
         // a navigation that does not go on leaves the page's own as they were.
         if go, mainFrame { self?.blockLoads(url.host?.lowercased()) }
@@ -720,9 +718,31 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     engineLine.emit("InPage", id, moved)
     return true
   }
+  /// WebKit is done loading: ends the load it said nothing more of, if there is one.
+  private func settle() {
+    guard !view.isLoading else { return }
+    if stopping && load != .committed {
+      // Stopped before its document was on its way, a load ends with no word from WebKit at all.
+      provisional = false
+      return stopped()
+    }
+    guard !provisional else { return }
+    if load == .committed {
+      finished()
+    } else if load == .started {
+      stopped()
+    }
+  }
+  /// Stop Loading. The shell hears that the load ended whatever WebKit says of it.
+  func stop() {
+    stopping = true
+    view.stopLoading()
+    DispatchQueue.main.async { [weak self] in self?.settle() }
+  }
   /// The shell hears that the load it waits for was stopped, with nothing to show for it.
   private func stopped() {
     load = .none
+    stopping = false
     engineLine.emit(
       "Failed", id,
       ["message": "Stopped", "domain": NSURLErrorDomain, "code": NSURLErrorCancelled])
@@ -732,6 +752,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     // A response can set cookies without an observer callback before the next sync.
     cookieWatches[profile]?.invalidate()
     load = .none
+    stopping = false
     if let title = view.title, !title.isEmpty { engineLine.emit("Title", id, ["title": title]) }
     engineLine.emit("Finish", id)
     resolveIcon()
@@ -770,6 +791,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     // left to say of it is known once WebKit has settled (`loading`).
     if failure.code != NSURLErrorCancelled {
       load = .none
+      stopping = false
       // The domain and code say which failure it is, where the message is only for reading.
       engineLine.emit(
         "Failed", id,
@@ -808,114 +830,6 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
   }
 }
 var pages = [Int: Tab]()
-
-/// Bark's ad and tracker blocking on WebKit's pages (`docs/content-blocking.md`): the shell's content-
-/// blocker lists, compiled once and kept by WebKit between launches under their identifiers, the sites
-/// paused in each profile, and the scripts every frame runs from the start.
-final class Blocking {
-  static let shared = Blocking()
-  private(set) var lists = [WKContentRuleList]()
-  /// The sites paused, by profile.
-  private var paused = [String: Set<String>]()
-  private(set) var scripts = [WKUserScript]()
-  /// The world the hiding script runs in, apart from the page's own scripts.
-  private let world = WKContentWorld.world(name: "Bark blocking")
-  /// Each `blocking` command, so a slower compile of an older one never replaces a newer one's lists.
-  private var generation = 0
-  private let prefix = "bark-blocking-"
-
-  /// Whether the profile paused blocking on `host`, or a site it is under.
-  func isPaused(_ profile: String, _ host: String) -> Bool {
-    guard let sites = paused[profile] else { return false }
-    var at = Substring(host.lowercased())
-    while true {
-      if sites.contains(String(at)) { return true }
-      guard let dot = at.firstIndex(of: ".") else { return false }
-      at = at[at.index(after: dot)...]
-    }
-  }
-
-  private func readPaused(_ cmd: Object) {
-    let byProfile = cmd["paused"] as? [String: [String]] ?? [:]
-    paused = byProfile.mapValues { Set($0.map { $0.lowercased() }) }
-  }
-
-  /// The sites paused changed, and nothing else (`blockingPaused`): no list compiles again.
-  func applyPaused(_ cmd: Object) {
-    readPaused(cmd)
-    for tab in pages.values { tab.blockingChanged() }
-  }
-
-  func apply(_ cmd: Object) {
-    generation += 1
-    let current = generation
-    readPaused(cmd)
-    let page = cmd["pageScript"] as? String ?? ""
-    let isolated = cmd["isolatedScript"] as? String ?? ""
-    scripts =
-      (page.isEmpty
-        ? []
-        : [WKUserScript(source: page, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)])
-      + (isolated.isEmpty
-        ? []
-        : [
-          WKUserScript(source: isolated, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
-        ])
-    // The scripts and the sites paused hold from now, so a page reloaded at once (pausing a site) has
-    // them; the lists follow once they are compiled.
-    for tab in pages.values { tab.blockingChanged() }
-    let wanted = (cmd["lists"] as? [Object] ?? []).compactMap { list -> (String, String)? in
-      guard let id = list["id"] as? String, let path = list["path"] as? String else { return nil }
-      return (id, path)
-    }
-    guard let store = WKContentRuleListStore.default() else { return }
-    var found = [WKContentRuleList?](repeating: nil, count: wanted.count)
-    let group = DispatchGroup()
-    for (index, (id, path)) in wanted.enumerated() {
-      group.enter()
-      store.lookUpContentRuleList(forIdentifier: id) { list, _ in
-        if let list {
-          DispatchQueue.main.async {
-            found[index] = list
-            group.leave()
-          }
-          return
-        }
-        guard let json = try? String(contentsOfFile: path, encoding: .utf8) else {
-          FileHandle.standardError.write(Data("Blocking list \(id) could not be read\n".utf8))
-          group.leave()
-          return
-        }
-        store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) { list, error in
-          if let error {
-            FileHandle.standardError.write(Data("Blocking list \(id) did not compile: \(error)\n".utf8))
-          }
-          DispatchQueue.main.async {
-            found[index] = list
-            group.leave()
-          }
-        }
-      }
-    }
-    group.notify(queue: .main) { [self] in
-      guard current == generation else { return }
-      lists = found.compactMap { $0 }
-      for tab in pages.values { tab.blockingChanged() }
-      // What an older run compiled and this one no longer uses goes, so WebKit keeps one copy; not for
-      // provisional rules (the bundled list's at launch), whose next rules use what an older run compiled.
-      guard cmd["prune"] as? Bool != false else { return }
-      // The provisional rules' lists stay too, for the next launch's provisional rules.
-      let kept = Set(wanted.map(\.0)).union(cmd["keep"] as? [String] ?? [])
-      store.getAvailableContentRuleListIdentifiers { identifiers in
-        // A newer command may want one of them again.
-        guard current == self.generation else { return }
-        for id in identifiers ?? [] where id.hasPrefix(self.prefix) && !kept.contains(id) {
-          store.removeContentRuleList(forIdentifier: id) { _ in }
-        }
-      }
-    }
-  }
-}
 
 /// The process the view's page is drawn in (`_webProcessIdentifier`), or `nil` before it has one.
 func webProcessId(_ view: WKWebView) -> Int? {
@@ -1655,6 +1569,7 @@ private func apply(_ cmd: Object) {
     pages[id] = Tab(
       id, profile, cmd["store"] as? String, cmd["keyScript"] as? String,
       cmd["mediaScript"] as? String, cmd["isolatedScript"] as? String, cmd["extensionTab"] as? Bool == true)
+    Blocking.shared.pageOpened()
     engineLine.emit("Ready", id)
   case "securityKey": tab?.answerKey(serial, cmd["value"] as? String ?? "null")
   case "blocking": Blocking.shared.apply(cmd)
@@ -1694,7 +1609,9 @@ private func apply(_ cmd: Object) {
   case "focus": view?.window?.makeFirstResponder(view)
   case "zoom": view?.pageZoom = cmd.number("value")
   case "reload":
+    tab?.stopping = false
     if cmd["fromOrigin"] as? Bool == true { view?.reloadFromOrigin() } else { view?.reload() }
+  case "stop": tab?.stop()
   case "navigate":
     guard let tab, let raw = cmd["url"] as? String,
       let url = URL(string: raw)
@@ -1702,6 +1619,7 @@ private func apply(_ cmd: Object) {
       engineLine.emit("Failed", id, ["message": "Invalid navigation"])
       return
     }
+    tab.stopping = false
     // A page that slept, or closed and is back: as it was, where WebKit kept that.
     if let kept = cmd["state"] as? String, restorePage(kept, to: url, in: tab.view) { return }
     if tab.loadsItself(url) { return }

@@ -11,7 +11,7 @@ import { barkThemes, controlStyles, extensionStyles, resolveStyle, settingsStyle
 import type { Node } from "./Host.ts"
 import { tag, part, partOf, option, ownerOf } from "./TesseraParts.ts"
 import { backdropPaint } from "./Styles.ts"
-import { settingsFrame, themeColumns, columnsOf, TILES } from "../design/Settings.ts"
+import { NAV_SEARCH, settingsFrame, themeColumns, columnsOf, TILES } from "../design/Settings.ts"
 import { navRow } from "./sheets/Travel.ts"
 import { numberRow } from "./Wire.ts"
 
@@ -426,7 +426,8 @@ export function tesseraSettingsStyle(
 		if (option(n, "appearance") === "account") {
 			const tabBarNode = n.parent?.children.find((child) => tag(child) === "tabBar")
 			const rows = tabBarNode?.children.filter((child) => part(child) === "tab").length ?? 0
-			const above = frame.header + rows * ROW_HEIGHT + Math.max(0, rows - 1) * ROW_GAP + 12
+			const search = frame.compact ? 0 : NAV_SEARCH
+			const above = frame.header + search + rows * ROW_HEIGHT + Math.max(0, rows - 1) * ROW_GAP + 12
 			a["margin-top"] = String(Math.max(0, frame.height - above - 44 - 12))
 			return true
 		}
@@ -774,6 +775,11 @@ export function tesseraSettingsStyle(
 	// 13. TextField & TextArea
 	if (t === "textField") {
 		const parentStyle = n.parent?.tsStyle
+		const inNav = parentStyle === settingsStyles.nav
+		if (inNav && frame.compact) {
+			a.hidden = "1"
+			return true
+		}
 		const inBar =
 			parentStyle === settingsStyles.fieldBar() ||
 			parentStyle === settingsStyles.storeSearch ||
@@ -782,9 +788,12 @@ export function tesseraSettingsStyle(
 				n.parent?.children.some((c) => tag(c) === "icon" || c.attrs.has("data-ext")))
 		Object.assign(
 			a,
-			resolveStyle(settingsStyles.textField({ place: inBar ? "inBar" : "standalone" }), {
-				theme: THEME,
-			}),
+			resolveStyle(
+				settingsStyles.textField({ place: inNav ? "nav" : inBar ? "inBar" : "standalone" }),
+				{
+					theme: THEME,
+				},
+			),
 		)
 		return true
 	}

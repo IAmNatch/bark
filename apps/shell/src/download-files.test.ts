@@ -1,13 +1,16 @@
 import { DownloadId } from "@bark/protocol"
 import { describe, expect, it } from "vitest"
 import {
+	type Arrived,
 	freeName,
 	isRisky,
 	keptDownloads,
 	MAX_DOWNLOADS,
+	paced,
 	restoredDownloads,
 	revealLabel,
 	type SavedDownload,
+	secondsLeft,
 	thumbnailIdOf,
 	withDownload,
 } from "./download-files.ts"
@@ -136,5 +139,37 @@ describe("revealLabel", () => {
 		expect(revealLabel("darwin")).toBe("Show in Finder")
 		expect(revealLabel("win32")).toBe("Show in Folder")
 		expect(revealLabel("linux")).toBe("Show in Folder")
+	})
+})
+
+describe("secondsLeft", () => {
+	/** What is known once `bytes` had arrived at each second, from the first. */
+	const after = (...bytes: ReadonlyArray<number>) =>
+		bytes.reduce<ReadonlyArray<Arrived>>(
+			(seen, each, i) => paced(seen, { at: i * 1000, bytes: each }),
+			[],
+		)
+
+	it("is the rest at the pace it arrives, once two seconds of it are known", () => {
+		expect(secondsLeft(after(0, 100), 1000)).toBeUndefined()
+		expect(secondsLeft(after(0, 100, 200), 1000)).toBe(8)
+	})
+
+	it("goes by the last ten seconds alone", () => {
+		const slowed = after(0, 5000, ...Array.from({ length: 11 }, (_, i) => 5000 + i * 10))
+		expect(secondsLeft(slowed, 6100)).toBe(100)
+	})
+
+	it("says nothing of one that stalled, is whole, or has no known size", () => {
+		expect(secondsLeft(after(100, 100, 100), 1000)).toBeUndefined()
+		expect(secondsLeft(after(0, 500, 1000), 1000)).toBeUndefined()
+		expect(secondsLeft(after(0, 500, 1000), 0)).toBeUndefined()
+		expect(secondsLeft([], 1000)).toBeUndefined()
+	})
+
+	it("keeps few of the updates that arrive many times a second", () => {
+		let seen: ReadonlyArray<Arrived> = []
+		for (let at = 0; at < 20_000; at += 10) seen = paced(seen, { at, bytes: at })
+		expect(seen.length).toBeLessThan(45)
 	})
 })

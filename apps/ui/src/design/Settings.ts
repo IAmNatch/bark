@@ -8,6 +8,10 @@ const sc = barkDesign.scale
 const z = barkDesign.zIndex
 const fr = barkDesign.focusRing
 
+const NAV_SEARCH_GAP = 8
+/** What the search takes of the Settings navigation, its gap to the sections included. */
+export const NAV_SEARCH = 28 + 2 * 4 + NAV_SEARCH_GAP
+
 export const settingsStyles = barkDesign.createStyles({
 	// Settings layout & container styles (attached via `.style(...)` in views)
 	rootSplit: { layout: "row", align: "stretch", gap: t.space[0], width: "full", height: "full" },
@@ -441,6 +445,19 @@ export const settingsStyles = barkDesign.createStyles({
 					focusWithin: { focusRing: fr.focusFlush },
 				},
 				inBar: { grow: true },
+				// The search over the sections, as high as a control in its padding (`NAV_SEARCH`).
+				nav: {
+					align: "center",
+					marginBottom: t.space[NAV_SEARCH_GAP],
+					paddingTop: t.space[4],
+					paddingEnd: t.space[4],
+					paddingBottom: t.space[4],
+					paddingStart: t.space[12],
+					radius: t.radius.action,
+					background: t.color.key,
+					color: t.color.muted,
+					focusWithin: { focusRing: fr.focusFlush },
+				},
 			},
 		},
 		defaultVariants: { place: "standalone" },

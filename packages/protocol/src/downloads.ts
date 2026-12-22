@@ -30,6 +30,8 @@ export const Download = Schema.Struct({
 	totalBytes: Schema.Finite,
 	/** When it started, in milliseconds since the epoch. */
 	startedAt: Schema.Finite,
+	/** How long the rest should take at the pace it arrives, once that is known and while it arrives. */
+	secondsLeft: Schema.optionalKey(Schema.Finite),
 })
 export type Download = typeof Download.Type
 

@@ -29,6 +29,27 @@ struct SurfaceCheck {
     window.covered = false
     precondition(window.canDrawSurface)
     restingLayer()
+    restingWindow()
+  }
+
+  /// The window's layer lets its size go at rest, and has it back in the drawable of the next frame.
+  @MainActor static func restingWindow() {
+    guard let device = MTLCreateSystemDefaultDevice() else { return }
+    WindowRest.restAfter = 0.2
+    let layer = CAMetalLayer()
+    layer.device = device
+    let full = CGSize(width: 640, height: 400)
+    layer.drawableSize = full
+    WindowRest.drew(layer)
+    precondition(layer.drawableSize == full, "a window that just drew keeps its size")
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+    precondition(layer.drawableSize == CGSize(width: 1, height: 1), "a window at rest lets it go")
+    precondition(layer.nextDrawable()?.texture.width == 640 && layer.drawableSize == full)
+    // A window resized while it rested draws at its new size.
+    WindowRest.drew(layer)
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+    layer.drawableSize = CGSize(width: 320, height: 200)
+    precondition(layer.nextDrawable()?.texture.width == 320)
   }
 
   /// A surface with nothing to show gives its window-sized drawables back, and gets their size again

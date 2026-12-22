@@ -33,6 +33,7 @@
 //!   it takes what the others leave, up to the width of its own words.
 //! - `pressScale`, `focusRing` (`width offset colour`), `flexWrap`, `selectable`, `pop`.
 use super::contract::{motion as m, rows as forms};
+use std::cell::RefCell;
 use super::{Item, Tree, paint, rows};
 use rune::{
     Color, Curve, Easing, El, Link, LinkPaint, LoopSpec, ScrollFade, Sequence, Shadow, Span,
@@ -45,6 +46,44 @@ fn numbers<const N: usize>(value: &str) -> Option<[f32; N]> {
     all.iter()
         .all(Option::is_some)
         .then(|| all.map(Option::unwrap_or_default))
+}
+
+/// How much of a part's opacity a breath may change from one frame to the next, on average: too little to
+/// see it step.
+const BREATH_STEP: f32 = 0.02;
+
+/// `breathe`: from `low` to whole and back over `seconds`, easing at each end. It is stepped, at the pace
+/// that keeps each step to `BREATH_STEP`, for every frame draws the whole window, and a download's
+/// arrow breathes for as long as the download takes.
+fn breathe(low: f32, seconds: f32, delay: f32) -> rune::Cycle {
+    const STEPS: usize = 32;
+    type Stops = &'static [(f32, f32)];
+    thread_local! {
+        /// The curve for each `low`, of which the styles name a handful: a cycle keeps its stops for good.
+        static CURVES: RefCell<Vec<(f32, Stops)>> = const { RefCell::new(Vec::new()) };
+    }
+    let stops = CURVES.with_borrow_mut(|curves| {
+        if let Some((_, stops)) = curves.iter().find(|(of, _)| *of == low) {
+            return *stops;
+        }
+        let stops: Vec<(f32, f32)> = (0..=STEPS)
+            .map(|step| {
+                let at = step as f32 / STEPS as f32;
+                let rise = if at < 0.5 { at * 2. } else { (1. - at) * 2. };
+                (at, low + (1. - low) * Easing::EASE_IN_OUT.eval(rise))
+            })
+            .collect();
+        let stops: Stops = Box::leak(stops.into_boxed_slice());
+        curves.push((low, stops));
+        stops
+    });
+    rune::Cycle {
+        period: seconds,
+        phase: delay / seconds,
+        stops,
+        still: 1.,
+        fps: ((1. - low) / (seconds / 2.) / BREATH_STEP).clamp(10., 30.),
+    }
 }
 
 /// One layer of a `box-shadow`: `x y blur spread colour`, then `inset` for an inner one.
@@ -141,7 +180,9 @@ impl Item {
     pub(super) fn dressed(&self, tree: &Tree, mut el: El, reduced: bool) -> El {
         let attr = |key: &str| self.attrs.get(key).map(String::as_str);
         let number = |key: &str| attr(key).and_then(|v| v.parse::<f32>().ok());
-        if let Some(layers) = attr("shadows") {
+        // `orb`: a layer of AppKit's plays it over its place (`orb.rs`); where none does, its shadows do.
+        let played = tree.plays_orbs && attr("orb").is_some();
+        if let Some(layers) = attr("shadows").filter(|_| !played) {
             // CSS paints the first layer of the list on top, Rune the last one added.
             for (i, layer) in layers.rsplit(';').filter_map(|layer| shadow(tree, layer)).enumerate() {
                 el = match self.halo(&layer) {
@@ -318,10 +359,10 @@ impl Item {
                     .animated_changes();
             }
         }
-        if !reduced && let Some([low, seconds]) = attr("breathe").and_then(numbers) {
+        if !reduced && !played && let Some([low, seconds]) = attr("breathe").and_then(numbers) {
             // `breatheDelay`: seconds before it starts, so parts that breathe alike take turns.
-            let delay = number("breatheDelay").map_or(0., f64::from);
-            el = el.looping(LoopSpec::opacity(f64::from(seconds), delay, low, 1.));
+            let delay = number("breatheDelay").unwrap_or(0.);
+            el = el.cycle(breathe(low, seconds, delay));
         }
         // `bob`: the part slides down that share of its height and back on Arc's heart's arrow's
         // curve (`BOB`), a quarter second after it is drawn and while the pointer is on its card.
@@ -402,6 +443,26 @@ mod tests {
         let mut tree = Tree::default();
         tree.palette.insert("tile".into(), "#5c2c1412".into());
         tree
+    }
+
+    #[test]
+    fn a_breath_eases_between_its_ends_and_steps_too_little_to_see() {
+        // The agent's orb where no layer plays it, the update card's stars and a download's arrow.
+        for (low, seconds) in [(0.72, 2.4), (0.55, 1.6), (0.35, 1.6)] {
+            let breath = breathe(low, seconds, 0.);
+            let at = |t: f32| breath.sample(f64::from(t));
+            assert!((at(0.) - low).abs() < 1e-3 && (at(seconds / 2.) - 1.).abs() < 1e-3);
+            assert!(breath.fps <= 30., "{} a second", breath.fps);
+            let frame = 1. / breath.fps;
+            let widest = (0..(seconds * breath.fps) as usize)
+                .map(|n| (at((n + 1) as f32 * frame) - at(n as f32 * frame)).abs())
+                .fold(0., f32::max);
+            assert!(widest < 0.06, "a step of {widest}");
+        }
+        assert!(breathe(0.72, 2.4, 0.).fps < 12.);
+        // One that starts later is as far behind.
+        let (first, later) = (breathe(0.55, 1.6, 0.), breathe(0.55, 1.6, 0.4));
+        assert!((first.sample(0.3) - later.sample(0.7)).abs() < 1e-3);
     }
 
     #[test]

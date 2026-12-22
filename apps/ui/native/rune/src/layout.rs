@@ -62,6 +62,15 @@ impl Tree {
                 panels.push(panel);
             }
         }
+        #[cfg(target_os = "macos")]
+        if self.plays_orbs && attr("orb").is_some() {
+            let size = number("width").unwrap_or_default();
+            let mut orbs = self.orbs.borrow_mut();
+            match orbs.iter_mut().find(|orb| orb.id == id) {
+                Some(orb) => orb.size = size,
+                None => orbs.push(super::orb::Orb::new(id, size)),
+            }
+        }
         let ink = |k: &str| attr(k).map(|name| self.glyph_ink(name));
         let color = |k: &str| attr(k).and_then(|value| self.tint(value));
         // The grain over the theme, where this part draws it.
@@ -1251,6 +1260,14 @@ pub(crate) fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
             .and_then(|s| hex(s))
         {
             cx.focus_ring(2., -2., color)
+        }
+        // Windows' caption buttons, over whichever bar is under them (`themePaint` in `Styles.ts`). A window
+        // without them (`App::titlebar`) takes neither.
+        if let Some(height) = tree.palette.get("caption-height").and_then(|v| v.parse().ok()) {
+            cx.titlebar_height(height)
+        }
+        if let Some(ink) = tree.palette_color("caption-ink") {
+            cx.caption_color(ink)
         }
         let tiles = if tree.palette.get("grain").is_some_and(|v| v != "0") {
             cx.layout_with("0", |[_, _, w, h]| {

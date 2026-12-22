@@ -250,6 +250,24 @@ public func presentGlass(
   CATransaction.commit()
 }
 
+/// An agent's orb, after each frame that drew the window (`orb.rs`): its ball and what it is cut to, each
+/// as x, y, width and height. An empty ball when it has gone.
+@_cdecl("bark_orb")
+public func presentOrb(
+  _ key: UInt64, _ ball: UnsafePointer<Float>, _ cut: UnsafePointer<Float>, _ alpha: Float, _ size: Float,
+  _ accent: UInt32, _ light: Bool
+) {
+  func rect(_ from: UnsafePointer<Float>) -> CGRect {
+    CGRect(x: CGFloat(from[0]), y: CGFloat(from[1]), width: CGFloat(from[2]), height: CGFloat(from[3]))
+  }
+  CATransaction.begin()
+  CATransaction.setDisableActions(true)
+  orbStage.show(
+    key, box: rect(ball), cut: rect(cut), alpha: CGFloat(alpha), size: CGFloat(size), accent: accent, light: light)
+  CATransaction.commit()
+}
+
+private let orbStage = OrbStage(frame: .zero)
 private let sidebarClock = SidebarClock()
 private var pointerRelay: PointerRelay?
 private var captureDriver: RuneCapture?
@@ -274,6 +292,8 @@ public func attach(
   let parent = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
   content.frame = parent.bounds
   content.autoresizingMask = [.width, .height]
+  orbStage.frame = parent.bounds
+  parent.addSubview(orbStage)
   parent.addSubview(content)
   toast.surface = content
   parent.addSubview(shadow)
@@ -290,6 +310,7 @@ public func attach(
     toast.updateDisplayOptions()
     linkPreview.updateDisplayOptions()
     surfaces.values.forEach { $0.updateMotion() }
+    orbStage.updateMotion()
     let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     writeLine("motion \(reduced ? "reduce" : "full")")
   }
@@ -298,6 +319,15 @@ public func attach(
     forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
   ) { _ in publishDisplayOptions() }
   return RuneRenderer()
+}
+
+/// The window drew a frame (`on_frame_drawn` in `main.rs`), on the main thread.
+@_cdecl("bark_window_drew")
+public func windowDrew() {
+  guard let root = content.superview?.layer else { return }
+  // Rune's layer is the view's, or fills it from inside.
+  let layers = [root] + (root.sublayers ?? [])
+  if let metal = layers.lazy.compactMap({ $0 as? CAMetalLayer }).first { WindowRest.drew(metal) }
 }
 
 private final class UiCaptureBox {

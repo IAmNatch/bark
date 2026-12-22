@@ -254,8 +254,8 @@ export const makeImportRuns = Effect.fn("Browser.makeImportRuns")(function* ({
 
 	/**
 	 * Brings over what the user chose from Arc, in this order: a profile for each chosen space that has
-	 * none (`spaceHomes`), in its name, emoji and Arc theme; the cookies, into each profile a space goes
-	 * to, so the tabs open signed in; the extensions, from the Web Store, into each of them; then Arc's
+	 * none (`spaceHomes`), in its name, emoji and Arc theme; the cookies of each space's Arc profile, into
+	 * the profile it goes to, so the tabs open signed in; the extensions, from the Web Store, into each of them; then Arc's
 	 * Favorites by Arc profile, and each space's pinned tabs as Pinned and Today tabs as Today of its own
 	 * profile, in the background, skipping what each already has; last, Arc's
 	 * Archive into each profile's (`archiveHomes`). Each part that fails is a problem the sheet lists;
@@ -280,8 +280,8 @@ export const makeImportRuns = Effect.fn("Browser.makeImportRuns")(function* ({
 		const homeOf = (spaceId: string): Profile => homes.get(spaceId) ?? made.get(spaceId) ?? target
 		const withCookies = selection.cookies && library.cookies !== null
 		const extensionsChosen = library.extensions.filter(({ id }) => selection.extensionIds.includes(id))
-		// Arc's sign-ins and extensions still come from Default. Sharing Favorites must not
-		// add the profiles created for Favorites-only spaces to those destinations.
+		// Arc's extensions come from Default, and its sign-ins from each space's own Arc profile. Sharing
+		// Favorites must not add the profiles created for Favorites-only spaces to those destinations.
 		const withTabs = chosen.filter((space) => space.pinned.length > 0 || space.today.length > 0)
 		const usesTarget =
 			withTabs.length === 0 ||
@@ -349,12 +349,21 @@ export const makeImportRuns = Effect.fn("Browser.makeImportRuns")(function* ({
 			let cookies = 0
 			if (withCookies) {
 				progress("Cookies")
-				cookies = yield* arc.importCookies(homesNow.map((owner) => owner.session.setCookie)).pipe(
-					Effect.catchTag("ArcImportProblem", ({ message }) => {
-						problems.push(message)
-						return Effect.succeed(0)
-					}),
-				)
+				const brought = yield* arc
+					.importCookies([
+						...(usesTarget ? [{ space: null, setCookie: target.session.setCookie }] : []),
+						...withTabs.map((space) => ({
+							space,
+							setCookie: homeOf(space.id).session.setCookie,
+						})),
+					])
+					.pipe(
+						Effect.catchTag("ArcImportProblem", ({ message }) =>
+							Effect.succeed({ cookies: 0, problems: [message] }),
+						),
+					)
+				cookies = brought.cookies
+				problems.push(...brought.problems)
 				finished += 1
 			}
 			const installed = new Set<string>()
