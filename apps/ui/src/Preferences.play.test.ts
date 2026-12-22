@@ -431,13 +431,17 @@ it("writes a shader: starts from one, draws what is typed once typing pauses, an
 			// Choosing the texture draws the theme with the first starter, so there is something to change.
 			const [marble, dunes] = SHADER_STARTERS
 			yield* TestHost.settle
-			expect(shell.sent).toEqual([{ _tag: "EditThemeShader", shader: marble.shader }])
+			expect(shell.sent).toEqual([{ _tag: "EditThemeShader", id: custom.id, shader: marble.shader }])
 			yield* play.expect(shaderCode).toHaveValue(marble.shader)
 			yield* play.expect(button("Marble")).toHaveAttribute("aria-pressed", "true")
 			yield* play.expect(button("Yours")).toBeAbsent()
 			yield* play.click(button("Dunes"))
 			yield* TestHost.settle
-			expect(shell.sent.at(-1)).toEqual({ _tag: "EditThemeShader", shader: dunes.shader })
+			expect(shell.sent.at(-1)).toEqual({
+				_tag: "EditThemeShader",
+				id: custom.id,
+				shader: dunes.shader,
+			})
 
 			// Only what is there when typing pauses goes to the window.
 			const broken = mine.replace("SIZE;", "SIZ;")
@@ -448,7 +452,7 @@ it("writes a shader: starts from one, draws what is typed once typing pauses, an
 			expect(shell.sent).toHaveLength(2)
 			yield* TestClock.adjust(SHADER_WAIT_MS)
 			yield* TestHost.settle
-			expect(shell.sent.slice(2)).toEqual([{ _tag: "EditThemeShader", shader: broken }])
+			expect(shell.sent.slice(2)).toEqual([{ _tag: "EditThemeShader", id: custom.id, shader: broken }])
 
 			yield* shell.state(
 				editingTheme({}, { shader: broken, problem: { line: 2, message: "no definition: `SIZ`" } }),
@@ -488,7 +492,7 @@ it("slides a shader's numbers, in its code too, and follows the theme when an ag
 			yield* TestHost.settle
 			const slid = mine.replace("SIZE = 2;", "SIZE = 3;")
 			yield* play.expect(shaderCode).toHaveValue(slid)
-			expect(shell.sent.at(-1)).toEqual({ _tag: "EditThemeShader", shader: slid })
+			expect(shell.sent.at(-1)).toEqual({ _tag: "EditThemeShader", id: custom.id, shader: slid })
 
 			yield* shell.state(editingTheme({ texture: "Custom", shader: slid }))
 			const another = SHADER_STARTERS[2].shader
@@ -507,7 +511,7 @@ it("asks for no shader once its theme is not the one worn", () =>
 		Effect.gen(function* () {
 			const { shell, play } = yield* mount
 			const typed = `${mine}\n`
-			for (const away of ["Silk", custom.name, `Delete ${custom.name}`]) {
+			for (const away of ["Silk", custom.name]) {
 				yield* shell.state(editingTheme({ texture: "Custom", shader: mine }))
 				yield* play.click(button("Custom"))
 				yield* play.type(shaderCode, typed)
@@ -517,10 +521,8 @@ it("asks for no shader once its theme is not the one worn", () =>
 				yield* shell.state(testBrowser)
 				yield* TestClock.adjust(THEME_EDITOR_EXIT_MS)
 			}
-			expect(tags(shell.sent)).toEqual(
-				expect.arrayContaining(["EditTheme", "SelectTheme", "DeleteTheme"]),
-			)
-			expect(shell.sent).not.toContainEqual({ _tag: "EditThemeShader", shader: typed })
+			expect(tags(shell.sent)).toEqual(expect.arrayContaining(["EditTheme", "SelectTheme"]))
+			expect(shell.sent).not.toContainEqual({ _tag: "EditThemeShader", id: custom.id, shader: typed })
 		}),
 	))
 

@@ -14,6 +14,7 @@
  * drawing what it last showed, with `leaving` on its layer, then tells the shell (`FinishedOverlayExit`).
  */
 import {
+	DEFAULT_THEME_ID,
 	type Backdrop,
 	BrowserState,
 	hasOverlay,
@@ -138,21 +139,23 @@ export const SHADER_WAIT_MS = 200
 
 /**
  * Asks the shell to draw the theme with a shader after `wait`, unless another is asked for first. None asks
- * for nothing: the theme it was written for is no longer the one worn.
+ * for nothing: the theme shows something else now. `id` is the theme the shader was written on.
  */
 class DrawShader extends Command.Service<DrawShader>()("theme/DrawShader", {
-	args: { shader: Schema.NullOr(ThemeShader), wait: Schema.Int },
+	args: { id: ThemeId, shader: Schema.NullOr(ThemeShader), wait: Schema.Int },
 	success: Component.Noop,
 	mode: "switch",
 }) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
 			const bridge = yield* ShellBridge
-			return ({ shader, wait }) =>
+			return ({ id, shader, wait }) =>
 				shader === null
 					? Effect.succeed(Component.noop)
 					: Effect.sleep(wait).pipe(
-							Effect.andThen(bridge.send(ShellCommand.cases.EditThemeShader.make({ shader }))),
+							Effect.andThen(
+								bridge.send(ShellCommand.cases.EditThemeShader.make({ id, shader })),
+							),
 							Effect.as(Component.noop),
 						)
 		}),
@@ -167,7 +170,9 @@ const shaderOf = (browser: BrowserState | null) => {
 	return textureOf(backdrop) === "Custom" ? (backdrop.shader ?? null) : null
 }
 
-const drawNoShader = DrawShader.make({ shader: null, wait: 0 })
+/** Draws the theme the window shows with `shader`; `wait` is for typing to pause. */
+const drawShader = ({ browser }: ThemeEditorModel, shader: string | null, wait = 0) =>
+	DrawShader.make({ id: browser?.themeId ?? DEFAULT_THEME_ID, shader, wait })
 
 /** What the panel shows: the starters and what the user wrote, the shader and its sliders. */
 const shaderPanel = (browser: BrowserState, shader: string, written: string | null) => {
@@ -322,10 +327,10 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 				// The theme's own, which it keeps while it shows another texture, or one to start from.
 				const shader = backdrop.shader ?? SHADER_STARTERS[0].shader
 				return $.model.shader === null
-					? $.evolve({ shader }).run(DrawShader.make({ shader, wait: 0 }))
+					? $.evolve({ shader }).run(drawShader($.model, shader))
 					: $.evolve({ shader: null })
 			}
-			const closed = $.evolve({ shader: null }).run(drawNoShader)
+			const closed = $.evolve({ shader: null }).run(drawShader($.model, null))
 			return textureOf(backdrop) === texture
 				? closed
 				: closed.run(editBackdrop($.model, (each) => withTexture(each, texture)))
@@ -336,13 +341,13 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 			return $.evolve({
 				shader,
 				written: last === null || isStarter(last) ? $.model.written : last,
-			}).run(DrawShader.make({ shader, wait: 0 }))
+			}).run(drawShader($.model, shader))
 		},
 		ChangedShader: ($, { value }) => {
 			const shader = value.slice(0, MAX_SHADER_LENGTH)
 			return $.model.shader === null || shader === $.model.shader
 				? $.model
-				: $.evolve({ shader, written: shader }).run(DrawShader.make({ shader, wait: SHADER_WAIT_MS }))
+				: $.evolve({ shader, written: shader }).run(drawShader($.model, shader, SHADER_WAIT_MS))
 		},
 		SlidShader: ($, { name, value }) => {
 			if ($.model.shader === null) return $.model
@@ -350,7 +355,7 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 			// A longer number may be one the shader has no room for.
 			return shader === $.model.shader || shader.length > MAX_SHADER_LENGTH
 				? $.model
-				: $.evolve({ shader, written: shader }).run(DrawShader.make({ shader, wait: 0 }))
+				: $.evolve({ shader, written: shader }).run(drawShader($.model, shader))
 		},
 		ChangedIntensity: ($, { value }) => {
 			const from = $.model.intensity ?? shownTheme($.model.browser).backdrop.intensity
@@ -378,10 +383,9 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 				: $.evolve({ page: clampPage($.model.browser, $.model.page + 1) }),
 		ClickedTheme: ($, { id }) =>
 			$.evolve({ shader: null })
-				.run(drawNoShader)
+				.run(drawShader($.model, null))
 				.run(send(ShellCommand.cases.SelectTheme.make({ id }))),
-		ClickedDeleteTheme: ($, { id }) =>
-			$.run(drawNoShader).run(send(ShellCommand.cases.DeleteTheme.make({ id }))),
+		ClickedDeleteTheme: ($, { id }) => $.run(send(ShellCommand.cases.DeleteTheme.make({ id }))),
 		ClickedImportArcThemes: ($) => $.run(runAction("ImportArcThemes")),
 	},
 	subscriptions: ({ model }) => [

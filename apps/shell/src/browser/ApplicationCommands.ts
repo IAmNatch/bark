@@ -94,8 +94,9 @@ export class ApplicationCommands extends Context.Service<ApplicationCommands>()(
 			 * Draws the active theme with a shader the native side lets in, and tells the theme editor what it
 			 * said. Another theme may be worn by the time it is; then the shader was not written for that one.
 			 */
-			const editShader = (shader: string) => {
-				const written = activeTheme(themeStore.current()).id
+			const editShader = (written: ThemeId, shader: string) => {
+				// Worn again, a preset has nothing to do with the copy last made of it.
+				if (activeTheme(themeStore.current()).id === copied?.from) copied = null
 				const isWorn = () => {
 					const { id } = activeTheme(themeStore.current())
 					return id === written || (copied?.from === written && copied.to === id)
@@ -233,7 +234,7 @@ export class ApplicationCommands extends Context.Service<ApplicationCommands>()(
 				SelectTheme: ({ id }) => themeStore.change(selectTheme(themeStore.current(), id)),
 				EditTheme: ({ backdrop }) =>
 					editTheme((saved, newId) => editActiveTheme(saved, backdrop, newId)),
-				EditThemeShader: ({ shader }) => void runFork(editShader(shader)),
+				EditThemeShader: ({ id, shader }) => void runFork(editShader(id, shader)),
 				SetThemeMode: ({ mode }) =>
 					editTheme((saved, newId) => setActiveThemeMode(saved, appearance(), mode, newId)),
 				DeleteTheme: ({ id }) => {

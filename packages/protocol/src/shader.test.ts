@@ -26,6 +26,7 @@ describe("shaderSliders", () => {
 	it("reads a line only where the native side does", () => {
 		const names = (line: string) => shaderSliders(line).map((slider) => slider.name)
 		expect(names("const\tA = 2.; // .5..3")).toEqual(["A"])
+		expect(names("const A = 2.; // 0..3 wide\r\n")).toEqual(["A"])
 		for (const line of ["const A = 2.; // 1...5", "const A = 2.; // 0..5.", "constA = 2.; // 0..3"])
 			expect(names(line)).toEqual([])
 	})

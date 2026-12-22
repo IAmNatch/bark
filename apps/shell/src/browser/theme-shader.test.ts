@@ -1,4 +1,11 @@
-import { DEFAULT_THEME_ID, PRESET_THEMES, type ShaderProblem, ShellCommand, textureOf } from "@bark/protocol"
+import {
+	DEFAULT_THEME_ID,
+	PRESET_THEMES,
+	type ShaderProblem,
+	ShellCommand,
+	type ThemeId,
+	textureOf,
+} from "@bark/protocol"
 import { Deferred, Effect, Option } from "effect"
 import { expect, it } from "vitest"
 import type { Browser } from "../browser.ts"
@@ -6,7 +13,9 @@ import { withBrowser } from "../engine/portable/test-browser.ts"
 import { DesktopFailed } from "@bark/engine/desktop"
 
 const shader = (n: number) => `fn shade(p: vec2f, t: f32, aspect: f32) -> vec2f { return p * ${n}.; }`
-const write = (n: number) => ShellCommand.cases.EditThemeShader.make({ shader: shader(n) })
+const write = (n: number, id = DEFAULT_THEME_ID) =>
+	ShellCommand.cases.EditThemeShader.make({ id, shader: shader(n) })
+const wear = (id: ThemeId) => ShellCommand.cases.SelectTheme.make({ id })
 const made = (browser: Browser["Service"]) =>
 	browser.state().themes.filter((theme) => theme.origin === "Custom")
 const shaderOf = (theme: ReturnType<typeof made>[number] | undefined) =>
@@ -52,8 +61,14 @@ it("draws a preset's copy with the shaders written for it, one after the other",
 			expect(made(browser).map(shaderOf)).toEqual([shader(2)])
 			expect(browser.state().themeId).toBe(made(browser)[0]!.id)
 			// The preset again: another copy, and the first stays.
-			browser.run(ShellCommand.cases.SelectTheme.make({ id: DEFAULT_THEME_ID }))
+			browser.run(wear(DEFAULT_THEME_ID))
 			browser.run(write(3))
+			yield* answer()
+			expect(made(browser).map(shaderOf)).toEqual([shader(2), shader(3)])
+			// Written on the preset once more, it is not for a copy that is then chosen.
+			browser.run(wear(DEFAULT_THEME_ID))
+			browser.run(write(4))
+			browser.run(wear(made(browser)[1]!.id))
 			yield* answer()
 			expect(made(browser).map(shaderOf)).toEqual([shader(2), shader(3)])
 		}),
@@ -64,11 +79,13 @@ it("draws no other theme with a shader, however late the check comes back", () =
 		Effect.gen(function* () {
 			browser.run(write(1))
 			browser.run(write(2))
-			browser.run(ShellCommand.cases.SelectTheme.make({ id: PRESET_THEMES[1]!.id }))
+			const other = PRESET_THEMES[1]!.id
+			browser.run(wear(other))
 			yield* answer()
 			expect(made(browser)).toEqual([])
-			// The second was not for this theme either, and nothing asks about it.
-			browser.run(write(3))
+			// The second was not for this theme either, nor one still on its way: nothing asks about them.
+			browser.run(write(2))
+			browser.run(write(3, other))
 			yield* answer()
 			expect(made(browser).map(shaderOf)).toEqual([shader(3)])
 			expect(made(browser)[0]!.name).toBe(`${PRESET_THEMES[1]!.name} Custom`)

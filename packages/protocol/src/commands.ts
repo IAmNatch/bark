@@ -282,9 +282,10 @@ export const ShellCommand = Schema.TaggedUnion({
 	EditTheme: { backdrop: Backdrop },
 	/**
 	 * Draws the active theme with `shader`, as `EditTheme` changes it, once the native side has let it in.
-	 * What it said of it comes back in `Overlay.ThemeEditor`, and one it refuses changes nothing.
+	 * What it said of it comes back in `Overlay.ThemeEditor`, and one it refuses changes nothing. `id` is the
+	 * theme it was written on: when another is worn by then, nothing changes either.
 	 */
-	EditThemeShader: { shader: ThemeShader },
+	EditThemeShader: { id: ThemeId, shader: ThemeShader },
 	/** Taps the trackpad, as the theme editor's dials do at each step they turn past. */
 	PlayHaptic: { pattern: HapticPattern },
 	/** Makes the active theme always light, always dark, or follow the system (`Auto`). */

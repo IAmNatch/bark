@@ -168,7 +168,7 @@ mod tests {
         for deep in [
             format!("return vec2f(t{}, p.y);", "+t".repeat(390)),
             format!("return vec2f(f32({}i32(t)), p.y);", "~".repeat(390)),
-            format!("let a = t > 1.; if a {{}} {} return p;", "else if a{} ".repeat(480)),
+            format!("let a = t > 1.; if a {{}} {} return p;", "else if a{}".repeat(530)),
         ] {
             let source = shade(deep);
             let custom = look(json!({"texture": "custom", "shader": source}));

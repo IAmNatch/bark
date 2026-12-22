@@ -42,7 +42,7 @@ const NUMBER = String.raw`-?(?:\d+\.?\d*|\.\d+)`
 const END = String.raw`-?(?:\d+(?:\.\d+)?|\.\d+)`
 /** `const SCALE = 2.4; // 0.5..6`: a number and the range it may take, on a line of its own. */
 const SLIDER = new RegExp(
-	String.raw`^(\s*const\s+([A-Za-z]\w*)\s*(?::\s*f32\s*)?=\s*)(${NUMBER})(\s*;\s*//\s*(${END})\.\.(${END})(?:\s.*)?)$`,
+	String.raw`^(\s*const\s+([A-Za-z]\w*)\s*(?::\s*f32\s*)?=\s*)(${NUMBER})(\s*;\s*//\s*(${END})\.\.(${END})(?:\s[^\n]*)?)$`,
 )
 
 const labelOf = (name: string) => {

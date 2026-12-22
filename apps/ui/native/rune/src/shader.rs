@@ -798,7 +798,7 @@ fn shade(p: vec2f, t: f32, aspect: f32) -> vec2f {
             assert_eq!(refused(&shade(&body)).line.unwrap_or(2), 2);
         }
         // As deep as statements and types go within the length: naga follows them.
-        let _ = built(&shade(&format!("let a = t > 1.; if a {{}} {} return p;", "else if a{} ".repeat(480))));
+        let _ = built(&shade(&format!("let a = t > 1.; if a {{}} {} return p;", "else if a{}".repeat(530))));
         let types: String = (1..230).map(|n| format!("alias a{n}=array<a{},1>;", n - 1)).collect();
         let _ = built(&format!("alias a0=f32;{types}{}", shade("var a: a229; let b = a; return p;")));
         let calls: String = (1..180).map(|n| format!("fn g{n}()->f32{{return g{}();}}", n - 1)).collect();

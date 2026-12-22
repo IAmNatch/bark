@@ -31,11 +31,17 @@ const sharedTheme = (theme: Theme): Theme => ({
 
 /** A synced theme in the texture and shader this device has for it, which its item does not say. */
 export const withLocalTexture = (synced: Theme, local: Theme | undefined): Theme => {
-	const own = local && versionsOf(local.look)[0]
-	if (own === undefined || versionsOf(synced.look).some((each) => each.texture !== undefined)) return synced
-	const { texture, shader } = own
-	const kept = { ...(texture !== undefined && { texture }), ...(shader !== undefined && { shader }) }
-	return { ...synced, look: mapLook(synced.look, (backdrop) => ({ ...backdrop, ...kept })) }
+	const own = local ? versionsOf(local.look) : []
+	if (versionsOf(synced.look).some((each) => each.texture !== undefined)) return synced
+	const look = mapLook(synced.look, (backdrop) => {
+		const { texture, shader } = own.find((each) => each.scheme === backdrop.scheme) ?? own[0] ?? {}
+		return {
+			...backdrop,
+			...(texture !== undefined && { texture }),
+			...(shader !== undefined && { shader }),
+		}
+	})
+	return { ...synced, look }
 }
 
 export interface Model {
