@@ -17,9 +17,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
-use windows_sys::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn,
-};
+use windows_sys::Win32::Foundation::POINT;
+use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 thread_local! {static PRESS: RefCell<Option<crate::Press>> = const { RefCell::new(None) };}
 /// Hooks the mouse messages of the main window's thread, which is Rune's and CEF's: Chromium's windows
 /// for its pages are made on it, inside each page's container.
@@ -112,27 +113,105 @@ pub fn place(parent: usize, child: usize, x: i32, y: i32, w: i32, h: i32) {
         );
     }
 }
-pub fn client_width(id: usize) -> i32 {
-    let mut rect = NO_RECT;
-    // SAFETY: a query on a live window of this thread's.
-    unsafe {
-        GetClientRect(id as _, &mut rect);
-    }
-    rect.right
+/// The caption buttons' room at the main window's top right, and who hears of the pointer on them.
+type Heard = Rc<dyn Fn(Option<(crate::CaptionButton, bool)>)>;
+thread_local! {
+    static CAPTION: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
+    static ON_CAPTION: RefCell<Option<Heard>> = const { RefCell::new(None) };
 }
-/// Cuts the corner `[width, height, cut width, cut height]` out of the top right of a view of that size, or
-/// makes it whole: what is under it shows there, and takes the presses.
-pub fn cut(id: usize, shape: Option<[i32; 4]>) {
-    // SAFETY: the regions are made here, and Windows owns the one the window is given.
+pub fn caption(room: Option<(i32, i32)>) {
+    CAPTION.set(room)
+}
+pub fn on_caption(heard: Box<dyn Fn(Option<(crate::CaptionButton, bool)>)>) {
+    ON_CAPTION.set(Some(Rc::from(heard)));
+    // SAFETY: the main window is this thread's, and the procedure takes itself off as it goes.
     unsafe {
-        let region = shape.map_or(std::ptr::null_mut(), |[w, h, cut_w, cut_h]| {
-            let region = CreateRectRgn(0, 0, w, h);
-            let corner = CreateRectRgn(w - cut_w, 0, w, cut_h);
-            CombineRgn(region, region, corner, RGN_DIFF);
-            DeleteObject(corner);
-            region
-        });
-        SetWindowRgn(id as _, region, 1);
+        SetWindowSubclass(PARENT.get() as _, Some(captioned), CAPTIONED, 0);
+    }
+}
+const CAPTIONED: usize = 0x424B_4331;
+const OVER_CAPTION: usize = 0x424B_4332;
+/// Whether the point is in the `room` left of and under `corner`, the window's top right.
+fn in_room(point: (i32, i32), corner: (i32, i32), room: (i32, i32)) -> bool {
+    (corner.0 - room.0..corner.0).contains(&point.0)
+        && (corner.1..corner.1 + room.1).contains(&point.1)
+}
+/// The screen point a mouse message carries, each half signed: a display may be left of the main one.
+fn point_of(lparam: LPARAM) -> (i32, i32) {
+    (
+        i32::from(lparam as u16 as i16),
+        i32::from((lparam >> 16) as u16 as i16),
+    )
+}
+/// An overlay's window: over the main window's caption buttons it is not there for the pointer, which goes on
+/// to the window under it, the main one, as Windows passes it on within a thread.
+unsafe extern "system" fn over_caption(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    // SAFETY: queries on live windows of this thread's, and every other message passed on.
+    unsafe {
+        if message == WM_NCHITTEST
+            && let Some(room) = CAPTION.get()
+        {
+            let main = PARENT.get() as HWND;
+            let mut client = NO_RECT;
+            GetClientRect(main, &mut client);
+            let mut corner = POINT {
+                x: client.right,
+                y: 0,
+            };
+            ClientToScreen(main, &mut corner);
+            if GetAncestor(window, GA_ROOT) == main
+                && in_room(point_of(lparam), (corner.x, corner.y), room)
+            {
+                return HTTRANSPARENT as LRESULT;
+            }
+        }
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(window, Some(over_caption), OVER_CAPTION);
+        }
+        DefSubclassProc(window, message, wparam, lparam)
+    }
+}
+/// The main window: says which caption button the pointer is on as Windows tells it, and changes nothing.
+unsafe extern "system" fn captioned(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    let button = match wparam as u32 {
+        HTMINBUTTON => Some(crate::CaptionButton::Minimize),
+        HTMAXBUTTON => Some(crate::CaptionButton::Maximize),
+        HTCLOSE => Some(crate::CaptionButton::Close),
+        _ => None,
+    };
+    let now = match message {
+        WM_NCMOUSEMOVE => Some(button.map(|button| (button, false))),
+        WM_NCLBUTTONDOWN => Some(button.map(|button| (button, true))),
+        WM_NCMOUSELEAVE | WM_MOUSELEAVE | WM_CAPTURECHANGED => Some(None),
+        _ => None,
+    };
+    if let Some(now) = now {
+        // Not borrowed while it runs.
+        let heard = ON_CAPTION.with_borrow(Option::clone);
+        if let Some(heard) = heard {
+            heard(now)
+        }
+    }
+    // SAFETY: passes every message on.
+    unsafe {
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(window, Some(captioned), CAPTIONED);
+        }
+        DefSubclassProc(window, message, wparam, lparam)
     }
 }
 pub fn adopt(parent: usize, handle: RawWindowHandle) -> usize {
@@ -146,6 +225,7 @@ pub fn adopt(parent: usize, handle: RawWindowHandle) -> usize {
         SetWindowLongW(child, GWL_STYLE, ((style & !WS_POPUP) | WS_CHILD) as i32);
         SetParent(child, parent as _);
         ShowWindow(child, SW_SHOWNOACTIVATE);
+        SetWindowSubclass(child, Some(over_caption), OVER_CAPTION, 0);
     }
     child as usize
 }
@@ -442,5 +522,25 @@ pub fn popup_close(window: usize) {
         if IsWindow(window as _) != 0 {
             DestroyWindow(window as _);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{in_room, point_of};
+
+    #[test]
+    fn the_caption_room_is_the_window_s_top_right_and_no_more() {
+        let room = |x, y| in_room((x, y), (1440, 100), (138, 42));
+        assert!(room(1439, 100) && room(1302, 141));
+        assert!(!room(1440, 100) && !room(1301, 120));
+        assert!(!room(1400, 99) && !room(1400, 142));
+    }
+
+    #[test]
+    fn a_point_on_a_display_left_of_the_main_one_is_negative() {
+        let at = |x: i16, y: i16| ((i32::from(y) << 16) | i32::from(x as u16)) as isize;
+        assert_eq!(point_of(at(-1200, 30)), (-1200, 30));
+        assert_eq!(point_of(at(40, -600)), (40, -600));
     }
 }

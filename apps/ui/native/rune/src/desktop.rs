@@ -4,7 +4,10 @@ use super::*;
 use rune::{AppHandle, WindowHandle, WindowSpec};
 use serde_json::{Value, json};
 #[cfg(target_os = "windows")]
-use super::place::{Place, Room};
+use super::{
+    captions::{Button, Captions, REACH},
+    place::{Place, Room},
+};
 use std::cell::Cell;
 
 struct Secondary {
@@ -104,6 +107,11 @@ struct Document {
     app: AppHandle<Tree>,
     window: WindowHandle,
     parent: usize,
+    /// Where it is in its window (left, top, width and height), and the caption buttons it was last given.
+    #[cfg(target_os = "windows")]
+    rect: [f32; 4],
+    #[cfg(target_os = "windows")]
+    captions: Option<Captions>,
 }
 
 thread_local! {
@@ -189,11 +197,52 @@ pub(super) fn keep_place() {
     })
 }
 
+#[cfg(target_os = "windows")]
+thread_local! {
+    /// The main window's caption buttons, while it has them.
+    static CAPTIONS: Cell<Option<Captions>> = const { Cell::new(None) };
+}
+/// Gives each overlay over the main window's caption buttons what it draws of them, when that changed.
+#[cfg(target_os = "windows")]
+fn show_captions() {
+    let Some((width, ..)) = FRAME.get() else { return };
+    let captions = CAPTIONS.get();
+    DOCUMENTS.with_borrow_mut(|docs| {
+        for doc in docs.values_mut() {
+            let now = captions.filter(|each| each.under(doc.rect, width));
+            if doc.captions != now {
+                doc.captions = now;
+                doc.app.update(move |tree, tx| {
+                    tx.instant();
+                    tree.captions = now
+                });
+            }
+        }
+    })
+}
+/// The pointer came on to one of them, or left.
+#[cfg(target_os = "windows")]
+fn point_at_caption(pointed: Option<(bark_desktop::CaptionButton, bool)>) {
+    let Some(captions) = CAPTIONS.get() else { return };
+    let pointed = pointed.map(|(button, pressed)| {
+        let button = match button {
+            bark_desktop::CaptionButton::Minimize => Button::Minimize,
+            bark_desktop::CaptionButton::Maximize => Button::Maximize,
+            bark_desktop::CaptionButton::Close => Button::Close,
+        };
+        (button, pressed)
+    });
+    CAPTIONS.set(Some(Captions { pointed, ..captions }));
+    show_captions()
+}
+
 pub(super) fn attach(window: &WindowHandle, app: AppHandle<Tree>) {
     window
         .with_raw_handle(|h| bark_desktop::attach(h.as_raw()))
         .expect("Rune window");
     PRIMARY.replace(Some(window.clone()));
+    #[cfg(target_os = "windows")]
+    bark_desktop::on_caption(point_at_caption);
     SHELL.with(|s| {
         s.get_or_init(|| app.clone());
     });
@@ -212,23 +261,34 @@ fn size(id: i32, width: f32, height: f32) {
         json!({"_tag":"Size","id":id,"width":width,"height":height})
     );
 }
-/// How far down the caption buttons are pressed at most: where the page starts under a bar. On the bar over
-/// the page they are drawn taller, under it (`captionOf` in `Styles.ts`).
-#[cfg(target_os = "windows")]
-const CAPTION_REACH: f64 = 42.;
 pub(super) fn frame(rt: &rune::Runtime<Tree>) {
     let (w, h) = rt.viewport;
     #[cfg(target_os = "windows")]
-    bark_desktop::caption(
-        rt.state
+    let captions = {
+        let height = rt
+            .state
             .palette
             .get("caption-height")
-            .and_then(|height| height.parse::<f64>().ok())
-            .map(|height| {
-                let width = 3. * f64::from(rune::Titlebar::CAPTION_BUTTON_WIDTH);
-                (width, height.min(CAPTION_REACH))
+            .and_then(|height| height.parse::<f32>().ok());
+        let scale = rt.env.scale;
+        let pixels = |points: f32| (points * scale).round() as i32;
+        bark_desktop::caption(height.map(|height| {
+            (
+                3 * pixels(rune::Titlebar::CAPTION_BUTTON_WIDTH),
+                pixels(height.min(REACH)),
+            )
+        }));
+        height.map(|height| Captions {
+            height,
+            maximized: PRIMARY.with_borrow(|window| {
+                window
+                    .as_ref()
+                    .and_then(WindowHandle::placement)
+                    .is_some_and(|at| at.maximized)
             }),
-    );
+            pointed: CAPTIONS.get().and_then(|each| each.pointed),
+        })
+    };
     if MOTION.replace(Some(rt.system_reduced_motion())) != Some(rt.system_reduced_motion()) {
         println!(
             "motion {}",
@@ -240,7 +300,12 @@ pub(super) fn frame(rt: &rune::Runtime<Tree>) {
         );
     }
     let now = (w, h, rt.env.scale, rt.env.system_dark);
-    if FRAME.replace(Some(now)) == Some(now) {
+    let known = FRAME.replace(Some(now)) == Some(now);
+    #[cfg(target_os = "windows")]
+    if CAPTIONS.replace(captions) != captions || !known {
+        show_captions()
+    }
+    if known {
         return;
     }
     // Each size it takes, so one minimized or full screen as Bark quits reopens as it was before.
@@ -263,10 +328,21 @@ fn document(id: i32) -> Document {
     let mut spec = AppSpec::new("Bark", (1., 1.), Tree::default, |tree, cx| {
         // Child surfaces are opaque even without a compositing window manager.
         let root = view(tree, cx);
-        match (tree.tint("sheet"), tree.tint("sheet-end")) {
+        let root = match (tree.tint("sheet"), tree.tint("sheet-end")) {
             (Some(start), Some(end)) => root.gradient(start, end),
             _ => root,
+        };
+        #[cfg(target_os = "windows")]
+        if let Some(captions) = &tree.captions {
+            let ink = tree
+                .intro
+                .as_ref()
+                .and_then(crate::intro::Scene::caption_ink)
+                .or_else(|| tree.palette_color("ink-text"))
+                .unwrap_or(rune::Color::WHITE);
+            return root.child(captions.view(ink, cx.env().scale));
         }
+        root
     });
     spec.families = FAMILIES;
     spec.on_key = Some(unhandled_key);
@@ -332,6 +408,10 @@ fn document(id: i32) -> Document {
         app: handle,
         window: rune::open_window(spec),
         parent,
+        #[cfg(target_os = "windows")]
+        rect: [0.; 4],
+        #[cfg(target_os = "windows")]
+        captions: None,
     }
 }
 
@@ -398,7 +478,19 @@ pub(super) fn command(line: &std::ffi::CStr, tx: &mut rune::Tx) {
                 bark_desktop::remove(id.into(), doc.parent);
             }
         }),
-        "bounds" | "visible" => bark_desktop::change(id.into(), &cmd),
+        "bounds" | "visible" => {
+            #[cfg(target_os = "windows")]
+            if cmd["op"] == "bounds" {
+                DOCUMENTS.with_borrow_mut(|docs| {
+                    if let Some(doc) = docs.get_mut(&id) {
+                        doc.rect = ["x", "y", "width", "height"]
+                            .map(|key| cmd["rect"][key].as_f64().unwrap_or_default() as f32);
+                    }
+                });
+                show_captions()
+            }
+            bark_desktop::change(id.into(), &cmd)
+        }
         "control" if cmd["action"] == "hitTest" => bark_desktop::change(id.into(), &cmd),
         "control" => DOCUMENTS.with_borrow(|docs| {
             if let Some(doc) = docs.get(&id) {
