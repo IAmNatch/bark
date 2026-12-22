@@ -548,12 +548,13 @@ pub(crate) fn collect_frames(node: &Value, out: &mut Vec<Value>) {
 /// other's, and puts that back last. The page is then drawn moved down by as much as it is scrolled, with
 /// nothing above, until it reloads.
 /// Captures the page's viewport as a base64-encoded PNG for in-process window compositing
-/// (`Handoff.swift` when Screen Recording permission is unavailable).
+/// (`Handoff.swift` when Screen Recording permission is unavailable). It lives for one restart, which waits
+/// for it: encoded for speed, not size.
 pub(crate) fn capture_png(id: i64, then: Box<dyn FnOnce(Option<String>)>) {
     devtools(
         id,
         "Page.captureScreenshot",
-        json!({ "format": "png" }),
+        json!({ "format": "png", "optimizeForSpeed": true }),
         Box::new(move |_, result| {
             let png = result
                 .ok()

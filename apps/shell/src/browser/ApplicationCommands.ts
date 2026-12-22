@@ -30,9 +30,9 @@ export class ApplicationCommands extends Context.Service<ApplicationCommands>()(
 			const { makeDefaultBrowser, installCommandLineTool } = integration
 			const profileRegistry = yield* ProfileRegistry
 			const { profiles, current, profileOf, saveProfiles, themeStore, lifecycle } = profileRegistry
-			const { tabs, active, sidebar, floatingSidebar, selectProfile, stepProfile, openTab } =
+			const { tabs, active, shownTabs, sidebar, floatingSidebar, selectProfile, stepProfile, openTab } =
 				yield* TabStore
-			const { askingToLeave, letPagesGoForQuit } = yield* PageLifecycle
+			const { askingToLeave, letPagesGoForQuit, takeSnapshot } = yield* PageLifecycle
 			const { downloads, downloadBucket } = yield* SiteControls
 			const desktop = yield* Desktop
 			const updater = yield* Updater
@@ -114,7 +114,16 @@ export class ApplicationCommands extends Context.Service<ApplicationCommands>()(
 					if (!prefs().sidebarVisible) sidebar.toggle()
 					updater.check()
 				},
-				RestartToUpdate: () => afterAskingAboutDownloads(updater.restart),
+				RestartToUpdate: () =>
+					// The pages on screen as they are now, which the new Bark shows while it loads them again.
+					afterAskingAboutDownloads(() =>
+						updater.restart(
+							Effect.forEach(shownTabs(), takeSnapshot, {
+								concurrency: "unbounded",
+								discard: true,
+							}),
+						),
+					),
 				ShowShortcuts: () => overlays.toggle(Overlay.cases.Shortcuts.make({})),
 				SendFeedback: () =>
 					overlays.toggle(Overlay.cases.Feedback.make({ sending: false, failed: false })),
