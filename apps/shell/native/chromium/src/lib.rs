@@ -16,7 +16,7 @@
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{DirectCommand, install, parse_direct, run_direct};
+pub use macos::{DirectCommand, hold_back, install, parse_direct, preflight, release_after, run_direct};
 #[cfg(target_os = "macos")]
 use macos::*;
 #[cfg(not(target_os = "macos"))]

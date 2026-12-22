@@ -51,23 +51,38 @@ names its zip (`scripts/pack-rune.sh` writes it, with `apps/shell/scripts/update
 - its `CFBundleShortVersionString` is the version the feed promised.
 - the zip came over HTTPS (or, with a local feed, from this machine).
 
-After signature and version checks, a build that supports `--update-preflight` starts its shell once
-and exits before opening a profile or window. This moves the first launch cost before the update card
-appears. A build without that capability skips this step. Releases now advertise
-`BarkUpdatePreflight` version 2. Installers that only recognize version 1 skip preflight and
-use their regular installer, which already opens the app through macOS.
+After signature and version checks, a build that supports `--update-preflight` starts its shell once,
+which has the native executable load Chromium's framework and run each helper app, and exits before opening
+a profile or window. macOS checks an app's code the first time it runs, which takes seconds, so this moves
+that cost before the update card appears. An update that waits runs its preflight again every four hours. A
+build without that capability skips this step. Releases advertise `BarkUpdatePreflight` version 2.
+Installers that only recognize version 1 skip preflight and use their regular installer, which already
+opens the app through macOS.
 
-On restart, the window helper can swap a prepared app on the same volume in one atomic exchange after
-Bark and its other helpers exit. It asks macOS to open a fresh instance of the installed app through
-Bark's normal launcher. If the shell is missing or macOS declines the launch, the helper restores
-and reopens the previous version. The regular installer handles other updates, including install on
+**Restart to Update** aims to take less than half a second, most of it with nothing to see: the window holds
+still, and is the new Bark's. What happens meanwhile:
+
+1. A stand-in, the old app's executable with `--hold`, has waited since the update was ready. It swaps the
+   prepared app with the running one in one atomic exchange, and asks macOS to open the new Bark in the
+   background. This needs both on one volume, and a new app that waits for the profile (`BarkUpdateOverlap`
+   in its `Info.plist`).
+2. The old window keeps its last frame, which the stand-in shows over it. The old Bark saves and quits, and
+   the stand-in keeps the keyboard with Bark. Under the cover it takes a picture of each page on screen,
+   which the new Bark shows while it loads them again.
+3. The new Bark starts its shell and its window while the old one quits, and waits for the profile's lock
+   (15 seconds at most). It draws its sidebar before it starts Chromium.
+4. The stand-in fades as soon as the new window has drawn. The selected tab can finish loading while you
+   use the sidebar. The new window takes the focus only if Bark still had it.
+
+A restart that takes longer than half a second shows **Updating Bark…** over the window. With Reduce Motion
+on, the message stays still and the stand-in goes without a fade.
+
+If a question calls the quit off (a download, "Leave site?"), the stand-in ends the new Bark, puts the apps
+back and goes. If macOS declines the launch, it puts the previous version back and opens that.
+
+The regular installer, a script that waits for Bark to exit, handles other updates, including install on
 quit. It stages a copy if the download is on another volume and puts the old app back if the second
-rename fails.
-
-**Restart to Update** shows **Updating Bark…** before capturing the window. The indicator keeps spinning
-in place as the message changes to **Opening Bark…** when the installer launches the app. Rune releases
-the window for input as soon as it draws the first shell frame. The selected tab can finish loading while you use the sidebar.
-With Reduce Motion on, the message stays still and clears immediately when the window is ready.
+rename fails. A restart that it cannot install opens the Bark that is there.
 
 Only a packaged Bark updates, and only from where it can replace itself: run from the disk image (or where
 macOS runs a downloaded app it has not moved), it says to move Bark to Applications, and in a folder it

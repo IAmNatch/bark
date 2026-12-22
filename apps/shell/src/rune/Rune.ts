@@ -547,7 +547,9 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			}),
 		)
 		yield* Effect.addFinalizer(() => Effect.sync(chrome.quit))
-		return yield* mainLoop.pipe(
+		// After an update's restart the old Bark may still have the profile: the window opens meanwhile.
+		return yield* profile.ready.pipe(
+			Effect.flatMap((ours) => (ours ? mainLoop : Effect.void)),
 			Effect.map((): Outcome => ({ _tag: "Quit" })),
 			Effect.raceFirst(
 				exit.pipe(
@@ -615,8 +617,7 @@ export const runRune = (layer: Layer.Layer<RunePlatform | RuneEngines>, checks?:
 					Effect.provide(
 						Layer.mergeAll(
 							RuneSupervisor.layer,
-							ProfileLock.layer(smoke),
-							RuneHandoff.layer,
+							ProfileLock.layer(smoke).pipe(Layer.provideMerge(RuneHandoff.layer)),
 							checks ?? Layer.empty,
 						).pipe(Layer.provideMerge(CrashReports.layer(smoke))),
 					),

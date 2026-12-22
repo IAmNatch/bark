@@ -1,6 +1,15 @@
-import { describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it } from "vitest"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { INSTALL_SCRIPT, supportsPreflight } from "./Updater.ts"
@@ -87,54 +96,127 @@ const quitting = () =>
 
 // Exercise the real app swap in the macOS CI job.
 describe.runIf(process.platform === "darwin")("the update's installer", () => {
-	it("asks macOS for a fresh Bark on fast restart and rolls back a refused launch", () => {
+	describe("the stand-in that installs", () => {
 		const root = mkdtempSync(join(tmpdir(), "Bark restart-"))
-		try {
-			const mac = join(import.meta.dirname, "../../native/macos")
-			const check = join(root, "restart")
+		afterAll(() => rmSync(root, { recursive: true, force: true }))
+		const mac = join(import.meta.dirname, "../../native/macos")
+		/** Compiles one of the native checks, which only the tests build. */
+		const compiled = (check: string) => {
+			const binary = join(root, check)
 			execFileSync("swiftc", [
 				"-parse-as-library",
 				"-module-name",
 				"BarkHost",
-				...["Host", "Headless", "Handoff", "tests/RestartCheck"].map((file) =>
+				...["Host", "Headless", "Handoff", "tests/" + check].map((file) =>
 					join(mac, file + ".swift"),
 				),
 				"-o",
-				check,
+				binary,
 			])
+			return binary
+		}
+
+		/** An app, its update and a restart's folder, laid out as Bark's caches are. */
+		const staged = (name: string) => {
+			const folder = join(root, name)
+			const app = join(folder, "Bark.app")
+			const update = join(folder, "Updates", "Bark-2.0.0", "Bark.app")
+			const dir = join(folder, "Handoff")
+			const resources = join(update, "Contents", "Resources", "app")
+			mkdirSync(app, { recursive: true })
+			mkdirSync(dir)
+			mkdirSync(resources, { recursive: true })
+			writeFileSync(join(dir, "held"), "1")
+			writeFileSync(join(app, "version"), "old")
+			writeFileSync(join(resources, "bark-shell"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+			writeFileSync(join(update, "version"), "new")
+			return { folder, app, update, dir }
+		}
+		const version = (app: string) => readFileSync(join(app, "version"), "utf8")
+		const launches = (folder: string) => readFileSync(join(folder, "launches"), "utf8")
+
+		it("opens the new Bark before the old one quits, and always leaves one running", () => {
+			const check = compiled("RestartCheck")
 			const opener = join(root, "open")
+			// In place of /usr/bin/open: says what it was asked, and refuses an app that has a `refuse` file.
 			writeFileSync(
 				opener,
-				'#!/bin/sh\nprintf "%s\\n" "$@" "$(cat "$2/version")" >> "$2/../launches"\n[ ! -f "$2/refuse" ]\n',
+				[
+					"#!/bin/sh",
+					'for app in "$@"; do :; done',
+					'printf "%s\\n" "$* $(cat "$app/version")" >> "$app/../launches"',
+					'[ ! -f "$app/refuse" ]',
+				].join("\n"),
 				{ mode: 0o755 },
 			)
-			for (const refuse of [false, true]) {
-				const folder = join(root, refuse ? "failure" : "success")
-				const app = join(folder, "Bark.app")
-				const update = join(folder, "Updates", "Bark.app")
-				const dir = join(folder, "Handoff")
-				mkdirSync(app, { recursive: true })
-				mkdirSync(dir)
-				writeFileSync(join(dir, "held"), "1")
-				writeFileSync(join(app, "version"), "old")
-				const resources = join(update, "Contents", "Resources", "app")
-				mkdirSync(resources, { recursive: true })
-				writeFileSync(join(resources, "bark-shell"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
-				writeFileSync(join(update, "version"), "new")
-				if (refuse) writeFileSync(join(update, "refuse"), "")
-				execFileSync(check, [app, update, dir, opener])
-				expect(readFileSync(join(folder, "launches"), "utf8")).toBe(
-					`-n\n${app}\nnew\n` + (refuse ? `-n\n${app}\nold\n` : ""),
-				)
-				expect(readFileSync(join(app, "version"), "utf8")).toBe(refuse ? "old" : "new")
-				expect(existsSync(join(dir, "held"))).toBe(!refuse)
-				expect(existsSync(join(dir, "opening"))).toBe(!refuse)
-				expect(existsSync(update)).toBe(refuse)
-			}
+			const real = realpathSync(root)
+
+			// The quit goes ahead: the new app is open while the old Bark (half a second) still quits.
+			const taken = staged("taken")
+			const started = performance.now()
+			execFileSync(check, [taken.app, taken.update, taken.dir, opener, String(quitting()), "go"])
+			expect(performance.now() - started).toBeGreaterThan(300)
+			expect(launches(taken.folder)).toBe(`-n -g ${join(real, "taken", "Bark.app")} new\n`)
+			expect(version(taken.app)).toBe("new")
+			expect(existsSync(join(taken.dir, "opening"))).toBe(true)
+			expect(existsSync(taken.update)).toBe(false)
+
+			// macOS refuses the new app: the old one is put back, and opened.
+			const refused = staged("refused")
+			writeFileSync(join(refused.update, "refuse"), "")
+			execFileSync(check, [refused.app, refused.update, refused.dir, opener, String(quitting()), "go"])
+			const back = join(real, "refused", "Bark.app")
+			expect(launches(refused.folder)).toBe(`-n -g ${back} new\n-n ${back} old\n`)
+			expect(version(refused.app)).toBe("old")
+			expect(version(refused.update)).toBe("new")
+			expect(existsSync(refused.dir)).toBe(false)
+
+			// The quit is called off, and this process, the old Bark, stays: all is as it was, to try again.
+			const off = staged("off")
+			execFileSync(check, [off.app, off.update, off.dir, opener, String(process.pid), "cancel"])
+			expect(version(off.app)).toBe("old")
+			expect(version(off.update)).toBe("new")
+			expect(existsSync(off.dir)).toBe(false)
+		}, 60_000)
+
+		// winit closes every window as the app quits, the update's own among them, which crashed the old Bark
+		// in the middle of the restart. A window released twice is a message to a zombie.
+		it("quits with the update's status on the window", () => {
+			const check = compiled("ProgressCheck")
+			const ran = spawnSync(check, [staged("status").dir], {
+				encoding: "utf8",
+				env: { ...process.env, BARK_HEADLESS: "1", NSZombieEnabled: "YES" },
+			})
+			expect(ran.stderr).not.toContain("deallocated instance")
+			expect(ran.stdout.trim()).toBe("closed")
+			expect(ran.status).toBe(0)
+		}, 60_000)
+	})
+
+	it("opens Bark again when a restart cannot install", reopenOptions, () => {
+		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
+		const { app, dir, pid } = appWithStandIn(root)
+		const reopened = reopen(app)
+		try {
+			const update = join(root, "Updates", "1", "Bark.app")
+			mkdirSync(update, { recursive: true })
+			writeFileSync(join(root, "open"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$1/opened"\n', {
+				mode: 0o755,
+			})
+			const ran = spawnSync(
+				"/bin/sh",
+				["-c", INSTALL_SCRIPT, "bark-update", String(quitting()), update, app, "1", dir, String(pid)],
+				{ env: { ...process.env, PATH: `${root}:/usr/bin:/bin` } },
+			)
+			expect(ran.status).toBe(1)
+			expect(readFileSync(join(app, "opened"), "utf8")).toBe(app + "\n")
+			expect(readFileSync(join(app, "version"), "utf8")).toBe("old")
+			expect(goneSoon(pid)).toBe(true)
 		} finally {
+			reopened.stdin.end()
 			rmSync(root, { recursive: true, force: true })
 		}
-	}, 30_000)
+	})
 
 	it("restarts from the verified bundle in place while an unrelated child is still running", () => {
 		const root = mkdtempSync(join(tmpdir(), "bark-update-"))

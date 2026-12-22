@@ -90,6 +90,7 @@ unsafe extern "C" {
     fn bark_command(json: *const c_char);
     fn bark_ask_now(json: *const c_char) -> i32;
     fn bark_handoff_drawn();
+    fn bark_start_behind();
     fn bark_hold(dir: *const c_char) -> i32;
     fn bark_listen_links();
     fn bark_headless();
@@ -132,6 +133,13 @@ fn main() {
     #[cfg(feature = "chromium")]
     if let Some(code) = bark_chromium::child() {
         std::process::exit(code);
+    }
+    // `--update-preflight`: a downloaded update's first run, from the shell's own (`macos/main.ts`).
+    if std::env::args().nth(1).as_deref() == Some("--update-preflight") {
+        #[cfg(all(feature = "chromium", target_os = "macos"))]
+        std::process::exit(bark_chromium::preflight());
+        #[cfg(not(all(feature = "chromium", target_os = "macos")))]
+        std::process::exit(0);
     }
     // A smoke run's Bark, started again as its own app (`OwnApp.swift`): this process only waits for it.
     #[cfg(target_os = "macos")]
@@ -198,6 +206,12 @@ fn main() {
         // SAFETY: on the main thread before AppKit starts; never returns.
         unsafe { bark_launch() };
     }
+    // An update's new Bark starts beside the old one, and stays behind it until it takes over.
+    // SAFETY: on the main thread, before AppKit starts.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        bark_start_behind()
+    };
     // Rune ends the process without unwinding (`fast_exit`): Chromium closes its pages and shuts down
     // last, when it was started.
     #[cfg(feature = "chromium")]
@@ -427,6 +441,9 @@ fn main() {
             handing_off = false;
             // SAFETY: this hook runs on the main thread with the window still alive.
             unsafe { bark_handoff_drawn() };
+            // A frame or two later, so that this one is on screen before Chromium keeps the thread.
+            #[cfg(feature = "chromium")]
+            bark_chromium::release_after(30);
         }
         rate::window();
         #[cfg(target_os = "macos")]
@@ -489,7 +506,12 @@ fn main() {
             })
             .unwrap();
         #[cfg(all(feature = "chromium", target_os = "macos"))]
-        bark_chromium::install();
+        {
+            bark_chromium::install();
+            if std::env::var_os("BARK_HANDOFF").is_some() {
+                bark_chromium::hold_back();
+            }
+        }
         #[cfg(not(target_os = "macos"))]
         desktop::attach(window, handle.clone());
         let handle = handle.clone();
