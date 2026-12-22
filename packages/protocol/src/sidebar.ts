@@ -35,6 +35,13 @@ export const TOP_BAR_HEIGHT = 34
 export const UNIFIED_BAR_HEIGHT = CONTENT_INSET + TOP_BAR_HEIGHT
 
 /**
+ * How tall Windows' own caption buttons are over a page with no bar on it, and so where the page starts.
+ */
+const CAPTION_HEIGHT = 32
+/** The room they take at the window's right edge: three of 46. */
+export const CAPTION_WIDTH = 138
+
+/**
  * Where navigation and the address are: at the top of the sidebar, as Arc has them, in a bar on top of
  * the page and in its colour, as Dia has them, or in a full-width translucent top bar across the window
  * (Windows and Linux only). Chosen with Switch Address Bar Layout or Settings, and kept.
@@ -55,10 +62,14 @@ export const nextAddressBar = (current: AddressBarPlace, allowUnified: boolean):
 		Match.exhaustive,
 	)
 
-/** Where the page's top edge is in the window: under a top bar, or at the inset with none. */
-export const pageTopOf = (place: AddressBarPlace) =>
+/**
+ * Where the page's top edge is in the window: under a top bar, or at the inset with none. `caption` is
+ * whether Windows draws its caption buttons over the window's top right (`WindowButtons`), which a page with
+ * no bar over it starts under.
+ */
+export const pageTopOf = (place: AddressBarPlace, caption = false) =>
 	Match.value(place).pipe(
-		Match.when("Sidebar", () => CONTENT_INSET),
+		Match.when("Sidebar", () => (caption ? CAPTION_HEIGHT : CONTENT_INSET)),
 		Match.when("TopBar", () => CONTENT_INSET + TOP_BAR_HEIGHT),
 		Match.when("Unified", () => UNIFIED_BAR_HEIGHT),
 		Match.exhaustive,

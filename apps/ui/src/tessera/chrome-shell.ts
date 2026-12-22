@@ -3,7 +3,7 @@
  * bottom bar, floating-sidebar edge triggers, and status/update cards (`App.ts`).
  * Views pass pure domain state; all HTML elements, Rune classes, and ARIA hooks stay here.
  */
-import { ProfileIcon, UpdatedCardRow, WindowButton } from "@bark/protocol"
+import { ProfileIcon, UpdatedCardRow, WindowButton, WindowButtons } from "@bark/protocol"
 import type { View } from "@effect/ui"
 import { UI } from "@mapletechlabs/tessera/ui"
 import { Schema } from "effect"
@@ -87,7 +87,7 @@ export const SidebarTitlebar = UI.extension({
 	content: "elements",
 	props: Schema.Struct({
 		narrow: Schema.Boolean,
-		windowButtons: Schema.Literals(["System", "FullScreen", "Windows", "Hidden"]),
+		windowButtons: WindowButtons,
 		hasNav: Schema.Boolean,
 	}),
 	events: {

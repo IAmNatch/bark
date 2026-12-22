@@ -324,6 +324,10 @@ fn main() {
             traffic_lights: Some((18., 18.)),
             drag_regions: true,
         });
+    // No title bar of the system's: Bark draws to the window's top, and Rune the caption buttons over it as
+    // Windows' own, with its Snap Layouts, resize edges and window menu. `view` says how tall they are.
+    #[cfg(target_os = "windows")]
+    let app = app.titlebar(rune::Titlebar::new(42.));
     // No Dock icon, no menu bar and no activation at launch (`Headless.swift` keeps it so after).
     let app = if headless() { app.accessory() } else { app };
     // A link another app opens while Bark is the default browser, the one that launched it among

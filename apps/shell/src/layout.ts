@@ -19,13 +19,15 @@ import {
 /**
  * Who draws the window's buttons (`BrowserState.windowButtons`). Where the UI draws its own (`drawn`: off
  * macOS) the user can hide them; macOS's traffic lights stay, and the sidebar stands in for them only in
- * full screen, where macOS hides them.
+ * full screen, where macOS hides them. Windows' own (`caption`) go in full screen, as every browser's do there.
  */
 export const windowButtonsOf = (window: {
 	readonly drawn: boolean
+	readonly caption: boolean
 	readonly shown: boolean
 	readonly fullScreen: boolean
 }): WindowButtons => {
+	if (window.caption) return window.fullScreen ? "Hidden" : "Caption"
 	if (window.drawn) return window.shown ? "Windows" : "Hidden"
 	return window.fullScreen ? "FullScreen" : "System"
 }
