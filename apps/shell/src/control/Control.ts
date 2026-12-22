@@ -476,14 +476,20 @@ export const serveControl = Effect.gen(function* () {
 					),
 				),
 			),
-		tab_open: ({ url, background, zone, group }, { client }) =>
+		tab_open: ({ url, background, zone, group, profile }, { client }) =>
 			Effect.gen(function* () {
 				yield* enterBrowser(client.id, "tab_open")
 				yield* outsidePrivate
 				const resolved = yield* allowedUrl(url)
 				if (group !== undefined && !browser.hasAgentGroup(group))
 					return yield* fail("NotAvailable", `No group ${group}`)
-				const tab = browser.openTab("about:blank", background !== true, zone ?? "Today")
+				const owner =
+					profile === undefined
+						? undefined
+						: yield* Effect.fromResult(browser.agentProfile(profile)).pipe(
+								Effect.mapError((why) => fail("NotAvailable", why)),
+							)
+				const tab = browser.openTab("about:blank", background !== true, zone ?? "Today", owner)
 				if (group !== undefined) browser.addToGroup(group, [tab])
 				// A tab that could not be made the agent's is not left behind empty.
 				yield* enter(client.id, "tab_open", tab).pipe(

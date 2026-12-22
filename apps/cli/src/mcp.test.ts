@@ -1,4 +1,4 @@
-import { type BrowserState, GroupId, TabId } from "@bark/protocol"
+import { GroupId, ProfileIcon, ProfileId, TabId, ThemeId } from "@bark/protocol"
 import { Result } from "effect"
 import { describe, expect, it } from "vitest"
 import { parseCaps, shownToAgent, slimState, statusLine } from "./mcp.ts"
@@ -51,7 +51,17 @@ describe("slimState", () => {
 		pin: null,
 		away: false,
 	})
-	const state: Pick<BrowserState, "tabs" | "activeTabId" | "groups" | "agent"> = {
+	const profile = (id: string, name: string, hidden = false) => ({
+		id: ProfileId.make(id),
+		name,
+		themeId: ThemeId.make("bark"),
+		icon: ProfileIcon.cases.Glyph.make({ name: "moon" }),
+		tabs: [],
+		activeTabId: null,
+		private: hidden,
+		pinnedCollapsed: false,
+	})
+	const state: Parameters<typeof slimState>[0] = {
 		tabs: [tab("1", "One"), tab("2", "Two")],
 		activeTabId: TabId.make("2"),
 		groups: [
@@ -71,6 +81,12 @@ describe("slimState", () => {
 				tabs: [TabId.make("9")],
 			},
 		],
+		profiles: [
+			profile("default", "Personal"),
+			profile("p2", "Work"),
+			profile("private-1", "Private", true),
+		],
+		activeProfileId: ProfileId.make("p2"),
 		agent: { enabled: true, clients: 1, driving: [TabId.make("1")] },
 	}
 
@@ -79,6 +95,13 @@ describe("slimState", () => {
 		expect(slim.tabs.map((each) => [each.id, each.group, each.active])).toEqual([
 			["1", "Research", false],
 			["2", null, true],
+		])
+	})
+
+	it("names the profiles a tab can open in, but not the Private one", () => {
+		expect(slimState(state).profiles).toEqual([
+			{ id: "default", name: "Personal", active: false },
+			{ id: "p2", name: "Work", active: true },
 		])
 	})
 

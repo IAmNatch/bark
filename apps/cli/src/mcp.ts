@@ -168,9 +168,12 @@ export const statusLine = (status: PageStatus): string =>
 
 /**
  * The part of the browser's state an agent works from: the active profile's tabs with their group's name,
- * those tabs' groups, and who is connected. Themes, profiles, downloads and the sidebar are left out.
+ * those tabs' groups, the profiles it can open a tab in, and who is connected. Themes, downloads and the
+ * sidebar are left out.
  */
-export const slimState = (state: Pick<BrowserState, "tabs" | "activeTabId" | "groups" | "agent">) => {
+export const slimState = (
+	state: Pick<BrowserState, "tabs" | "activeTabId" | "groups" | "profiles" | "activeProfileId" | "agent">,
+) => {
 	const tabs = new Set(state.tabs.map((tab) => tab.id))
 	const groups = state.groups.filter((group) => group.tabs.some((id) => tabs.has(id)))
 	const groupOf = new Map(groups.flatMap((group) => group.tabs.map((id) => [id, group.name] as const)))
@@ -184,6 +187,9 @@ export const slimState = (state: Pick<BrowserState, "tabs" | "activeTabId" | "gr
 			group: groupOf.get(tab.id) ?? null,
 		})),
 		groups: groups.map(({ id, name, color, tabs: members }) => ({ id, name, color, tabs: members })),
+		profiles: state.profiles
+			.filter((profile) => !profile.private)
+			.map(({ id, name }) => ({ id, name, active: id === state.activeProfileId })),
 		agent: state.agent,
 	}
 }

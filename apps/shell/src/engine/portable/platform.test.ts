@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Deferred, Effect, Exit, Fiber, Layer, Option, Stream, Schema } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Option, Result, Stream, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Desktop } from "@bark/engine/desktop"
 import { type Download as EngineDownload, DownloadEvent, Engine, type Page, PageEvent } from "@bark/engine"
@@ -643,6 +643,36 @@ describe("Browser on the portable host", () => {
 				const privTab = browser.openTab("https://private.example/", true, "Today")
 				const privGroup = browser.createGroup("Secret", "Gray", [privTab])
 				expect(browser.hasAgentGroup(privGroup)).toBe(false)
+			}),
+		))
+	it("opens an agent's tab in the profile it names, signed in there, behind the profile on screen", () =>
+		withBrowser((browser, memory) =>
+			Effect.gen(function* () {
+				const home = browser.state().activeProfileId
+				const homeSession = browser.session().profile
+				browser.runUserAction("NewProfile", "Ui")
+				while (browser.state().activeProfileId === home) yield* Effect.sleep(1)
+				const shown = browser.state().activeProfileId
+				const named = browser.state().profiles.find((each) => each.id === home)!.name
+
+				const owner = Result.getOrThrow(browser.agentProfile(named))
+				const tab = browser.openTab("https://work.example/", false, "Today", owner)
+				expect(memory.commands.findLast((cmd) => cmd.op === "create")).toMatchObject({
+					id: browser.contentsOf(tab)?.id,
+					profile: homeSession,
+				})
+				expect(browser.state().activeProfileId).toBe(shown)
+				expect(browser.state().tabs.map((each) => each.id)).not.toContain(tab)
+
+				// Opened to be seen, it brings its profile with it.
+				const seen = browser.openTab("https://work.example/seen", true, "Today", owner)
+				expect(browser.state()).toMatchObject({ activeProfileId: home, activeTabId: seen })
+				expect(browser.state().tabs.map((each) => each.id)).toContain(tab)
+
+				browser.runUserAction("NewPrivateProfile", "Ui")
+				while (!browser.privateOnScreen()) yield* Effect.sleep(1)
+				expect(Result.isFailure(browser.agentProfile("Private"))).toBe(true)
+				expect(Result.isFailure(browser.agentProfile(browser.state().activeProfileId))).toBe(true)
 			}),
 		))
 	it("restores the interleaved grid and its local page with fresh tab IDs", () => {

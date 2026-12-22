@@ -20,7 +20,7 @@ import {
 } from "@bark/protocol"
 import { Context, Effect, Layer, Option, Predicate, Schedule, Schema, Stream } from "effect"
 import { ContentBlocking } from "./blocking/content-blocking.ts"
-import { live } from "./browser-model.ts"
+import { live, type Profile } from "./browser-model.ts"
 import { AgentControl } from "./browser/AgentControl.ts"
 import { ApplicationCommands } from "./browser/ApplicationCommands.ts"
 import { BrowserHistory } from "./browser/BrowserHistory.ts"
@@ -39,6 +39,7 @@ import { TabMaintenance } from "./browser/TabMaintenance.ts"
 import { TabStore } from "./browser/TabStore.ts"
 import { WindowChrome } from "./browser/WindowChrome.ts"
 import { WorkspaceProjection } from "./browser/WorkspaceProjection.ts"
+import { profileNamed } from "./control/profiles.ts"
 import { ElectronSignIns } from "./electron-sign-ins.ts"
 import { IncomingLinks } from "./links.ts"
 import { LIVE_FOLDER_REFRESH } from "./live-folders.ts"
@@ -504,7 +505,7 @@ const recordLaunch = Effect.fn("Browser.recordLaunch")(function* () {
 const makeAgentAccess = Effect.fn("Browser.makeAgentAccess")(function* () {
 	const agentControl = yield* AgentControl
 	const { publish } = yield* BrowserRuntime
-	const { current, publicProfile } = yield* ProfileRegistry
+	const { profiles, current, publicProfile } = yield* ProfileRegistry
 	const tabStore = yield* TabStore
 	const { tabs, groups, layout, contentsOf } = tabStore
 	const telemetry = yield* Telemetry
@@ -530,6 +531,7 @@ const makeAgentAccess = Effect.fn("Browser.makeAgentAccess")(function* () {
 		onDownload: downloadBucket.admitWith,
 		runAgentAction: (id: ActionId) => runUserAction(id, "Ui", false),
 		agentState,
+		agentProfile: (named: string) => profileNamed(profiles, named),
 		privateOnScreen: () => current().private,
 		isPrivateTab: (id: TabId) => tabs.get(id)?.profile.private === true,
 		hasAgentGroup: (id: GroupId) => {
@@ -613,8 +615,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			onPopup: extensionPopups.onPopup,
 			session: () => current().session,
 			hasTabs: () => tabs.size > 0,
-			openTab: (url: string, activate: boolean, zone: TabZone) =>
-				openTab(current(), url, activate, zone).id,
+			openTab: (url: string, activate: boolean, zone: TabZone, owner: Profile = current()) =>
+				openTab(owner, url, activate, zone).id,
 			select,
 			selectTabAt,
 			selectProfileAt,
