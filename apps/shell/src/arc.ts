@@ -238,6 +238,56 @@ export const splitSizes = (shares: ReadonlyArray<number | null>): Array<number> 
 }
 
 /**
+ * The container with the library in Arc's sidebar file, or `null` when the text is not one. On a Mac the
+ * first container is a `global` one and the second holds the library. Arc for Windows can write another that
+ * decodes too, empty, so the library is the one with the most in it.
+ *
+ * BOUNDARY: `text` is Arc's file as read from disk.
+ */
+const libraryIn = (text: string): Container | null =>
+	Option.getOrElse(decodeSidebar(text), () => ({ sidebar: { containers: [] } }))
+		.sidebar.containers.flatMap((each) => Option.toArray(decodeContainer(each)))
+		.reduce<Container | null>(
+			(best, each) => (best === null || sizeOf(each) > sizeOf(best) ? each : best),
+			null,
+		)
+
+/** The folder in Arc's `User Data` of the profile a space has when it was given none of its own. */
+export const ARC_DEFAULT_PROFILE = "Default"
+
+/**
+ * The folder in Arc's `User Data` of the profile each space browses in, by the space's id. `null` for one it
+ * cannot tell: a name that is no folder's, or one that profiles of two computers go by, as Arc's sidebar
+ * syncs between them and does not say which this is.
+ *
+ * BOUNDARY: `text` is Arc's file as read from disk.
+ */
+export const arcProfileFolders = (text: string): ReadonlyMap<string, string | null> => {
+	const spaces = (libraryIn(text)?.spaces ?? []).flatMap((each) => Option.toArray(decodeSpace(each)))
+	const customOf = (space: Space) => {
+		const profile = Option.getOrUndefined(decodeProfile(space.profile))
+		return profile !== undefined && "custom" in profile ? profile.custom._0 : undefined
+	}
+	const machines = new Map<string, Set<string | undefined>>()
+	for (const space of spaces) {
+		const custom = customOf(space)
+		if (custom === undefined) continue
+		const named = machines.get(custom.directoryBasename) ?? new Set()
+		machines.set(custom.directoryBasename, named.add(custom.machineID))
+	}
+	return new Map(
+		spaces.map((space) => {
+			const custom = customOf(space)
+			if (custom === undefined) return [space.id, ARC_DEFAULT_PROFILE]
+			const folder = custom.directoryBasename
+			const known =
+				/^[^/\\]+$/.test(folder) && !/^\.+$/.test(folder) && machines.get(folder)?.size === 1
+			return [space.id, known ? folder : null]
+		}),
+	)
+}
+
+/**
  * The library in Arc's sidebar file, or `null` when the text is not one. `faviconFor` gives an item's
  * cached icon by Arc's id for it.
  *
@@ -247,16 +297,7 @@ export const parseArcSidebar = (
 	text: string,
 	faviconFor: (id: string) => string | null,
 ): ArcSidebar | null => {
-	const sidebar = decodeSidebar(text)
-	if (Option.isNone(sidebar)) return null
-	// On a Mac the first container is a `global` one and the second holds the library. Arc for Windows can
-	// write another that decodes too, empty, so the library is the one with the most in it.
-	const container = sidebar.value.sidebar.containers
-		.flatMap((each) => Option.toArray(decodeContainer(each)))
-		.reduce<Container | null>(
-			(best, each) => (best === null || sizeOf(each) > sizeOf(best) ? each : best),
-			null,
-		)
+	const container = libraryIn(text)
 	if (container === null) return null
 	const { items, spaces, topAppsContainerIDs = [] } = container
 

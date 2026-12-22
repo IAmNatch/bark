@@ -5,6 +5,7 @@ import { FolderId, TabId } from "@bark/protocol"
 import {
 	archiveHomes,
 	archiveLanding,
+	arcProfileFolders,
 	importPlan,
 	latestArchived,
 	MAX_IMPORTED_TITLE,
@@ -255,6 +256,43 @@ describe("Arc profiles and shared Favorites", () => {
 		])
 		expect(JSON.stringify(source)).not.toContain("mac-one")
 		expect(JSON.stringify(source)).not.toContain("Profile 5")
+	})
+
+	it("tells the folder of each space's profile, but not of one name two computers use, nor a path", () => {
+		const foldersOf = (profiles: Record<string, unknown>) =>
+			Object.fromEntries(
+				arcProfileFolders(
+					JSON.stringify({
+						sidebar: {
+							containers: [
+								{
+									spaces: Object.entries(profiles).map(([id, profile]) => ({
+										id,
+										profile,
+										containerIDs: [],
+									})),
+									items: [],
+								},
+							],
+						},
+					}),
+				),
+			)
+		expect(foldersOf({ home: standard, work: custom, old: undefined })).toEqual({
+			home: "Default",
+			work: "Profile 5",
+			old: "Default",
+		})
+		expect(foldersOf({ home: standard, work: custom, other: otherMac })).toEqual({
+			home: "Default",
+			work: null,
+			other: null,
+		})
+		const named = (directoryBasename: string) => ({ custom: { _0: { directoryBasename } } })
+		expect(
+			foldersOf({ a: named(".."), b: named("../Chrome/Default"), c: named(""), d: named("a\\b") }),
+		).toEqual({ a: null, b: null, c: null, d: null })
+		expect(arcProfileFolders("{").size).toBe(0)
 	})
 
 	it("reserves Favorites before pinned URLs per destination and keeps each title and icon", () => {
