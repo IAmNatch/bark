@@ -1,8 +1,10 @@
 import { HtmlLocator } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { Effect } from "effect"
+import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
 import { FOLDER_DRAG } from "./app/def.ts"
+import { PALETTE_EXIT_MS } from "./overlay-exit.ts"
 import { TAB_DRAG } from "./SplitDrop.ts"
 import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 
@@ -61,6 +63,33 @@ it("offers Stop Loading in the palette while the page loads, and stops it", () =
 			yield* play.click(stop)
 			yield* publish
 			expect(memory.commands).toContainEqual({ op: "stop", id: page.id })
+		}),
+	))
+
+it("copies the URL without its trackers, and offers to only where there are some", () =>
+	withBrowserPlay(({ play, memory }, browser) =>
+		Effect.gen(function* () {
+			const copy = HtmlLocator.role("option", { name: /Copy Clean URL/ })
+			const typed = Effect.fnUntraced(function* () {
+				browser.runUserAction("NewTab", "Ui")
+				yield* publish
+				yield* play.type(HtmlLocator.role("combobox", { name: "Search or enter URL" }), "copy clean")
+			})
+			browser.openTab("https://news.example/story?id=7", true, "Today")
+			yield* publish
+			yield* typed()
+			yield* play.expect(copy).toBeAbsent()
+			browser.run({ _tag: "CloseOverlay" })
+			yield* TestClock.adjust(PALETTE_EXIT_MS)
+			yield* publish
+			browser.openTab("https://news.example/story?id=7&utm_source=mail&fbclid=x#top", true, "Today")
+			yield* publish
+			yield* typed()
+			yield* play.click(copy)
+			yield* publishUntil("the toast", () => browser.state().toast?.kind === "CopiedCleanUrl")
+			expect(memory.commands.flatMap((each) => (each.op === "clipboard" ? [each.value] : []))).toEqual([
+				"https://news.example/story?id=7#top",
+			])
 		}),
 	))
 

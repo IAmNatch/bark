@@ -145,6 +145,7 @@ const GLYPHS = {
 	DuplicateTab: "duplicate",
 	CopyUrl: "link",
 	CopyMarkdownUrl: "link",
+	CopyCleanUrl: "link",
 	OpenInTab: "expand",
 	OpenLittleArcIn: "expand",
 	OpenInOtherEngine: "expand",

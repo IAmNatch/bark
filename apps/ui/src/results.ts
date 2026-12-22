@@ -112,6 +112,7 @@ const KEYWORDS = new Map<ActionId, ReadonlyArray<string>>([
 	["ReopenClosedTab", ["undo close", "restore"]],
 	["CopyUrl", ["link", "share"]],
 	["CopyMarkdownUrl", ["link"]],
+	["CopyCleanUrl", ["link", "share", "tracking", "utm"]],
 	["Reload", ["refresh"]],
 	["ReloadWithoutCache", ["hard refresh", "hard reload"]],
 	["ClearCache", ["empty cache", "purge cache"]],

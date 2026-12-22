@@ -3,6 +3,7 @@
  * from these and the command palette lists them, so the two cannot drift. The shell runs one by its id.
  */
 import { Match, Schema } from "effect"
+import { cleanUrl } from "./address.ts"
 import type { BrowserState, Tab } from "./index.ts"
 import { drawsOwnButtons, hasOverlay, type HostFeature, supports } from "./state.ts"
 import { updateBusy, UpdateStatus } from "./updates.ts"
@@ -29,6 +30,7 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "DuplicateTab", title: "Duplicate Tab", shortcut: null },
 	{ id: "CopyUrl", title: "Copy URL", shortcut: "⇧⌘C" },
 	{ id: "CopyMarkdownUrl", title: "Copy URL as Markdown", shortcut: "⌥⇧⌘C" },
+	{ id: "CopyCleanUrl", title: "Copy Clean URL", shortcut: null },
 	{ id: "OpenInOtherEngine", title: "Open in Other Browser Engine", shortcut: null },
 	{ id: "ToggleSiteEngine", title: "Change Site Engine", shortcut: null },
 	{ id: "OpenInTab", title: "Open in Tab", shortcut: "⌘O" },
@@ -275,6 +277,8 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 			// A Little Arc's own, which it answers before this is asked.
 			Match.when("OpenLittleArcIn", () => false),
 			Match.when("StopLoading", () => tab?.loading === true),
+			// Only where Copy URL would copy more.
+			Match.when("CopyCleanUrl", () => tab !== undefined && cleanUrl(tab.url) !== tab.url),
 			// Nothing installed while the Private profile is open would stay.
 			Match.when("AddExtension", () => !inPrivate),
 			Match.when(

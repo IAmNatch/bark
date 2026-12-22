@@ -24,6 +24,7 @@ describe("shortcutMatches", () => {
 		const found = (query: string) =>
 			shortcutMatches(query, null, true).flatMap((section) => section.rows.map((row) => row.action))
 		expect(found("mute")).toEqual(["ToggleMute"])
+		expect(found("clean url")).toEqual(["CopyCleanUrl"])
 		expect(shortcutMatches("mute")).toEqual([])
 	})
 

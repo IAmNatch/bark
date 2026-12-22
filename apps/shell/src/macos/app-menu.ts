@@ -163,6 +163,7 @@ export const appMenuOf = (state: BrowserState): ReadonlyArray<NativeMenu> => {
 				...item("DuplicateTab"),
 				...item("CopyUrl"),
 				...item("CopyMarkdownUrl"),
+				...item("CopyCleanUrl"),
 				...item("TakeScreenshot"),
 				...item("OpenInTab"),
 				separator,

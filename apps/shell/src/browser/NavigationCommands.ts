@@ -1,7 +1,7 @@
 /** Tab menus and navigation share the same selection, routing and close policy. */
 import type { Page } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
-import { clearedToday, linksIn, MAX_PASTED_LINKS } from "@bark/protocol"
+import { cleanUrl, clearedToday, linksIn, MAX_PASTED_LINKS } from "@bark/protocol"
 import { Context, Effect, Layer, Match, Option, Schema } from "effect"
 import { live, type Profile, titleOf, urlOf } from "../browser-model.ts"
 import { markdownLink } from "../markdown.ts"
@@ -23,6 +23,7 @@ const PageAction = Schema.Literals([
 	"CloseTab",
 	"CopyUrl",
 	"CopyMarkdownUrl",
+	"CopyCleanUrl",
 	"Reload",
 	"ReloadWithoutCache",
 	"ClearCacheAndReload",
@@ -157,6 +158,7 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 					Match.when("CopyMarkdownUrl", () =>
 						desktop.writeText(markdownLink(contents.title(), contents.url())),
 					),
+					Match.when("CopyCleanUrl", () => desktop.writeText(cleanUrl(contents.url()))),
 					Match.when("Reload", () => contents.reload()),
 					Match.when("ReloadWithoutCache", () => contents.reloadIgnoringCache()),
 					Match.when("ClearCacheAndReload", () => clearCache(owner, contents)),
@@ -216,6 +218,12 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 					const open = id === undefined ? undefined : tabs.get(id)
 					desktop.writeText(markdownLink(open === undefined ? tab.title() : titleOf(open), url))
 					toasts.show("CopiedMarkdownUrl")
+				},
+				CopyCleanUrl: (tab) => {
+					const url = addressOf(tab)
+					if (url === "") return
+					desktop.writeText(cleanUrl(url))
+					toasts.show("CopiedCleanUrl")
 				},
 				Reload: (tab) => tab?.reload(),
 				ReloadWithoutCache: (tab) => tab?.reloadIgnoringCache(),

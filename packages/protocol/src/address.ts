@@ -189,6 +189,21 @@ const CLOSERS = new Map([
 	["}", "{"],
 ])
 
+/** Parameters that say only where a link was clicked, by whom or in which campaign: no page needs them. */
+const TRACKING =
+	/^(?:utm_[a-z_]+|fbclid|gclid|gclsrc|dclid|gbraid|wbraid|srsltid|msclkid|twclid|ttclid|yclid|igshid|igsh|mc_cid|mc_eid|mkt_tok|_hsenc|_hsmi|vero_id|oly_anon_id|oly_enc_id)$/i
+
+/** The address without the parameters that track who follows it; the rest is left as it is written. */
+export const cleanUrl = (url: string): string => {
+	const [, page, query, fragment = ""] = /^([^?#]*)\?([^#]*)(#.*)?$/s.exec(url) ?? []
+	if (page === undefined || query === undefined) return url
+	const given = query.split("&")
+	const tracks = (each: string) => TRACKING.test(each.split("=", 1)[0] ?? "")
+	if (!given.some(tracks)) return url
+	const kept = given.filter((each) => each !== "" && !tracks(each))
+	return page + (kept.length === 0 ? "" : "?" + kept.join("&")) + fragment
+}
+
 const count = (text: string, char: string) => text.split(char).length - 1
 
 /** The word without the punctuation around it that a link in prose is wrapped in. */

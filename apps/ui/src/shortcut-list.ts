@@ -60,6 +60,7 @@ const LAYOUT: ReadonlyArray<{ readonly title: string; readonly entries: Readonly
 		entries: [
 			"CopyUrl",
 			"CopyMarkdownUrl",
+			"CopyCleanUrl",
 			"PasteAndGo",
 			"TakeScreenshot",
 			"OpenInTab",

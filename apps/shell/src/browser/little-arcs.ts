@@ -17,6 +17,7 @@ import type {
 } from "@bark/engine"
 import type { Desktop } from "@bark/engine/desktop"
 import {
+	cleanUrl,
 	type AddressBarPlace,
 	type LinkKeys,
 	type LittleArcNavigation,
@@ -596,11 +597,19 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 	}
 
 	/** Copies a Little Arc's address, and says so. */
-	const copyLittleArcUrl = (little: LittleArcWindow, kind: "CopiedUrl" | "CopiedMarkdownUrl") => {
+	const copyLittleArcUrl = (
+		little: LittleArcWindow,
+		kind: "CopiedUrl" | "CopiedMarkdownUrl" | "CopiedCleanUrl",
+	) => {
 		const contents = little.view.page
 		if (contents.isDestroyed()) return
 		desktop.writeText(
-			kind === "CopiedUrl" ? contents.url() : markdownLink(contents.title(), contents.url()),
+			Match.value(kind).pipe(
+				Match.when("CopiedUrl", () => contents.url()),
+				Match.when("CopiedMarkdownUrl", () => markdownLink(contents.title(), contents.url())),
+				Match.when("CopiedCleanUrl", () => cleanUrl(contents.url())),
+				Match.exhaustive,
+			),
 		)
 		showLittleArcToast(little, kind)
 	}

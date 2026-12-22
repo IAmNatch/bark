@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+	cleanUrl,
 	DEFAULT_SEARCH_ENGINE,
 	isSearchTemplate,
 	resolveInput,
@@ -114,6 +115,30 @@ describe("resolveInput", () => {
 		expect(resolveInput("effect ui", SearchEngine.cases.DuckDuckGo.make({}))).toBe(
 			"https://duckduckgo.com/?q=effect%20ui",
 		)
+	})
+})
+
+describe("cleanUrl", () => {
+	it("drops what tracks who follows the link, and keeps the rest as written", () => {
+		const page = "https://shop.example/a%20b"
+		expect(cleanUrl(page + "?utm_source=news&utm_medium=email")).toBe(page)
+		expect(cleanUrl(page + "?id=7&fbclid=x&q=a+b%26c&UTM_Campaign=y#part")).toBe(
+			page + "?id=7&q=a+b%26c#part",
+		)
+		expect(cleanUrl(page + "?gclid=x&")).toBe(page)
+		expect(cleanUrl(page + "?gclid=x&&id=1")).toBe(page + "?id=1")
+		expect(cleanUrl(page + "?gclid=x#/route?utm_source=kept")).toBe(page + "#/route?utm_source=kept")
+	})
+
+	it("leaves a link that tracks nothing exactly as it is", () => {
+		for (const url of [
+			"https://shop.example/",
+			"https://shop.example/?",
+			"https://shop.example/?a&&b=1#x",
+			"https://shop.example/?ref=utm_source&my_utm_source=1",
+			"about:blank",
+		])
+			expect(cleanUrl(url)).toBe(url)
 	})
 })
 
