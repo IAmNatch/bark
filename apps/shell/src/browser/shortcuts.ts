@@ -40,6 +40,14 @@ const littleArcShortcuts: ReadonlySet<ActionId> = new Set([
 	"ActualSize",
 ])
 
+/** What only a split can do, whose keys are the page's while none is on screen. */
+const splitShortcuts: ReadonlySet<ActionId> = new Set<ActionId>([
+	"CloseSplitPane",
+	"FlipSplit",
+	"SeparateSplit",
+	"ExpandSplitPane",
+])
+
 export interface ShortcutsOptions {
 	readonly cell: <A>(initial: A) => Cell<A>
 	readonly initial: KeyBindings
@@ -159,7 +167,7 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 			if (!actionSupported(id, { unsupported: options.unsupported })) continue
 			if (role === "mod" && id !== "CloseTab") continue
 			if (role === "little" && !littleArcShortcuts.has(id)) continue
-			if (id === "CloseSplitPane" && !splitKeysBound) continue
+			if (splitShortcuts.has(id) && !splitKeysBound) continue
 			bind(key, priority, () => options.runAction(id))
 		}
 		// While the switcher is open, the key above Tab steps it back, as in macOS's ⌘⇥ switcher and Arc's.

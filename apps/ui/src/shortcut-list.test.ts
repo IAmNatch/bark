@@ -25,6 +25,15 @@ describe("shortcutMatches", () => {
 			shortcutMatches(query, null, true).flatMap((section) => section.rows.map((row) => row.action))
 		expect(found("mute")).toEqual(["ToggleMute"])
 		expect(found("clean url")).toEqual(["CopyCleanUrl"])
+		expect(found("split view")).toEqual([
+			"SplitView",
+			"CloseSplitPane",
+			"FlipSplit",
+			"SeparateSplit",
+			undefined,
+		])
+		expect(found("current split")).toEqual(["ExpandSplitPane"])
+		expect(found("pause media")).toEqual(["PauseAllMedia"])
 		expect(shortcutMatches("mute")).toEqual([])
 	})
 
