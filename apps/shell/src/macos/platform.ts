@@ -1,6 +1,6 @@
 /** Bark for the Mac: what the Rune host has of macOS, for Bark (`main.ts`) and its smoke run (`smoke.ts`). */
 import { alertOf, nativeDesktop, nativeSync, webPicture } from "../rune/Desktop.ts"
-import { installAppMenu } from "./app-menu.ts"
+import { installAppMenu } from "../app-menu.ts"
 import { spawnSync } from "node:child_process"
 import { HANDOFF_DIR, MacUpdater } from "./Updater.ts"
 import { revealLabel } from "../download-files.ts"

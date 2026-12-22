@@ -47,8 +47,11 @@ const CaptionButtons = (h: H) =>
 		.key("caption-buttons")
 		.on("press", ({ button }) => AppMessage.ClickedWindowButton({ button }))
 
-/** Off macOS, the unified top bar's app menus (File, Edit, …) and narrow overflow button. */
-const AppMenus = (h: H) =>
+/**
+ * Off macOS, the unified top bar's app menus: one button that opens them all, and where the bar has room their
+ * names (File, Edit, …). Beside Windows' caption buttons and a centred address it has none.
+ */
+const AppMenus = (h: H, named: boolean) =>
 	h
 		.extension(ChromeBarGroup, { kind: "menus" })
 		.key("app-menus")
@@ -58,7 +61,7 @@ const AppMenus = (h: H) =>
 				.key("all-menus")
 				.ref(AllMenusButton)
 				.on("press", () => AppMessage.ClickedAppMenu({ menu: null })),
-			...APP_MENUS.map((menu) =>
+			...(named ? APP_MENUS : []).map((menu) =>
 				h
 					.extension(AppMenuTrigger, { menu })
 					.key(menu)
@@ -80,11 +83,7 @@ export const UnifiedBar = (h: H, model: AppModel) => {
 			h
 				.extension(ChromeBarGroup, { kind: "start" })
 				.key("start")
-				.children(
-					// Windows' host has no app menu to drop from them.
-					browser?.windowButtons !== "Caption" && AppMenus(h),
-					...NavButtons(h, browser),
-				),
+				.children(AppMenus(h, browser?.windowButtons !== "Caption"), ...NavButtons(h, browser)),
 			h
 				.extension(ChromeBarGroup, { kind: "center" })
 				.key("center")

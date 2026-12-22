@@ -349,7 +349,7 @@ where it goes, so a file the person has yet to be asked about writes nothing. It
 itself (Retry) goes to the address out of sight in the profile's store, as a tab would, so the site
 gets its cookies. The macOS desktop handles file dragging and Dock progress.
 
-Bark builds window shortcuts and the [macOS menu bar](../apps/shell/src/macos/app-menu.ts)
+Bark builds window shortcuts and the [macOS menu bar](../apps/shell/src/app-menu.ts)
 from the [action registry](../packages/protocol/src/actions.ts). The [native menu](../apps/shell/native/macos/Menu.swift)
 sends choices to Bark, which handles them for the focused window.
 AppKit matches only the keys registered for that window.

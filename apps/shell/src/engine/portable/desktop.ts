@@ -206,7 +206,6 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 					...(host.readText ? [] : (["ReadClipboard"] as const)),
 					...(host.unsupported ?? []),
 				],
-				popupAppMenu: () => {},
 				choose: host.choose ?? (() => Effect.succeedNone),
 				ask: (window, box) =>
 					counted(() => (host.ask ? host.ask(window, box) : Effect.succeed(box.cancelButton ?? 0))),
