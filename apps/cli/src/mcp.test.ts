@@ -1,7 +1,14 @@
 import { GroupId, ProfileIcon, ProfileId, TabId, ThemeId } from "@bark/protocol"
-import { Result } from "effect"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { PROTOCOL_VERSION } from "@bark/control"
+import { discoveryFile } from "@bark/control/paths"
+import { Deferred, Effect, Exit, Fiber, Layer, Queue, Result, Stdio, Stream } from "effect"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { parseCaps, shownToAgent, slimState, statusLine } from "./mcp.ts"
+import { mcpLayer, parseCaps, shownToAgent, slimState, statusLine } from "./mcp.ts"
 
 describe("parseCaps", () => {
 	it("always includes core, and adds the groups asked for", () => {
@@ -150,5 +157,58 @@ describe("shownToAgent", () => {
 			"mobile 393×852",
 			"other.preview",
 		])
+	})
+})
+
+describe("mcpLayer", () => {
+	it("hangs up on Bark when the client that started it goes", async () => {
+		const profile = mkdtempSync(join(tmpdir(), "bark-mcp-"))
+		const socket = join(profile, "s")
+		writeFileSync(
+			discoveryFile(profile),
+			JSON.stringify({ protocolVersion: PROTOCOL_VERSION, socket, pid: process.pid }),
+		)
+		const asks = [
+			{
+				id: 1,
+				method: "initialize",
+				params: {
+					protocolVersion: "2025-06-18",
+					capabilities: {},
+					clientInfo: { name: "test", version: "1" },
+				},
+			},
+			{ method: "notifications/initialized" },
+			{ id: 2, method: "tools/call", params: { name: "state", arguments: {} } },
+		].map((ask) => `${JSON.stringify({ jsonrpc: "2.0", ...ask })}\n`)
+		const run = Effect.gen(function* () {
+			const connected = yield* Deferred.make<void>()
+			const hungUp = yield* Deferred.make<void>()
+			// A Bark that takes the connection and never answers.
+			const server = createServer((client) => {
+				Deferred.doneUnsafe(connected, Exit.void)
+				client.resume().once("close", () => Deferred.doneUnsafe(hungUp, Exit.void))
+			})
+			yield* Effect.acquireRelease(
+				Effect.callback<void>((resume) => void server.listen(socket, () => resume(Effect.void))),
+				() => Effect.sync(() => server.close()),
+			)
+			const stdin = yield* Queue.make<Uint8Array>()
+			yield* Queue.offerAll(
+				stdin,
+				asks.map((ask) => new TextEncoder().encode(ask)),
+			)
+			const serving = yield* Effect.forkScoped(
+				Layer.launch(mcpLayer(profile, new Set(["core"]), false)).pipe(
+					Effect.provide(Stdio.layerTest({ stdin: Stream.fromQueue(stdin) })),
+				),
+			)
+			yield* Deferred.await(connected).pipe(Effect.timeout("2 seconds"))
+			yield* Fiber.interrupt(serving)
+			yield* Deferred.await(hungUp).pipe(Effect.timeout("2 seconds"))
+		})
+		await Effect.runPromise(run.pipe(Effect.scoped, Effect.provide(NodeServices.layer))).finally(() =>
+			rmSync(profile, { recursive: true }),
+		)
 	})
 })

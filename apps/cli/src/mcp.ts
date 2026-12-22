@@ -65,14 +65,20 @@ export const parseCaps = (input: string): Result.Result<ReadonlySet<ToolGroup>, 
 /** Calls one request by its tag; the tag and its params were checked against the same group's schemas. */
 const call = (client: BarkClient, tag: McpTag, params: RequestPayload) => client(tag, params)
 
-const connection = (profile: string) => {
+/**
+ * Sends requests to the Bark running in `profile`, over one connection opened at the first of them and again
+ * after it is lost. It closes with the server: left open, it would keep this process, and Bark's count of
+ * agents, going after the client that started it is gone.
+ */
+const connection = Effect.fnUntraced(function* (profile: string) {
+	const serving = yield* Effect.scope
 	let current: { readonly client: BarkClient; readonly scope: Scope.Closeable } | undefined
 
 	const open = Effect.gen(function* () {
 		if (current !== undefined) return current.client
 		const socket = yield* discover(profile)
 		// The socket and the client live in this scope, which `reset` closes: not just for `make`.
-		const scope = yield* Scope.make()
+		const scope = yield* Scope.fork(serving)
 		const protocol = yield* Layer.buildWithScope(protocolLayer(socket), scope)
 		const client = yield* makeClient.pipe(Effect.provide(protocol), Scope.provide(scope))
 		current = { client, scope }
@@ -96,7 +102,7 @@ const connection = (profile: string) => {
 					: new ControlError({ reason: "NotAvailable", message: `Lost Bark: ${String(error)}` }),
 			),
 		)
-}
+})
 
 /** The requests that take a tab. */
 const TAKES_TAB: ReadonlySet<ControlTag> = new Set(
@@ -113,7 +119,7 @@ const FromTab = Schema.Struct({ tab: TabId })
  * forgotten once that tab is closed. A read on a tab that is gone falls back to the active tab; anything
  * else fails, so that a tab the agent lost is never swapped for one the user is using.
  */
-const sessionTab = (send: ReturnType<typeof connection>) => {
+const sessionTab = (send: Effect.Success<ReturnType<typeof connection>>) => {
 	let last: TabId | undefined
 
 	const remember = (tag: McpTag, params: RequestPayload, success: unknown) => {
@@ -396,7 +402,7 @@ export const mcpLayer = (
 	Layer.unwrap(
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem
-			const send = sessionTab(connection(profile))
+			const send = sessionTab(yield* connection(profile))
 			const rpcs = [...ControlRpcs.requests.values()].flatMap((rpc) =>
 				rpc._tag !== "watch" &&
 				(codeMode ? CODE_MODE_TOOLS.has(rpc._tag) : caps.has(COMMANDS[rpc._tag].group))
