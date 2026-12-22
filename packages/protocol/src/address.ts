@@ -92,7 +92,16 @@ const SCHEME = /^([a-z][a-z0-9+.-]*:\/\/|(about|data|mailto|blob|view-source):)/
 /** An address with an authority but no host in it (`https://`, `http:///x`): `file:///` alone may have none. */
 const NO_HOST = /^(?!file:)[a-z][a-z0-9+.-]*:\/\/([/?#]|$)/i
 /** A host, its labels in any script (`münchen.de`, `例え.jp`), with a port, and a path, query or fragment, or not. */
-const HOST_LIKE = /^(localhost|[\p{L}\p{N}_-]+(\.[\p{L}\p{N}_-]+)+|\d{1,3}(\.\d{1,3}){3})(:\d+)?([/?#].*)?$/iu
+const HOST_LIKE = /^(localhost|[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+)(?::(\d+))?(?:[/?#].*)?$/iu
+const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/
+const MAX_PORT = 65_535
+/**
+ * What no domain ends in, so a name or a number with a dot is searched for: digits (`3.14`, `v1.2`), and the
+ * files people look up that are no top-level domain (`node.js`, `package.json`). Those that are one, such as
+ * `.rs`, `.md` and `.zip`, stay addresses.
+ */
+const NO_DOMAIN =
+	/\.(\d+|[cm]?js|jsx|ts|tsx|json|vue|css|scss|html?|xml|ya?ml|toml|lock|ini|env|sql|lua|rb|php|kt|swift|cpp|txt|log|csv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|svg|webp|mp[34]|wav|exe|dmg|pkg|jar|dll)$/i
 
 /**
  * The types a typed or pasted `data:` URL may open as: pictures, sound, video, plain text and PDFs. A
@@ -117,6 +126,15 @@ const dataTypeOf = (url: string) => {
 // oxlint-disable-next-line eslint/no-control-regex -- WHATWG URL trimming strips C0 controls (U+0000..U+0020).
 const parsedText = (text: string) => text.replace(/^[\u0000- ]+|[\u0000- ]+$/g, "").replace(/[\t\n\r]/g, "")
 
+/** Where a bare host leads (`example.com/a`, `localhost:3000`), or `null` for text that is none. */
+const hostAddress = (text: string): string | null => {
+	const [, host, port] = (text.includes(" ") ? null : HOST_LIKE.exec(text)) ?? []
+	if (host === undefined || Number(port ?? 0) > MAX_PORT) return null
+	const ip = IPV4.test(host) && host.split(".").every((part) => Number(part) <= 255)
+	if (!ip && NO_DOMAIN.test(host)) return null
+	return `${ip || host.toLowerCase() === "localhost" ? "http" : "https"}://${text}`
+}
+
 /**
  * Turns what the user typed in the address field into a URL: a URL as is, a bare host gets `https://`
  * (`http://` for localhost and IP addresses), and anything else is a search with `engine`. Typed or
@@ -133,11 +151,7 @@ export const resolveInput = (input: string, engine: SearchEngine): string => {
 		if (!data || SAFE_DATA.test(dataTypeOf(url))) return url
 		return searchUrl(engine, text)
 	}
-	if (!text.includes(" ") && HOST_LIKE.test(text)) {
-		const local = /^(localhost|\d{1,3}(\.\d{1,3}){3})/i.test(text)
-		return `${local ? "http" : "https"}://${text}`
-	}
-	return searchUrl(engine, text)
+	return hostAddress(text) ?? searchUrl(engine, text)
 }
 
 /**

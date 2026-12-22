@@ -76,6 +76,9 @@ const PATH_WORDS = /^\w{1,4}\/\w{1,4}$/u
 /** An address of IPv6, unbracketed: hex digits with two colons or more (`::1`, `2001:db8::1`). */
 const IPV6 = /^[0-9a-f]*:[0-9a-f]*:[0-9a-f:.]*$/i
 
+/** Nothing but numbers with dots between, as an IP address is until it is typed whole (`192.168.1`). */
+const DOTTED_NUMBERS = /^\d+(?:\.\d*)+$/
+
 /** A secret given its name, as an address or a file does (`token=…`, `password=…`). */
 const ASSIGNED = /(?:pass(?:word|wd)?|pwd|key|token|secret|auth)=/i
 
@@ -112,6 +115,7 @@ const readsAsPrivate = (text: string) =>
 	FORMAT.test(text) ||
 	ESCAPE.test(text) ||
 	CARD_LIKE.test(text) ||
+	DOTTED_NUMBERS.test(text) ||
 	text.split(/\s+/).some((word) => isPlaceLike(word) || isSecretLike(word) || ASSIGNED.test(word))
 
 /**

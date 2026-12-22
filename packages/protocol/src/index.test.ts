@@ -31,6 +31,10 @@ describe("resolveInput", () => {
 		["data:text/plain;charset=utf-8,hi", "data:text/plain;charset=utf-8,hi"],
 		["data:application/pdf;base64,JVBERi0=", "data:application/pdf;base64,JVBERi0="],
 		["münchen.de", "https://münchen.de"],
+		["nodejs.org", "https://nodejs.org"],
+		["main.rs", "https://main.rs"],
+		["https://node.js/", "https://node.js/"],
+		["1.1.1.1", "http://1.1.1.1"],
 		["例え.jp/パス", "https://例え.jp/パス"],
 		["file:///etc/hosts", "file:///etc/hosts"],
 	])("opens %s as %s", (input, url) => {
@@ -44,6 +48,16 @@ describe("resolveInput", () => {
 		["https://"],
 		["http://"],
 		["https:///path"],
+		// A name or a number with a dot, whose end is no domain's.
+		["node.js"],
+		["Next.js"],
+		["package.json"],
+		["index.ts:42"],
+		["3.14"],
+		["v1.2"],
+		// What reads as an address and is none.
+		["999.1.1.1"],
+		["localhost:99999"],
 	])("searches for %s", (input) => {
 		expect(resolveInput(input, google)).toBe(googled(input))
 	})

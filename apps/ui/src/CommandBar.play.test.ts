@@ -483,6 +483,18 @@ it("opens an address whose query or fragment follows its host, rather than searc
 		}),
 	))
 
+it.each(["node.js", "3.14"])("searches for %s, which only looks like an address", (text) =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* play.type(field, text)
+			yield* play.keydown(field, "Enter")
+			expect(shell.sent.at(-1)).toEqual({ _tag: "OpenTab", input: text, search: true })
+		}),
+	),
+)
+
 it("never sends an address, or what passes for one, for suggestions", () =>
 	run(
 		Effect.gen(function* () {
