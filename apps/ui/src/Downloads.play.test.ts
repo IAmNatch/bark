@@ -1,3 +1,5 @@
+import { existsSync, rmSync } from "node:fs"
+import { join } from "node:path"
 import { DownloadId, type Download } from "@bark/protocol"
 import { TestClock } from "effect/testing"
 import { HtmlLocator } from "@effect/ui/html/testing"
@@ -43,6 +45,45 @@ it("cancels a partial download and retries from the same bucket without duplicat
 		}),
 	))
 
+it("says so when the file of a finished download is no longer there", () =>
+	withBrowserPlay(({ app, play, memory }, browser, root) =>
+		Effect.gen(function* () {
+			memory.downloads.arrive(memory.downloads.start({ profile: browser.session().profile, url }))
+			yield* publishUntil("the file to land", () => browser.state().downloads[0]?.state === "Completed")
+			rmSync(join(root, "Downloads", "notes.txt"))
+			yield* app.click(button("Downloads"))
+			yield* publish
+			yield* play.click(Locator.attr("title", "notes.txt"))
+			yield* publish
+			expect(browser.state().overlay).toBeNull()
+			// The toast waits until the bucket has faded.
+			yield* publishUntil("the toast", () => browser.state().toast?.kind === "DownloadMissing")
+		}),
+	))
+
+it("says how long the rest takes once its pace is known, and stops saying so once it is whole", () =>
+	withBrowserPlay(({ app, play, memory }, browser) =>
+		Effect.gen(function* () {
+			const { profile } = browser.session()
+			const id = memory.downloads.start({ profile, url, content: "x".repeat(100_000) })
+			yield* app.click(button("Downloads"))
+			memory.downloads.arrive(id, 1000)
+			yield* publish
+			yield* play.expect(Locator.text("1.0 KB of 100 KB")).toExist()
+			for (let second = 0; second < 3; second++) {
+				yield* TestClock.adjust("1 second")
+				memory.downloads.arrive(id, 1000)
+				yield* publish
+			}
+			// 96 KB more, at a kilobyte a second.
+			yield* play.expect(Locator.text("2 min left · 100 KB")).toExist()
+			memory.downloads.arrive(id)
+			yield* publishUntil("the file to land", () => browser.state().downloads[0]?.state === "Completed")
+			expect(browser.state().downloads[0]).not.toHaveProperty("secondsLeft")
+			yield* play.expect(Locator.text("left")).toBeAbsent()
+		}),
+	))
+
 it("expands the five most recent downloads to reveal older files", () =>
 	withBrowserPlay(({ app, play, memory }, browser) =>
 		Effect.gen(function* () {
@@ -63,6 +104,34 @@ it("expands the five most recent downloads to reveal older files", () =>
 			yield* publish
 			yield* play.expect(oldest).toExist()
 			expect(browser.state().overlay).toMatchObject({ _tag: "Downloads", expanded: true })
+		}),
+	))
+
+it("clears the list but for what still arrives, and keeps the files", () =>
+	withBrowserPlay(({ play, memory }, browser, root) =>
+		Effect.gen(function* () {
+			const { profile } = browser.session()
+			const start = (name: string) =>
+				memory.downloads.start({ profile, url: "https://files.example/" + name })
+			const arriving = start("arriving.txt")
+			memory.downloads.arrive(arriving, 4)
+			browser.run({ _tag: "OpenDownloads", anchor: null, expanded: true })
+			yield* publish
+			yield* play.expect(Locator.text("arriving.txt")).toExist()
+			yield* play.expect(button("Clear List")).toBeAbsent()
+			memory.downloads.arrive(start("done.txt"))
+			memory.downloads.fail(start("failed.txt"))
+			yield* publishUntil(
+				"the others to end",
+				() => browser.state().downloads.filter((each) => each.state === "Progressing").length === 1,
+			)
+			yield* play.click(button("Clear List"))
+			yield* publish
+			expect(browser.state().downloads.map((each) => each.name)).toEqual(["arriving.txt"])
+			expect(existsSync(join(root, "Downloads", "done.txt"))).toBe(true)
+			expect(browser.state().overlay?._tag).toBe("Downloads")
+			yield* play.expect(button("Clear List")).toBeAbsent()
+			expect(memory.downloads.arrive(arriving)).toBe(true)
 		}),
 	))
 

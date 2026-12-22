@@ -22,10 +22,14 @@ export const ToastKind = Schema.Literals([
 	"OpeningWebKit",
 	"CopiedUrl",
 	"CopiedMarkdownUrl",
+	/** The page's URL without the parameters that track who follows it. */
+	"CopiedCleanUrl",
 	/** The links of the tabs picked in the sidebar, one per line (their menu's Copy Links). */
 	"CopiedLinks",
 	...ScreenshotResult.literals,
 	"ClearedCache",
+	/** A finished download was opened whose file is no longer where it was put. */
+	"DownloadMissing",
 	"SentFeedback",
 	/** Pause All Media: how many tabs it paused (`count`), none when nothing played. */
 	"PausedMedia",

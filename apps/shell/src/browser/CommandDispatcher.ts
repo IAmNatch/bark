@@ -50,8 +50,14 @@ const bindActions = Effect.fn("Browser.bindActions")(function* (
 			Match.orElse(() => overlays.closeIfShowing("Palette")),
 		)
 		Match.value(id).pipe(
-			Match.whenOr("GoBack", "GoForward", "Reload", "ReloadWithoutCache", "ClearCacheAndReload", () =>
-				linkRouting.stopWatchingPage(active()),
+			Match.whenOr(
+				"GoBack",
+				"GoForward",
+				"Reload",
+				"ReloadWithoutCache",
+				"ClearCacheAndReload",
+				"StopLoading",
+				() => linkRouting.stopWatchingPage(active()),
 			),
 			Match.orElse(constVoid),
 		)
@@ -75,6 +81,7 @@ const bindActions = Effect.fn("Browser.bindActions")(function* (
 			if (id === "CopyUrl") return littleArcWindows.copyLittleArcUrl(little, "CopiedUrl")
 			if (id === "CopyMarkdownUrl")
 				return littleArcWindows.copyLittleArcUrl(little, "CopiedMarkdownUrl")
+			if (id === "CopyCleanUrl") return littleArcWindows.copyLittleArcUrl(little, "CopiedCleanUrl")
 			if (isPageAction(id))
 				return runPageAction(little.view.page, id, () => little.window.close(), little.owner)
 			window.show()

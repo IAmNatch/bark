@@ -66,6 +66,7 @@ const commands = {
 		{ op: "reload", id: 1 },
 		{ op: "reload", id: 1, fromOrigin: true },
 	],
+	stop: [{ op: "stop", id: 1 }],
 	focus: [{ op: "focus", id: 1 }],
 	print: [{ op: "print", id: 1 }],
 	devtools: [

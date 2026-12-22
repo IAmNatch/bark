@@ -112,6 +112,7 @@ const COUNTED = {
 	DragDownload: true,
 	ShowDownloadMenu: false,
 	OpenDownloadsFolder: true,
+	ClearDownloads: true,
 	StopAgents: true,
 	DismissUpdatedCard: true,
 	OpenUpdatedCardRow: true,

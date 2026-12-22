@@ -40,6 +40,7 @@ import {
 	checkPasskeys,
 	checkRendererGone,
 	checkScrolledDraw,
+	checkStopLoading,
 	checkWidevine,
 	checkWidevineHandoff,
 	type KeptKeysUnchecked,
@@ -721,6 +722,7 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		yield* opener.run("window.popupCheck.close()")
 		yield* untilPage("window.popupCheck.closed")
 		console.log("Popup was a window that kept its opener, told it, and closed from script")
+		yield* checkStopLoading(opener.url())
 		if (pagesName === "Chromium") {
 			yield* checkRendererGone(opener.url())
 			yield* checkEarlyPopup(opener.url())

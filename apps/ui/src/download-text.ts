@@ -43,6 +43,12 @@ export const bytes = (count: number): string => {
 	return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`
 }
 
+/** `12 min left`, short for the bucket's narrow row, its minutes rounded up so it never says none are. */
+const left = (seconds: number): string => {
+	const minutes = Math.ceil(seconds / 60)
+	return minutes < 60 ? `${Math.max(1, minutes)} min left` : `${Math.round(minutes / 60)} hr left`
+}
+
 /** The file's extension, upper case, for the tile shown before there is a picture: `PDF`, `ZIP`. */
 export const kindOf = (name: string): string => {
 	const dot = name.lastIndexOf(".")
@@ -60,6 +66,9 @@ export const detailOf = (download: Download, now: number): string =>
 		Match.when("Cancelled", () => "Cancelled"),
 		Match.when("Interrupted", () => "Failed"),
 		Match.whenOr("Paused", "Progressing", () => {
+			// No room for how much has arrived, which the bar says.
+			if (download.secondsLeft !== undefined)
+				return `${left(download.secondsLeft)} · ${bytes(download.totalBytes)}`
 			const received = bytes(download.receivedBytes)
 			return downloadProgress(download) === null
 				? received
