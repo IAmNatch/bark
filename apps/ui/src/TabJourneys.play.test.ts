@@ -1,3 +1,4 @@
+import { linksIn } from "@bark/protocol"
 import { HtmlLocator } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { Effect } from "effect"
@@ -209,6 +210,31 @@ it("keeps the folders of a collapsed folder collapsed when it is removed and its
 				collapsed: true,
 			})
 			yield* app.expect(button("deep.example")).toBeAbsent()
+		}),
+	))
+
+it("copies a folder's links, in order and with its folders', which pasted at once make a folder again", () =>
+	withBrowserPlay(({ app, play, memory }, browser) =>
+		Effect.gen(function* () {
+			const links = ["https://a.example/", "https://b.example/", "https://c.example/"]
+			browser.run({ _tag: "OpenLinksInFolder", urls: links })
+			yield* publish
+			const trip = browser.state().folders[0]!.id
+			browser.run({ _tag: "RenameFolder", id: trip, name: "Trip" })
+			const tabs = browser.state().tabs.filter((tab) => tab.folder === trip)
+			// The last two go in a folder of their own inside it.
+			browser.run({ _tag: "CreateFolder", at: tabs[1]!.id, add: tabs[2]!.id })
+			// A tab that has moved on is copied as the page it is pinned to.
+			yield* browser.contentsOf(tabs[0]!.id)!.loadAndWait("https://a.example/elsewhere")
+			yield* publish
+			yield* app.fire(button("Trip"), "contextmenu", { x: 40, y: 120 })
+			yield* publish
+			yield* play.click(HtmlLocator.role("menuitem", { name: "Copy Links" }))
+			yield* publish
+			const copied = memory.commands.flatMap((cmd) => (cmd.op === "clipboard" ? [cmd.value] : []))
+			expect(copied).toEqual([links.join("\n")])
+			expect(linksIn(links.join("\n"))).toEqual(links)
+			yield* publishUntil("the toast", () => browser.state().toast?.kind === "CopiedLinks")
 		}),
 	))
 

@@ -171,7 +171,8 @@ export const makeTabMenus = ({
 		const owner = folderOwner(id)
 		const folder = owner === undefined ? undefined : findFolder(owner.pinnedTree, id)
 		if (owner === undefined || folder === undefined) return
-		const count = pinnedTabsOf(folder.children).length
+		const held = pinnedTabsOf(folder.children).flatMap((each) => tabs.get(each) ?? [])
+		const count = held.length
 		showMenu(
 			"Folder",
 			[
@@ -185,6 +186,15 @@ export const makeTabMenus = ({
 					run: () => {
 						if (folder.collapsed) toggleFolderCollapsed(id)
 						createFolder(owner, id, 0, [])
+					},
+				}),
+				MenuItem.Action({
+					label: "Copy Links",
+					enabled: count > 0,
+					run: () => {
+						// The pages the folder keeps, wherever its tabs are now.
+						copy(held.map((open) => open.pin?.url ?? urlOf(open)).join("\n"))
+						showToast("CopiedLinks")
 					},
 				}),
 				MenuItem.Separator(),

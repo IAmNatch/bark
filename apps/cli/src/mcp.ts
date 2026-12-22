@@ -65,14 +65,20 @@ export const parseCaps = (input: string): Result.Result<ReadonlySet<ToolGroup>, 
 /** Calls one request by its tag; the tag and its params were checked against the same group's schemas. */
 const call = (client: BarkClient, tag: McpTag, params: RequestPayload) => client(tag, params)
 
-const connection = (profile: string) => {
+/**
+ * Sends requests to the Bark running in `profile`, over one connection opened at the first of them and again
+ * after it is lost. It closes with the server: left open, it would keep this process, and Bark's count of
+ * agents, going after the client that started it is gone.
+ */
+const connection = Effect.fnUntraced(function* (profile: string) {
+	const serving = yield* Effect.scope
 	let current: { readonly client: BarkClient; readonly scope: Scope.Closeable } | undefined
 
 	const open = Effect.gen(function* () {
 		if (current !== undefined) return current.client
 		const socket = yield* discover(profile)
 		// The socket and the client live in this scope, which `reset` closes: not just for `make`.
-		const scope = yield* Scope.make()
+		const scope = yield* Scope.fork(serving)
 		const protocol = yield* Layer.buildWithScope(protocolLayer(socket), scope)
 		const client = yield* makeClient.pipe(Effect.provide(protocol), Scope.provide(scope))
 		current = { client, scope }
@@ -96,7 +102,7 @@ const connection = (profile: string) => {
 					: new ControlError({ reason: "NotAvailable", message: `Lost Bark: ${String(error)}` }),
 			),
 		)
-}
+})
 
 /** The requests that take a tab. */
 const TAKES_TAB: ReadonlySet<ControlTag> = new Set(
@@ -113,7 +119,7 @@ const FromTab = Schema.Struct({ tab: TabId })
  * forgotten once that tab is closed. A read on a tab that is gone falls back to the active tab; anything
  * else fails, so that a tab the agent lost is never swapped for one the user is using.
  */
-const sessionTab = (send: ReturnType<typeof connection>) => {
+const sessionTab = (send: Effect.Success<ReturnType<typeof connection>>) => {
 	let last: TabId | undefined
 
 	const remember = (tag: McpTag, params: RequestPayload, success: unknown) => {
@@ -168,9 +174,12 @@ export const statusLine = (status: PageStatus): string =>
 
 /**
  * The part of the browser's state an agent works from: the active profile's tabs with their group's name,
- * those tabs' groups, and who is connected. Themes, profiles, downloads and the sidebar are left out.
+ * those tabs' groups, the profiles it can open a tab in, and who is connected. Themes, downloads and the
+ * sidebar are left out.
  */
-export const slimState = (state: Pick<BrowserState, "tabs" | "activeTabId" | "groups" | "agent">) => {
+export const slimState = (
+	state: Pick<BrowserState, "tabs" | "activeTabId" | "groups" | "profiles" | "activeProfileId" | "agent">,
+) => {
 	const tabs = new Set(state.tabs.map((tab) => tab.id))
 	const groups = state.groups.filter((group) => group.tabs.some((id) => tabs.has(id)))
 	const groupOf = new Map(groups.flatMap((group) => group.tabs.map((id) => [id, group.name] as const)))
@@ -184,6 +193,9 @@ export const slimState = (state: Pick<BrowserState, "tabs" | "activeTabId" | "gr
 			group: groupOf.get(tab.id) ?? null,
 		})),
 		groups: groups.map(({ id, name, color, tabs: members }) => ({ id, name, color, tabs: members })),
+		profiles: state.profiles
+			.filter((profile) => !profile.private)
+			.map(({ id, name }) => ({ id, name, active: id === state.activeProfileId })),
 		agent: state.agent,
 	}
 }
@@ -390,7 +402,7 @@ export const mcpLayer = (
 	Layer.unwrap(
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem
-			const send = sessionTab(connection(profile))
+			const send = sessionTab(yield* connection(profile))
 			const rpcs = [...ControlRpcs.requests.values()].flatMap((rpc) =>
 				rpc._tag !== "watch" &&
 				(codeMode ? CODE_MODE_TOOLS.has(rpc._tag) : caps.has(COMMANDS[rpc._tag].group))

@@ -4,7 +4,7 @@ As in Arc, a download goes straight to Downloads, with no dialog, and into the b
 foot (`apps/shell/src/downloads.ts`), which remembers the last 100 in `downloads.json`. As in Safari and
 Chrome, a finished file is marked as from the internet, so the system looks at it before it first runs:
 the `com.apple.quarantine` attribute on macOS, which Gatekeeper reads, and the `Zone.Identifier` stream
-on Windows (`apps/shell/src/quarantine.ts`). Electron marks nothing itself. A kind of file that runs code
+on Windows (`apps/shell/src/quarantine.ts`). A kind of file that runs code
 (an installer, an app, a script or a shortcut: `.dmg`, `.pkg`, `.sh`, `.command`, `.exe`, `.msi` and the
 like, but not archives) waits, paused, while Bark asks whether to keep it, Discard being the default, and
 Bark asks again before it opens one. A download that waits for an answer (this one, or one from a tab an

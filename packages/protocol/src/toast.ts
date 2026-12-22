@@ -24,7 +24,7 @@ export const ToastKind = Schema.Literals([
 	"CopiedMarkdownUrl",
 	/** The page's URL without the parameters that track who follows it. */
 	"CopiedCleanUrl",
-	/** The links of the tabs picked in the sidebar, one per line (their menu's Copy Links). */
+	/** The links of the tabs picked in the sidebar or held by a folder, one per line (their menu's Copy Links). */
 	"CopiedLinks",
 	...ScreenshotResult.literals,
 	"ClearedCache",

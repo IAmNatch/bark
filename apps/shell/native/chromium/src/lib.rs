@@ -118,14 +118,19 @@ impl SignInCrossing {
 /// The latest of the pumps CEF asked for: each ask replaces the one before, as `cefclient`'s timer does.
 static PUMP_TICKET: AtomicU64 = AtomicU64::new(0);
 
+/// Whether CEF asked for its work since the last beat (`heartbeat`).
+static ASKED: AtomicBool = AtomicBool::new(false);
+
 /// Does CEF's work after `delay_ms`, in place of any pump asked for before, from any thread.
 fn schedule_pump(delay_ms: i64) {
     extern "C" fn due(context: *mut c_void) {
         if context as u64 == PUMP_TICKET.load(Ordering::Acquire) {
             pump();
+            quicken();
         }
     }
     let delay = delay_ms.clamp(0, PUMP_MS);
+    ASKED.store(true, Ordering::Release);
     let ticket = PUMP_TICKET.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
     dispatch(delay, ticket as usize as *mut c_void, due);
     WORK.ask(delay);
@@ -252,7 +257,12 @@ fn pump() {
     // A press is said before the work that brings the page's click it begins.
     #[cfg(target_os = "linux")]
     bark_desktop::poll_presses();
+    let start = Instant::now();
     do_message_loop_work();
+    if start.elapsed() >= SLICE {
+        // CEF stopped for its time, not for want of work, and asks for none of what it left.
+        ASKED.store(true, Ordering::Release);
+    }
     #[cfg(target_os = "linux")]
     desktop::drain_events();
     PUMPING.with(|pumping| pumping.set(false));
@@ -263,6 +273,20 @@ fn pump() {
 
 /// The longest CEF waits for its work while it has any, as `cefclient`'s pump does.
 const PUMP_MS: i64 = 1000 / 30;
+
+/// The longest between two beats once CEF asks for nothing. Its pump says when work is posted to it, but
+/// not of a timer it comes to in its own turn (`MessagePumpExternal::Run` in `browser_message_loop.cc`), so
+/// the beat slows and never stops: such a timer is at most this late. Elsewhere than on the Mac the beat
+/// also brings the window's own events, and keeps its pace.
+const REST_MS: i64 = if cfg!(target_os = "macos") { 250 } else { PUMP_MS };
+
+/// How long CEF works in one turn before it stops with work left (`MessagePumpExternal`'s time slice).
+const SLICE: Duration = Duration::from_millis(10);
+
+/// How long to the beat after next: the shortest while CEF has work, and twice the last while it has none.
+fn next_beat(last: i64, worked: bool) -> i64 {
+    if worked { PUMP_MS } else { (last * 2).clamp(PUMP_MS, REST_MS) }
+}
 
 /// Whether Chromium has anything under way that its work moves along: a page, one being made or closed,
 /// a download, or a request of the shell's.
@@ -280,21 +304,72 @@ fn busy() -> bool {
         .unwrap_or(false)
 }
 
-/// Keeps the pump going while Chromium is busy, at `PUMP_MS`, beside the work CEF schedules.
-fn heartbeat() {
+/// Keeps the pump going while Chromium is busy, beside the work CEF schedules: every `PUMP_MS` while CEF
+/// asks for work, and ever slower, to `REST_MS`, while it does not. Beating at full pace for as long as a
+/// page was open woke the Mac 30 times a second for pages that did nothing.
+fn heartbeat(ticket: u64) {
+    if BEAT.with(Cell::get).is_none_or(|(current, _)| current != ticket) {
+        return;
+    }
     if SHUT.load(Ordering::Acquire) || !busy() {
-        BEATING.with(|beating| beating.set(false));
+        BEAT.with(|beat| beat.set(None));
         return;
     }
     pump();
-    later(PUMP_MS, Box::new(heartbeat));
+    // The work itself may have started another beat (`quicken`).
+    if let Some((current, last)) = BEAT.with(Cell::get)
+        && current == ticket
+    {
+        beat_after(next_beat(last, ASKED.swap(false, Ordering::AcqRel)));
+    }
 }
-thread_local!(static BEATING: Cell<bool> = const { Cell::new(false) });
+thread_local! {
+    /// The beat to come, by its ticket, and how long it waits; none while the heart is still.
+    static BEAT: Cell<Option<(u64, i64)>> = const { Cell::new(None) };
+    static BEATS: Cell<u64> = const { Cell::new(0) };
+}
 
-/// Starts the heartbeat, when it is not going.
+/// Beats after `wait`, in place of the beat to come.
+fn beat_after(wait: i64) {
+    let ticket = BEATS.with(|beats| {
+        beats.set(beats.get() + 1);
+        beats.get()
+    });
+    BEAT.with(|beat| beat.set(Some((ticket, wait))));
+    later(wait, Box::new(move || heartbeat(ticket)));
+}
+
+/// Starts the heartbeat, when it is not going, or has slowed.
 fn beat() {
-    if !BEATING.with(|beating| beating.replace(true)) {
-        later(0, Box::new(heartbeat));
+    match BEAT.with(Cell::get) {
+        None => beat_after(0),
+        Some(_) => quicken(),
+    }
+}
+
+/// Brings a heartbeat that has slowed back to its full pace: CEF has work again.
+fn quicken() {
+    if BEAT.with(Cell::get).is_some_and(|(_, wait)| wait > PUMP_MS) {
+        beat_after(PUMP_MS);
+    }
+}
+
+#[cfg(test)]
+mod beat_tests {
+    use super::*;
+
+    #[test]
+    fn slows_while_cef_asks_for_nothing_and_never_stops() {
+        let mut wait = PUMP_MS;
+        let mut waits = Vec::new();
+        for _ in 0..6 {
+            wait = next_beat(wait, false);
+            waits.push(wait);
+        }
+        assert!(waits.is_sorted() && waits.iter().all(|wait| (PUMP_MS..=REST_MS).contains(wait)));
+        assert_eq!(waits.last(), Some(&REST_MS));
+        assert_eq!(next_beat(REST_MS, true), PUMP_MS);
+        assert_eq!(next_beat(0, false), PUMP_MS);
     }
 }
 

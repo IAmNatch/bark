@@ -18,6 +18,8 @@ mod layout;
 mod material;
 mod metal;
 mod motion;
+#[cfg(target_os = "macos")]
+mod orb;
 mod paint;
 // Windows' alone so far; its tests run everywhere.
 #[cfg(any(target_os = "windows", test))]
@@ -94,6 +96,7 @@ unsafe extern "C" {
     fn bark_command(json: *const c_char);
     fn bark_ask_now(json: *const c_char) -> i32;
     fn bark_handoff_drawn();
+    fn bark_window_drew();
     fn bark_hold(dir: *const c_char) -> i32;
     fn bark_listen_links();
     fn bark_headless();
@@ -446,7 +449,14 @@ fn main() {
         }
         rate::window();
         #[cfg(target_os = "macos")]
+        // SAFETY: this hook runs on the main thread with the window still alive.
+        unsafe {
+            bark_window_drew()
+        };
+        #[cfg(target_os = "macos")]
         surface::present_glass(rt);
+        #[cfg(target_os = "macos")]
+        orb::present(rt);
         #[cfg(not(target_os = "macos"))]
         desktop::frame(rt);
         let focused = rt

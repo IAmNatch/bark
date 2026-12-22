@@ -59,10 +59,12 @@ over what is ticked, in this order:
   nothing in Bark), and what would run as a page Bark never chose to load (`data:`, `javascript:`,
   `view-source:`, `chrome:` and `devtools:` pages, Bark's own `bark:` ones).
 
-Only Favorites follow Arc profile assignments. Sign-ins and extensions still come from Arc's Default
-profile. If selected, they go to the destinations of spaces with pinned or Today tabs, or to the current
-profile when importing neither. A newly created Favorites-only profile receives neither.
-Leave those options off when you want to keep a custom Arc profile's sign-ins separate.
+Favorites and sign-ins follow Arc profile assignments: a space on an Arc profile of its own (Work, say) is
+signed in with that profile's cookies and never with another's (`bringCookies` in
+`apps/shell/src/arc-import.ts`). When that profile isn't on this Mac, as for a space Arc synced from another
+one, the space comes over signed out and the sheet says so. Extensions still come from Arc's Default profile.
+Both go to the destinations of spaces with pinned or Today tabs, or to the current profile, from Default,
+when importing neither. A newly created Favorites-only profile receives neither.
 
 The import keeps running if the sheet is closed; opening it again shows its progress.
 

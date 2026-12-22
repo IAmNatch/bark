@@ -62,6 +62,15 @@ impl Tree {
                 panels.push(panel);
             }
         }
+        #[cfg(target_os = "macos")]
+        if self.plays_orbs && attr("orb").is_some() {
+            let size = number("width").unwrap_or_default();
+            let mut orbs = self.orbs.borrow_mut();
+            match orbs.iter_mut().find(|orb| orb.id == id) {
+                Some(orb) => orb.size = size,
+                None => orbs.push(super::orb::Orb::new(id, size)),
+            }
+        }
         let ink = |k: &str| attr(k).map(|name| self.glyph_ink(name));
         let color = |k: &str| attr(k).and_then(|value| self.tint(value));
         // The grain over the theme, where this part draws it.
