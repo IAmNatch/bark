@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { FolderId, SplitId, TabId } from "@bark/protocol"
+import { FolderId, SplitId, TabId, type TabZone } from "@bark/protocol"
 import { makeBrowserStore, type ChangeSet, shownIdsOf } from "./store.ts"
 import { folderNode, tabNode, tabsOf } from "./pinned.ts"
 
@@ -16,6 +16,38 @@ const seeded = () => {
 	return { store, changes }
 }
 describe("Profile browser state", () => {
+	it("opens a tab at its place in its zone, past the zone's end or before its start alike", () => {
+		const { store } = seeded()
+		const open = (id: string, zone: TabZone, index: number) =>
+			store.dispatch({ _tag: "Insert", id: TabId.make(id), zone, index })
+		open("p1", "Pinned", 4)
+		open("f1", "Favorite", Infinity)
+		open("p2", "Pinned", Infinity)
+		open("p0", "Pinned", -1)
+		open("t1", "Today", 1)
+		expect(store.state.order.map(({ id }) => id)).toEqual(["f1", "p0", "p1", "p2", "a", "t1", "b", "c"])
+		expect(tabsOf(store.state.pinnedTree)).toEqual(["p0", "p1", "p2"])
+	})
+
+	it("puts the first Pinned tab before empty folders, and the next one after them", () => {
+		const { store } = seeded()
+		const folder = folderNode(FolderId.make("empty"), "Empty")
+		store.dispatch({ _tag: "SetPinned", tree: [folder] })
+		const [p1, p2] = [TabId.make("p1"), TabId.make("p2")]
+		store.dispatch({ _tag: "Insert", id: p1, zone: "Pinned", index: Infinity })
+		store.dispatch({ _tag: "Insert", id: p2, zone: "Pinned", index: Infinity })
+		expect(store.state.pinnedTree).toEqual([tabNode(p1), folder, tabNode(p2)])
+	})
+
+	it("brings a split a tab opened into together again when a Pinned tab opens", () => {
+		const { store } = seeded()
+		store.dispatch({ _tag: "Split", id: second, side: "Right", splitId })
+		store.dispatch({ _tag: "Insert", id: TabId.make("between"), zone: "Today", index: 1 })
+		for (const id of ["p1", "p2"])
+			store.dispatch({ _tag: "Insert", id: TabId.make(id), zone: "Pinned", index: Infinity })
+		expect(store.state.order.map(({ id }) => id)).toEqual(["p1", "p2", "a", "b", "between", "c"])
+	})
+
 	it("splits a lone page the way its drop edge says, and inserts or replaces panes by place", () => {
 		const { store } = seeded()
 		const fourth = TabId.make("d")

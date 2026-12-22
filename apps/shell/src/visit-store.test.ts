@@ -255,4 +255,34 @@ describe("openVisitStore", () => {
 			}).total,
 		).toBe(2)
 	})
+	it("counts a search's matches and pages them within a range, on whichever page is asked for", () => {
+		const { store } = profile()
+		const visits = VISITS_PER_PAGE * 2 + 5
+		store.importVisits(
+			Array.from({ length: visits * 2 }, (_, index) => ({
+				...imported(`visit-${index}`, index * 1000),
+				title: index % 2 === 0 ? `Match ${index}` : "Other",
+			})),
+		)
+		const search = { ...filter, text: "match" }
+		expect(store.page(search)).toMatchObject({ total: visits, offset: 0 })
+		const last = store.page({ ...search, offset: 1e6 })
+		expect(last).toMatchObject({ total: visits, offset: VISITS_PER_PAGE * 2 })
+		expect(last.rows.map((row) => row.title)).toEqual([8, 6, 4, 2, 0].map((index) => `Match ${index}`))
+		expect(store.page({ ...search, from: 2, until: 7, offset: VISITS_PER_PAGE })).toMatchObject({
+			total: 3,
+			offset: 0,
+			rows: [{ title: "Match 6" }, { title: "Match 4" }, { title: "Match 2" }],
+		})
+		expect(store.page({ ...search, text: "nothing" })).toEqual({ total: 0, offset: 0, rows: [] })
+	})
+
+	it("counts in recent() the visits an old summary stands for beside those since", () => {
+		const { store } = profile([legacy])
+		store.record(url, "New", 200)
+		store.importVisits([{ ...imported("hidden", 300_000), hidden: true }])
+		expect(store.recent([legacy])).toEqual([
+			{ url, title: "New", favicon: legacy.favicon, lastVisit: 200, visits: legacy.visits + 1 },
+		])
+	})
 })

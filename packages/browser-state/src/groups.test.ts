@@ -61,4 +61,16 @@ describe("groups", () => {
 			["a", ["3", "1"]],
 		])
 	})
+
+	it("shows the groups of two profiles each in its own profile's order", () => {
+		const orders = [
+			[{ id: t("2") }, { id: t("1") }],
+			[{ id: t("4") }, { id: t("3") }],
+		]
+		const orderOf = (tab: TabId) => orders.find((order) => order.some(({ id }) => id === tab))
+		expect(tabsOf(shownGroups([group("a", ["1", "2"]), group("b", ["3", "4"])], orderOf))).toEqual([
+			["a", ["2", "1"]],
+			["b", ["4", "3"]],
+		])
+	})
 })

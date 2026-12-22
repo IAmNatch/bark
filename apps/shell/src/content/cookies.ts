@@ -5,10 +5,23 @@
 import type { CookieDetails } from "@bark/engine"
 import { Schema } from "effect"
 
-const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).hostname : "")
+/** Past this many addresses the hosts kept start over. */
+const HOSTS_KEPT = 4096
+/** The host of each cookie's address, which a sync asks of the same cookies again and again. */
+const hosts = new Map<string, string>()
+
+const hostOf = (url: string) => {
+	const known = hosts.get(url)
+	if (known !== undefined) return known
+	const host = URL.canParse(url) ? new URL(url).hostname : ""
+	if (hosts.size >= HOSTS_KEPT) hosts.clear()
+	hosts.set(url, host)
+	return host
+}
 
 /** The domain a cookie belongs to, without its dot: its host when it is the host's alone. */
-const domainOf = (cookie: CookieDetails) => cookie.domain?.replace(/^\./, "") ?? hostOf(cookie.url)
+const domainOf = ({ domain, url }: CookieDetails) =>
+	domain === undefined ? hostOf(url) : domain.startsWith(".") ? domain.slice(1) : domain
 
 /** Whether the cookie goes to `host` on some path: the host's own, or one of its parent domains'. */
 export const sendsTo = (host: string, cookie: CookieDetails): boolean => {
@@ -17,9 +30,19 @@ export const sendsTo = (host: string, cookie: CookieDetails): boolean => {
 	return cookie.domain === undefined ? host === domain : host === domain || host.endsWith(`.${domain}`)
 }
 
-/** What makes a cookie the same cookie: setting one with the same key replaces it. */
-export const cookieKey = (cookie: CookieDetails) =>
-	`${cookie.name};${cookie.domain === undefined ? "host" : "domain"};${domainOf(cookie)};${cookie.path}`
+const cookieKeys = new WeakMap<CookieDetails, string>()
+
+/**
+ * What makes a cookie the same cookie: setting one with the same key replaces it. Kept with the cookie: a sync
+ * asks it of the same ones at every step.
+ */
+export const cookieKey = (cookie: CookieDetails) => {
+	const known = cookieKeys.get(cookie)
+	if (known !== undefined) return known
+	const key = `${cookie.name};${cookie.domain === undefined ? "host" : "domain"};${domainOf(cookie)};${cookie.path}`
+	cookieKeys.set(cookie, key)
+	return key
+}
 
 /** The cookies of `cookies` that go to the URL's host. */
 export const cookiesForUrl = (cookies: ReadonlyArray<CookieDetails>, url: string) => {

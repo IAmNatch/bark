@@ -144,7 +144,7 @@ const writeLists = (
 		if (!existsSync(path)) {
 			mkdirSync(folder, { recursive: true })
 			// Whole or not at all: a file cut short by a crash would be read as the list from then on.
-			writeFileSync(`${path}.part`, json)
+			writeFileSync(`${path}.part`, json())
 			renameSync(`${path}.part`, path)
 		}
 		return { id, path }
