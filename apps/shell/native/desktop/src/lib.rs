@@ -103,6 +103,18 @@ pub enum CaptionButton {
 pub fn caption(room: Option<(i32, i32)>) {
     native::caption(room)
 }
+/// Moves the main window with the pointer, from a press on the overlay `id` over its title bar's place: as the
+/// title bar's own would, snapping and all. The overlay hears its press end.
+#[cfg(target_os = "windows")]
+pub fn move_window(id: i64) {
+    let child = LAYOUT.with_borrow(|l| l.pages.get(&id).and_then(|page| page.child));
+    native::move_window(child)
+}
+/// What a double click on the title bar does: maximizes the main window, or restores it.
+#[cfg(target_os = "windows")]
+pub fn double_click_title() {
+    native::toggle_maximized()
+}
 /// Hears which caption button the pointer comes on to, or none, and whether it is pressed: the overlay over
 /// them shows it. Call it once the main window is attached.
 #[cfg(target_os = "windows")]

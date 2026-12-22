@@ -13,6 +13,9 @@ pub(crate) struct Tree {
     /// Windows' caption buttons, on an overlay over the main window's (`captions.rs`).
     #[cfg(target_os = "windows")]
     pub(crate) captions: Option<crate::captions::Captions>,
+    /// The press on its title strip moved the window, so its release is no click.
+    #[cfg(target_os = "windows")]
+    pub(crate) window_moved: bool,
     // Opted in by AppKit only on a host able to put a material behind this frame.
     pub(crate) glass_enabled: bool,
     #[cfg(target_os = "macos")]

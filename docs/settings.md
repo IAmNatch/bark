@@ -39,8 +39,9 @@ and every window take it at once (`packages/protocol/src/shortcuts.ts`).
 
 On Windows the main window has no title bar of its own, and Windows' minimize, maximize and close are over its
 top right, with Snap Layouts on maximize: in the unified top bar or the bar over the page, or in a strip above
-the page with the address in the sidebar. They stay in reach while Settings or the palette is open, and go in
-full screen (F11), as in every browser there. A Little Arc keeps the system's title bar.
+the page with the address in the sidebar. They stay in reach while Settings or the palette is open, when a
+drag along the top still moves the window and a double click there maximizes it, and go in full screen (F11),
+as in every browser there. A Little Arc keeps the system's title bar.
 
 Where Bark draws the buttons itself, it draws the window's minimize, maximize and close
 at the top of the sidebar (and at the start of the top bar while the sidebar is hidden), or at the right end
