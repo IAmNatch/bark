@@ -17,7 +17,6 @@ import type {
 } from "@bark/engine"
 import type { Desktop } from "@bark/engine/desktop"
 import {
-	type AddressBarPlace,
 	type LinkKeys,
 	type LittleArcNavigation,
 	LITTLE_ARC_TOOLBAR_HEIGHT,
@@ -29,7 +28,6 @@ import {
 	littleMoveAddress,
 	littleMoveListHeight,
 	littleMoveRows,
-	pageTopOf,
 	type ProfileId,
 	type TabId,
 	type TabZone,
@@ -104,7 +102,8 @@ export interface LittleArcsOptions {
 	readonly showIn: (target: HostWindow) => void
 	/** The active tab's left edge in the main window: the sidebar may be sliding. */
 	readonly tabLeft: () => number
-	readonly addressBar: () => AddressBarPlace
+	/** Where the page's top edge is in the main window, which it never grows into in full screen. */
+	readonly pageTop: () => number
 	/** The id of the next toast, the main window's or a Little Arc's. */
 	readonly nextToastId: () => number
 	/** Whether the Little Arc's page waits on a permission prompt (`site-permissions.ts`). */
@@ -155,7 +154,7 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 		contextMenu,
 		showIn,
 		tabLeft,
-		addressBar,
+		pageTop,
 		nextToastId,
 		promptWaiting,
 		promptsLeft,
@@ -531,7 +530,7 @@ export const makeLittleArcs = (options: LittleArcsOptions) => {
 				window.contentBounds(),
 				LITTLE_ARC_TOOLBAR_HEIGHT,
 				tabLeft(),
-				pageTopOf(addressBar()),
+				pageTop(),
 				sidebarEasing(progress),
 			)
 			little.window.setContentBounds(bounds)

@@ -30,12 +30,16 @@ import { UpdatedCard, UpdateState } from "./updates.ts"
 import { Tab, NowPlaying, Extension, ExtensionInstall, Profile, TabGroup, Split, AgentState } from "./tab.ts"
 
 /** Who draws the window's buttons (`BrowserState.windowButtons`). */
-export const WindowButtons = Schema.Literals(["System", "FullScreen", "Windows", "Hidden"])
+export const WindowButtons = Schema.Literals(["System", "FullScreen", "Windows", "Hidden", "Caption"])
 export type WindowButtons = typeof WindowButtons.Type
 
 /** Whether Bark draws the window controls, including when the user has hidden them. */
 export const drawsOwnButtons = (buttons: WindowButtons): boolean =>
 	buttons === "Windows" || buttons === "Hidden"
+
+/** Whether the address can be in the unified top bar: where the window has no title bar of the system's. */
+export const offersUnified = (buttons: WindowButtons): boolean =>
+	drawsOwnButtons(buttons) || buttons === "Caption"
 
 /**
  * Bark's icon in the macOS Dock (Settings ▸ Appearance ▸ App icon): its own, or one of the alternates drawn
@@ -321,7 +325,9 @@ export const BrowserState = Schema.Struct({
 	 * and zoom where they were. `Windows`: off macOS the sidebar's top row draws minimize, maximize and
 	 * close, where the traffic lights would be, rather than the system's over the page's top right.
 	 * `Hidden`: off macOS, the user turned them off (Settings ▸ General ▸ Show window buttons), as a tiling
-	 * window manager's keys move, resize and close the window; nothing is drawn in their place.
+	 * window manager's keys move, resize and close the window; nothing is drawn in their place. In full screen
+	 * on Windows it is this too. `Caption`: Windows' own, with its Snap Layouts, over the window's top right
+	 * and over what the UI draws there, which leaves them room (`CAPTION_WIDTH`).
 	 */
 	windowButtons: WindowButtons,
 	/** How solid the window's backdrop is, from `MIN_WINDOW_OPACITY` to 1 (Settings ▸ Appearance). */

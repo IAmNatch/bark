@@ -82,6 +82,11 @@ export interface TextureAnswer {
 export interface DesktopDefinition {
 	/** Window controls, focus reporting and file manager terminology come from the desktop. */
 	readonly drawsWindowButtons: boolean
+	/**
+	 * Whether the system draws them over the window's top right instead, on what the UI draws there: Windows,
+	 * whose host gives the main window no title bar (`Titlebar` in `native/rune/src/main.rs`).
+	 */
+	readonly drawsCaption: boolean
 	readonly reportsAppResignation: boolean
 	/**
 	 * Whether the hidden sidebar can come out over the page (`floating-sidebar.ts`): the host cuts the pages

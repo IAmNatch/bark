@@ -1273,6 +1273,14 @@ pub(crate) fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
         {
             cx.focus_ring(2., -2., color)
         }
+        // Windows' caption buttons, over whichever bar is under them (`themePaint` in `Styles.ts`). A window
+        // without them (`App::titlebar`) takes neither.
+        if let Some(height) = tree.palette.get("caption-height").and_then(|v| v.parse().ok()) {
+            cx.titlebar_height(height)
+        }
+        if let Some(ink) = tree.palette_color("caption-ink") {
+            cx.caption_color(ink)
+        }
         let tiles = if tree.palette.get("grain").is_some_and(|v| v != "0") {
             cx.layout_with("0", |[_, _, w, h]| {
                 ((w / TILE).ceil() as usize, (h / TILE).ceil() as usize)

@@ -224,6 +224,11 @@ export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								"class",
 								v.open === true ? "address-actions open" : "address-actions",
 							)
+						else if (v.kind === "start") kit.attr(node, "class", "unified-start")
+						else if (v.kind === "center") kit.attr(node, "class", "unified-center")
+						else if (v.kind === "end") kit.attr(node, "class", "unified-end")
+						else if (v.kind === "addressLeading") kit.attr(node, "class", "unified-leading")
+						else if (v.kind === "addressTrailing") kit.attr(node, "class", "unified-trailing")
 						else kit.attr(node, "class", undefined)
 					},
 				}

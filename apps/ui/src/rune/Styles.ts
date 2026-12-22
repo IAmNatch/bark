@@ -1,6 +1,7 @@
 import { Option, Schema } from "effect"
 import { resolveStyle, Style, type Color } from "@bark/mod-ui/style"
 import {
+	type AddressBarPlace,
 	type Backdrop,
 	type BrowserState,
 	FLOATING_EDGE,
@@ -9,9 +10,12 @@ import {
 	floatingKeep,
 	hexOfHsl,
 	SIDEBAR_WIDTH,
+	CAPTION_WIDTH,
 	CONTENT_INSET,
 	textureOf,
+	pageTopOf,
 	TOP_BAR_HEIGHT,
+	UNIFIED_BAR_HEIGHT,
 } from "@bark/protocol"
 import { activeTab } from "../tabs.ts"
 import { sidebarFavoritesColumns, sidebarFavoriteWidth } from "../favorites-grid.ts"
@@ -209,6 +213,21 @@ const recipes = new Map<string, ShellStyle>(
 			radii: [10, 10, 0, 0],
 		},
 		"top-bar-end": strip,
+		// The unified bar, across the window: navigation, the address in its middle, the extensions. Its ends
+		// share what the address leaves, so it stays in the window's middle however much each holds.
+		"unified-bar": {
+			layout: "row",
+			height: UNIFIED_BAR_HEIGHT,
+			inset: [0, 8, 0, 8],
+			foreground: "text",
+			windowDrag: true,
+		},
+		"unified-start": { ...strip, expand: true },
+		"unified-center": { layout: "row", width: 440 },
+		"unified-end": { ...strip, gap: 4, expand: true, justify: "end" },
+		// As wide as each other, so the site's name is in the pill's middle.
+		"unified-leading": { ...strip, width: 54 },
+		"unified-trailing": { ...strip, width: 54, justify: "end" },
 		extensions: { layout: "row", gap: 5 },
 		"address-actions": strip,
 		"address-site": { layout: "row", expand: true, fullHeight: true, inset: [0, 8, 0, 8] },
@@ -441,18 +460,33 @@ export const sidebarGeometry = (
 }
 export const styleEnvironment = (browser: BrowserState | null) => {
 	const hidden = browser?.sidebarVisible === false
+	const caption = browser?.windowButtons === "Caption"
 	return {
 		hidden,
+		caption,
+		unified: browser?.addressBar === "Unified",
+		pageTop: pageTopOf(browser?.addressBar ?? "Sidebar", caption),
 		square: browser?.pageSquare === true,
 		top: browser?.addressBar === "TopBar",
 		lights: hidden && browser?.windowButtons === "System",
 		light: shownTheme(browser).backdrop.scheme === "Light",
 	}
 }
+/**
+ * Windows' caption buttons in each layout, as tall as what they stand in. The bar over the page is in from the
+ * window's top, so there they reach as far past its foot, under the page, which puts them in its middle.
+ */
+const captionOf = (place: AddressBarPlace) =>
+	place === "TopBar"
+		? { height: 2 * CONTENT_INSET + TOP_BAR_HEIGHT, bar: true }
+		: { height: pageTopOf(place, true), bar: false }
+
 export const paintEnvironment = (browser: BrowserState | null) => ({
 	backdrop: shownTheme(browser).backdrop,
 	page: browser?.addressBar === "TopBar" ? activeTab(browser)?.color : null,
 	opacity: shownWindowOpacity(browser),
+	/** How tall Windows' caption buttons are, and whether they are on the page's colour; `null` with none. */
+	caption: browser?.windowButtons === "Caption" ? captionOf(browser.addressBar) : null,
 })
 
 // A picker preview needs only the gradient. Building text and toolbar roles
@@ -475,10 +509,11 @@ export const backdropPaint = (backdrop: Backdrop, colors = blendedColors(backdro
 	return attrs
 }
 
-type ThemePaintInputs = Omit<ReturnType<typeof paintEnvironment>, "opacity"> & { readonly opacity?: number }
+type ThemePaintInputs = Omit<ReturnType<typeof paintEnvironment>, "opacity" | "caption"> &
+	Partial<Pick<ReturnType<typeof paintEnvironment>, "opacity" | "caption">>
 
 // One table on the root. Dragging a theme handle must never rewrite all the rows.
-export const themePaint = ({ backdrop, page, opacity = 1 }: ThemePaintInputs) => {
+export const themePaint = ({ backdrop, page, opacity = 1, caption = null }: ThemePaintInputs) => {
 	const tokens = themeTokens(backdrop)
 	const ink = palette(tokens)
 	const bar = { ...ink }
@@ -516,6 +551,11 @@ export const themePaint = ({ backdrop, page, opacity = 1 }: ThemePaintInputs) =>
 		const warning = sitePaint(light).blocked
 		attrs[on + "-warning"] = warning
 		attrs[on + "-warning-wash"] = mixSrgb(warning, 0.1, light ? "#ffffff" : "#000000")
+	}
+	// Windows' caption buttons, which its host draws (`view` in `layout.rs`), in the ink of what is under them.
+	if (caption !== null) {
+		attrs["caption-height"] = String(caption.height)
+		attrs["caption-ink"] = caption.bar ? bar.text : ink.text
 	}
 	// `--shine`: the light the sidebar's address catches while its page loads.
 	attrs["ink-shine"] = tokens.light ? mixSrgb(ink.accent, 0.6, "#ffffff") : "#ffffff"
@@ -567,6 +607,10 @@ interface StyleEnvironment {
 	readonly hidden: boolean
 	readonly lights: boolean
 	readonly square: boolean
+	readonly caption: boolean
+	readonly unified: boolean
+	/** Where the page starts, down from the window's top: under a bar, or Windows' caption buttons. */
+	readonly pageTop: number
 	/** The page's inset from the window's edges: none when it is square (`pageSquare`). */
 	readonly inset: number
 }
@@ -582,6 +626,7 @@ interface StylePart extends Part, TabPart, FootPart {
 }
 const top = (part: StylePart) => part.env.top
 const sidebar = (part: StylePart) => !part.env.top
+const unified = (part: StylePart) => part.env.unified
 const square = (part: StylePart) => part.env.square
 /** `rule` for the main window: what a part's recipe says, before it is turned to attributes. */
 const recipe = rule<StylePart, Recipe>
@@ -611,10 +656,23 @@ const SIDEBAR_ADDRESS: ShellStyle = {
 	hover: "pressed",
 }
 
+const UNIFIED_ADDRESS: ShellStyle = {
+	...strip,
+	expand: true,
+	height: 28,
+	margin: [0, 0, 0, 0],
+	inset: [0, 2, 0, 2],
+	radius: 9,
+	background: "field",
+	shadow: "field",
+	hover: "pressed",
+}
+
 /** What a part's recipe says beyond its classes' own: where it is and what state it is in. */
 const RECIPES: ReadonlyArray<Rule<StylePart, Recipe>> = [
 	recipe(".address", TOP_ADDRESS, top),
 	recipe(".address", SIDEBAR_ADDRESS, sidebar),
+	recipe(".address", UNIFIED_ADDRESS, unified),
 	// Square in full screen (`pageSquare`), what the UI draws in the page's place, and the bar over it, has
 	// square corners too.
 	recipe(".split-pane, .empty-page, .page-waking, .page-problem", { radius: 0 }, square),
@@ -622,7 +680,7 @@ const RECIPES: ReadonlyArray<Rule<StylePart, Recipe>> = [
 	// Square, as the shell lays the page: no inset but the top bar's room.
 	recipe(".content", ({ env }, r) => {
 		r.inset = [
-			env.top ? CONTENT_INSET + TOP_BAR_HEIGHT : env.inset,
+			env.pageTop === CONTENT_INSET ? env.inset : env.pageTop,
 			env.inset,
 			env.inset,
 			env.hidden ? env.inset : 0,
@@ -632,6 +690,23 @@ const RECIPES: ReadonlyArray<Rule<StylePart, Recipe>> = [
 	// bar one card frames both (`card`, below), and each pane of a split frames itself (`Host`).
 	recipe(".split-pane", { shadow: "page" }, sidebar),
 	recipe(".address-site", { inset: [0, 4, 0, 12] }, sidebar),
+	recipe(".address-site", { inset: [0, 6, 0, 6], justify: "center" }, unified),
+	// `.unified-address .address-button`: the pill is lower than the sidebar's.
+	recipe(".address-button", { width: 24, height: 24, radius: 6 }, unified),
+	// The sidebar starts under the unified bar. A margin, as its own edges move the window: over the bar's
+	// buttons they would take the presses.
+	recipe(".sidebar", { margin: [UNIFIED_BAR_HEIGHT - 6, 0, 0, 0] }, unified),
+	// With no top row, its first row starts level with the page's card.
+	recipe(".sidebar", { inset: [2, 8, 6, 8] }, ({ env }) => env.caption && env.top),
+	// The bars leave Windows' caption buttons their room, at the window's very edge. The unified bar's other
+	// end gives as much, which keeps the address in the window's middle.
+	recipe(
+		".unified-start, .unified-end",
+		{ inset: [0, CAPTION_WIDTH - CONTENT_INSET, 0, 0] },
+		({ env }) => env.caption,
+	),
+	// Over the page there is no bar beside them: what is left of their strip moves the window.
+	recipe(".content", { windowDrag: true }, ({ env }) => env.caption && !env.top && !env.unified),
 	recipe(".address-actions:not(.open)", { reveal: true }, top),
 	// The palette's editing reaches the site's parts, which then show the whole URL.
 	recipe(".editing > .address-site", ({ classes }) => classes.push("editing")),
@@ -645,7 +720,7 @@ const RECIPES: ReadonlyArray<Rule<StylePart, Recipe>> = [
 	recipe(".copied, .active.address-button", { foreground: "accent" }),
 	recipe("button.open, button.opening", { background: "hover" }),
 	recipe(".top-bar", ({ env }, r) => {
-		r.inset = [0, 4, 10, env.lights ? 68 : 4]
+		r.inset = [0, env.caption ? CAPTION_WIDTH + 4 - env.inset : 4, 10, env.lights ? 68 : 4]
 	}),
 	everyRecipe(styleTab),
 	// `.live-folder-key` in a mod's header: the refresh button.
@@ -740,6 +815,8 @@ const DRESSES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	}),
 	dress(".address.loading", { loadingBar: "bar-accent" }, top),
 	dress(".address.loading", { shine: "ink-shine" }, sidebar),
+	// In a narrow window the address gives way before what is beside it.
+	dress(".unified-center", { shrink: "1" }),
 	dress(".profile-viewport", { clip: "1" }),
 ]
 
@@ -761,7 +838,10 @@ const FINISHES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	dress(".split-panes", ({ env }, a) => {
 		a.dropInset = String(env.inset)
 	}),
+	dress(".unified-bar", { left: "0", top: "0", right: "0" }),
 	dress(".sidebar-edge", { top: "0", height: "100%", width: "6" }),
+	// Not over the bar's own controls.
+	dress(".sidebar-edge", { top: String(UNIFIED_BAR_HEIGHT) }, unified),
 	// `.sidebar-edge-drop`: out of flow down either side of the tab list while a tab is dragged, and lit
 	// while the tab is held there, on its way to the profile beside it.
 	dress(".sidebar-edge-drop.previous", { pin: numberRow("pin", [0, 0, null, 0]), width: "6" }),
@@ -841,14 +921,24 @@ export const compileStyles = ({
 	top,
 	lights,
 	square = false,
+	caption = false,
+	unified = false,
+	pageTop = top ? CONTENT_INSET + TOP_BAR_HEIGHT : CONTENT_INSET,
 	// The scheme a window has before it knows its theme.
 	light = true,
-}: Omit<ReturnType<typeof styleEnvironment>, "light" | "square"> & {
-	readonly light?: boolean
-	readonly square?: boolean
-}) => {
+}: Pick<ReturnType<typeof styleEnvironment>, "hidden" | "top" | "lights"> &
+	Partial<ReturnType<typeof styleEnvironment>>) => {
 	const root: Computed = { attrs: {}, classes: [], bar: false, inherited: [] }
-	const env: StyleEnvironment = { top, hidden, lights, square, inset: square ? 0 : CONTENT_INSET }
+	const env: StyleEnvironment = {
+		top,
+		hidden,
+		lights,
+		square,
+		caption,
+		unified,
+		pageTop,
+		inset: square ? 0 : CONTENT_INSET,
+	}
 	const cache = new WeakMap<Computed, Map<string, Computed>>()
 	return (el: Element, parent: Computed = root, isLight = light): Computed => {
 		const names = el.attrs.get("class") ?? ""

@@ -100,6 +100,7 @@ export const makeDesktopPlatform = ({
 					platform,
 					revealLabel: revealLabel(platform),
 					drawsWindowButtons: false,
+					drawsCaption: platform === "win32",
 					nativeToasts: false,
 					// Nothing cuts the native pages here yet, so the hidden sidebar stays hidden (`floatsSidebar`).
 					floatsSidebar: false,

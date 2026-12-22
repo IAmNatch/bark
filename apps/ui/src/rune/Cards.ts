@@ -466,7 +466,7 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 	const inner = EDITOR.width - 2 * EDITOR.padding
 	if (has("te-page-blank") && state) {
 		const left = pageLeft(state)
-		const top = pageTopOf(state.addressBar)
+		const top = pageTopOf(state.addressBar, state.windowButtons === "Caption")
 		const width = Math.max(1, w - left - CONTENT_INSET)
 		const { backdrop } = shownTheme(state)
 		const colors = blendedColors(backdrop)

@@ -80,7 +80,8 @@ export const addressAnchor = (
 						Match.when("System", () => BAR_PADDING_UNDER_LIGHTS),
 						Match.when("FullScreen", () => BAR_PADDING),
 						Match.when("Windows", () => BAR_PADDING + CAPTION_BUTTONS_WIDTH),
-						Match.when("Hidden", () => BAR_PADDING),
+						// Windows' own are at the bar's other end.
+						Match.whenOr("Hidden", "Caption", () => BAR_PADDING),
 						Match.exhaustive,
 					)
 			return {

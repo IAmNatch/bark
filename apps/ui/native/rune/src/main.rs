@@ -19,6 +19,10 @@ mod material;
 mod metal;
 mod motion;
 mod paint;
+// Windows' alone so far; its tests run everywhere.
+#[cfg(any(target_os = "windows", test))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod place;
 mod pseudo;
 mod rate;
 #[cfg(target_os = "macos")]
@@ -310,7 +314,11 @@ fn main() {
         .window_options(WindowOptions {
             transparent: cfg!(target_os = "macos"),
             ..WindowOptions::default()
-        })
+        });
+    // Where it was last time, in place of the size above.
+    #[cfg(target_os = "windows")]
+    let app = desktop::reopen(app);
+    let app = app
         .font_smoothing(SMOOTHING)
         .compositor({
             #[cfg(target_os = "macos")]
@@ -327,6 +335,10 @@ fn main() {
             traffic_lights: Some((18., 18.)),
             drag_regions: true,
         });
+    // No title bar of the system's: Bark draws to the window's top, and Rune the caption buttons over it as
+    // Windows' own, with its Snap Layouts, resize edges and window menu. `view` says how tall they are.
+    #[cfg(target_os = "windows")]
+    let app = app.titlebar(rune::Titlebar::new(42.));
     // No Dock icon, no menu bar and no activation at launch (`Headless.swift` keeps it so after).
     let app = if headless() { app.accessory() } else { app };
     // A link another app opens while Bark is the default browser, the one that launched it among
@@ -340,6 +352,10 @@ fn main() {
         .on_focus(|_, active, _| {
             if active {
                 desktop::activate_main()
+            } else {
+                // As the person goes elsewhere, for a Bark that ends without being asked to.
+                #[cfg(target_os = "windows")]
+                desktop::keep_place()
             }
         })
         .on_close(|_, _| {
