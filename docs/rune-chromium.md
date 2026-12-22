@@ -175,6 +175,15 @@ The Chromium smoke run (`BARK_TRIAL_SMOKE=1`) prints each security component's v
 finishes (`bark-chromium: security component …`), and Translate's setting as Chromium holds it
 (`bark-chromium: preference translate.enabled Some(false) …`).
 
+## The message pump
+
+Bark does Chromium's main-thread work itself (`pump` in `native/chromium/src/lib.rs`) when CEF asks for it
+(`on_schedule_message_pump_work`). CEF does not ask for all of it: its pump says nothing of a timer it comes
+to in its own turn, or of what it leaves when a turn's 10 ms run out (`browser_message_loop.cc`). So a
+heartbeat does the work too while Chromium has a page. It beats 30 times a second while CEF asks for work
+or runs out of time, and slows to 4 on the Mac while it does neither, so a timer CEF did not mention is at
+most 250 ms late there. A CEF patch that asked for those too would let the heartbeat go.
+
 ## Memory
 
 Of Chromium's memory policies, Bark has one so far:
