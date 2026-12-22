@@ -10,6 +10,9 @@ use std::cell::RefCell;
 #[derive(Default)]
 pub(crate) struct Tree {
     pub(crate) surface: i32,
+    /// Windows' caption buttons, on an overlay over the main window's (`captions.rs`).
+    #[cfg(target_os = "windows")]
+    pub(crate) captions: Option<crate::captions::Captions>,
     // Opted in by AppKit only on a host able to put a material behind this frame.
     pub(crate) glass_enabled: bool,
     #[cfg(target_os = "macos")]

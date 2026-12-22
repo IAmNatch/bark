@@ -339,6 +339,15 @@ impl Scene {
         let corner = (w / 2. + MARK * (0.5 - EYE_X)).hypot(h / 2. + MARK * (0.5 - EYE_Y));
         p >= self.reveal_length || self.clear(p) >= corner
     }
+    /// The ink that reads on the scene's top right: the welcome's light is over black in either scheme, and
+    /// everything else is on its paper.
+    #[cfg(target_os = "windows")]
+    pub fn caption_ink(&self) -> Option<Color> {
+        if matches!(self.phase.as_str(), "" | "Idle") {
+            return None;
+        }
+        hex(ink(self.art.dark || (self.welcome.is_some() && self.phase != "Opening")))
+    }
     // The radius of the mask's clear middle, which starts as the eye.
     fn clear(&self, p: f32) -> f32 {
         let hole = MARK * EYE_R;
