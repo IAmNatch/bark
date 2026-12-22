@@ -14,6 +14,8 @@ whole before anyone answers: kept, it takes its own name; discarded, it is delet
 Closing the tab a download came from, or the tab going to sleep, does not stop the download: on
 Chromium the tab's browser stays open out of sight until the download ends.
 
+**Clear List**, in the big view, forgets every download but those still arriving; the files stay.
+
 While one arrives the bucket says how much of it has, then, after two seconds, how long the rest takes at
 the pace of the last ten ("12 min left · 1.2 GB"), until nothing more arrives for five.
 

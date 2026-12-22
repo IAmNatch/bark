@@ -84,6 +84,7 @@ export const makeDownloadBucket = Effect.fn("Browser.makeDownloadBucket")(functi
 		| "DragDownload"
 		| "ShowDownloadMenu"
 		| "OpenDownloadsFolder"
+		| "ClearDownloads"
 	> = {
 		OpenDownloads: ({ anchor, expanded }) => open(anchor, expanded),
 		OpenDownload: ({ id }) => {
@@ -99,6 +100,7 @@ export const makeDownloadBucket = Effect.fn("Browser.makeDownloadBucket")(functi
 			closeOverlay()
 			downloads.openFolder()
 		},
+		ClearDownloads: () => downloads.forgetSince(0),
 	}
 
 	return {

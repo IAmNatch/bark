@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs"
+import { existsSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { DownloadId, type Download } from "@bark/protocol"
 import { TestClock } from "effect/testing"
@@ -104,6 +104,34 @@ it("expands the five most recent downloads to reveal older files", () =>
 			yield* publish
 			yield* play.expect(oldest).toExist()
 			expect(browser.state().overlay).toMatchObject({ _tag: "Downloads", expanded: true })
+		}),
+	))
+
+it("clears the list but for what still arrives, and keeps the files", () =>
+	withBrowserPlay(({ play, memory }, browser, root) =>
+		Effect.gen(function* () {
+			const { profile } = browser.session()
+			const start = (name: string) =>
+				memory.downloads.start({ profile, url: "https://files.example/" + name })
+			const arriving = start("arriving.txt")
+			memory.downloads.arrive(arriving, 4)
+			browser.run({ _tag: "OpenDownloads", anchor: null, expanded: true })
+			yield* publish
+			yield* play.expect(Locator.text("arriving.txt")).toExist()
+			yield* play.expect(button("Clear List")).toBeAbsent()
+			memory.downloads.arrive(start("done.txt"))
+			memory.downloads.fail(start("failed.txt"))
+			yield* publishUntil(
+				"the others to end",
+				() => browser.state().downloads.filter((each) => each.state === "Progressing").length === 1,
+			)
+			yield* play.click(button("Clear List"))
+			yield* publish
+			expect(browser.state().downloads.map((each) => each.name)).toEqual(["arriving.txt"])
+			expect(existsSync(join(root, "Downloads", "done.txt"))).toBe(true)
+			expect(browser.state().overlay?._tag).toBe("Downloads")
+			yield* play.expect(button("Clear List")).toBeAbsent()
+			expect(memory.downloads.arrive(arriving)).toBe(true)
 		}),
 	))
 

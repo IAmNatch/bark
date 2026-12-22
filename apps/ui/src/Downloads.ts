@@ -49,6 +49,7 @@ const DownloadsMessage = UiSchema.TaggedEnum({
 	ClickedBucket: {},
 	ClickedShowAll: {},
 	ClickedOpenFolder: {},
+	ClickedClear: {},
 	ClickedClose: {},
 	ClickedDownload: { id: DownloadId },
 	ClickedReveal: { id: DownloadId },
@@ -153,6 +154,15 @@ const Big = (h: H, browser: BrowserState, now: number) => [
 			h.heading.level("2").children("Downloads"),
 			h.badge.label(String(browser.downloads.length)),
 			h.spacer,
+			...(browser.downloads.every(isActive)
+				? []
+				: [
+						h.button
+							.variant("secondary")
+							.icon("trash")
+							.label("Clear List")
+							.on("press", DownloadsMessage.ClickedClear()),
+					]),
 			h.button
 				.variant("secondary")
 				.icon("folders")
@@ -224,6 +234,7 @@ const DownloadsNoDeps = DownloadsDef.make({
 				),
 			),
 		ClickedOpenFolder: ($) => $.run(send(ShellCommand.cases.OpenDownloadsFolder.make({}))),
+		ClickedClear: ($) => $.run(send(ShellCommand.cases.ClearDownloads.make({}))),
 		ClickedClose: ($) => $.run(closeOverlay),
 		ClickedDownload: ($, { id }) => {
 			const download = $.model.browser?.downloads.find((each) => each.id === id)
