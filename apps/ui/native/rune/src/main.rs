@@ -570,10 +570,22 @@ mod tests {
         fn bark_fullscreen_check() -> i32;
     }
 
+    // The native checks take turns. Core Animation's state is the process's: a check's layers in no window
+    // lost their animations when another check's views committed on a thread beside it, and the handoff
+    // check failed (16 or 15) in most parallel runs.
+    #[cfg(target_os = "macos")]
+    static APPKIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(target_os = "macos")]
+    fn appkit_turn() -> std::sync::MutexGuard<'static, ()> {
+        APPKIT.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     #[cfg(target_os = "macos")]
     fn handoff_composites_window_frame_without_screen_recording_permission() {
         // SAFETY: builds an offscreen window and temporary folder without touching shared state.
+        let _turn = appkit_turn();
         assert_eq!(unsafe { bark_handoff_check() }, 0);
     }
 
@@ -581,6 +593,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn fullscreenable_windows_declare_full_screen_primary_and_little_arcs_opt_out() {
         // SAFETY: constructs unshown NSWindow instances without touching shared state.
+        let _turn = appkit_turn();
         assert_eq!(unsafe { bark_fullscreen_check() }, 0);
     }
 
@@ -591,6 +604,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn a_press_over_the_floating_sidebar_goes_past_the_pages_to_it() {
         // SAFETY: the check builds its own views and puts back the shared cover and page test it changes.
+        let _turn = appkit_turn();
         assert_eq!(unsafe { bark_floating_check() }, 0);
     }
 
@@ -613,6 +627,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn rune_hears_the_pointer_while_a_page_or_a_surface_has_the_keyboard() {
         // SAFETY: the check builds its own views and touches no window or shared state.
+        let _turn = appkit_turn();
         assert_eq!(unsafe { bark_pointer_check() }, 0);
     }
 
