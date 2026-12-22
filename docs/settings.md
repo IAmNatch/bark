@@ -55,21 +55,20 @@ Glass, Midnight, Ember and Forest). The chosen one shows large above the grid wi
 and **Change App Icon…** in the Bark menu and the palette opens Settings there. It applies at once and at
 every launch, and is kept in `layout.json` (`appIcon`, Bark's own when missing or one this Bark does not
 know). Finder, Launchpad and the Applications folder keep Bark's own icon: macOS lets an app change only its
-Dock picture while it runs (`app.dock.setIcon`).
+Dock picture while it runs (`showDockIcon` in `apps/shell/native/macos/Desktop.swift`).
 
 Each icon is an Icon Composer document: Bark's own is `assets/brand/Bark.icon`, the alternates are in
-`assets/brand/app-icons`. The Electron build rendered them with Xcode 26's `ictool` into
-Dock pictures; the Rune app has no Dock icon of its own yet (`AppIcon` in its host limits). A packaged Bark with its own icon chosen leaves the Dock to its bundle,
-which macOS draws in light, dark, clear or tinted; once another was shown, Bark's own comes back as a picture
-in the system's light or dark, and follows it (`apps/shell/src/app-icon.ts`). The pictures Settings shows are
-committed in `apps/ui/public/app-icons`; `scripts/app-icons.sh` renders them again after a document changes.
+`assets/brand/app-icons`. The build renders them with Xcode 26's `ictool` into Dock pictures
+(`apps/shell/scripts/dock-icons.ts`); built without it, Bark runs and the Dock keeps Bark's own icon. A
+packaged Bark with its own icon chosen leaves the Dock to its bundle, which macOS draws in light, dark, clear
+or tinted; once another was shown, Bark's own comes back as a picture in the system's light or dark, and
+follows it (`apps/shell/src/app-icon.ts`). The pictures Settings shows are committed in
+`apps/ui/public/app-icons`; `scripts/app-icons.sh` renders them again after a document changes.
 
-Installing an extension asks first, as Chrome does, whether it comes from the Web Store's Add button or
-from Settings: "Add “Dark Reader”?", with what it can do in Chrome's words (read and change your data on
-all websites or on the sites it names, read your browsing history, manage your downloads, …) and Add
-Extension or Cancel. The lines come from its manifest's permissions, host permissions and where its content
-scripts run (`packages/engine/src/ExtensionManifest.ts`); a permission Chrome installs without a word says
-nothing, and one Bark has no words for is named as it is. Settings downloads the extension before asking
-and deletes it again on Cancel. The store's button asks through `electron-chrome-web-store`'s
-`beforeInstall`. Extensions an agent installs (it asks in its own dialog), Arc's that an import brings
-over and `BARK_EXTENSIONS` are not asked about again.
+Installing an extension from Settings asks first, as Chrome does: "Add “Dark Reader”?", with what it can do in
+Chrome's words (read and change your data on all websites or on the sites it names, read your browsing
+history, manage your downloads, …) and Add Extension or Cancel. The lines come from its manifest's
+permissions, host permissions and where its content scripts run (`packages/engine/src/ExtensionManifest.ts`);
+a permission Chrome installs without a word says nothing, and one Bark has no words for is named as it is.
+Settings downloads the extension before asking and deletes it again on Cancel. Extensions an agent installs
+(it asks in its own dialog), Arc's that an import brings over and `BARK_EXTENSIONS` are not asked about again.
