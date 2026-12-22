@@ -118,6 +118,8 @@ type ObView = typeof OnboardingView.props.Type
 /** Shows what comes next on the parts already drawn, or says that they have to be drawn again. */
 type Update<A> = (next: A) => boolean
 
+const isUsage = (extraClass: string) => extraClass === "ob-usage"
+
 const decodeOb = Schema.decodeUnknownOption(OnboardingView.props)
 const decodeKey = Schema.decodeUnknownOption(Schema.Struct({ key: Schema.String }))
 
@@ -324,8 +326,11 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 										return false
 									kit.setText(titleText, next.title)
 									kit.setText(metaText, next.meta)
-									if (next.checked !== null)
-										kit.attr(btn, "aria-checked", ariaFlag(next.checked))
+									kit.attr(
+										btn,
+										"aria-checked",
+										next.checked === null ? undefined : ariaFlag(next.checked),
+									)
 									kit.attr(btn, "aria-pressed", ariaFlag(next.pressed))
 									return true
 								})
@@ -335,13 +340,15 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 									next._tag !== "Parts" ||
 									next.role !== block.role ||
 									next.ariaLabel !== block.ariaLabel ||
+									// The usage block is drawn in the privacy card, which the others are not.
+									isUsage(next.extraClass) !== isUsage(block.extraClass) ||
 									next.rows.length !== rows.length
 								)
 									return false
 								kit.attr(parts, "class", classOf(next.extraClass))
 								return next.rows.every((row, i) => rows[i]?.(row) === true)
 							}
-							if (block.extraClass === "ob-usage") {
+							if (isUsage(block.extraClass)) {
 								privacy = kit.el("div", { class: NativeClass.obPrivacy })
 								kit.append(privacy, parts)
 								put(privacy)
