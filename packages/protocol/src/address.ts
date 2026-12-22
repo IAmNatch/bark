@@ -91,8 +91,19 @@ const SCRIPT = /^(javascript|vbscript):/i
 const SCHEME = /^([a-z][a-z0-9+.-]*:\/\/|(about|data|mailto|blob|view-source):)/i
 /** An address with an authority but no host in it (`https://`, `http:///x`): `file:///` alone may have none. */
 const NO_HOST = /^(?!file:)[a-z][a-z0-9+.-]*:\/\/([/?#]|$)/i
-/** A host, its labels in any script (`münchen.de`, `例え.jp`), with a port, and a path, query or fragment, or not. */
-const HOST_LIKE = /^(localhost|[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+)(?::(\d+))?(?:[/?#].*)?$/iu
+/**
+ * A host with a port, and a path, query or fragment, or not: labels in any script (`münchen.de`, `例え.jp`),
+ * a bracketed IPv6 address (`[::1]`), or a single name whose port says it is one (`macbook:3000`, and not
+ * `John3:16`, `error:404` or `tel:5550100`).
+ */
+const HOST_LIKE =
+	/^(localhost|[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+|\[[\da-f]*:[\da-f]*:[\da-f:.]*\]|(?!(?:https?|tel|sms):)[a-z][a-z\d-]*(?=:(?:80|\d{4,5})(?:[/?#]|$)))(?::(\d+))?(?:[/?#].*)?$/iu
+/**
+ * The names reached over `http://` when the scheme is left out, as in Chrome: a single name, IPv6 and the
+ * endings kept for this computer and the local network, for which no public certificate is given. A name that
+ * starts with an IP address (`192.168.0.1.nip.io`) leads to it, and is reached as it is.
+ */
+const LOCAL_NAME = /^[^.]+$|^\[|^(?:\d{1,3}\.){4}|\.(localhost|local|lan|test|internal|home\.arpa)$/i
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/
 const MAX_PORT = 65_535
 /**
@@ -132,12 +143,12 @@ const hostAddress = (text: string): string | null => {
 	if (host === undefined || Number(port ?? 0) > MAX_PORT) return null
 	const ip = IPV4.test(host) && host.split(".").every((part) => Number(part) <= 255)
 	if (!ip && NO_DOMAIN.test(host)) return null
-	return `${ip || host.toLowerCase() === "localhost" ? "http" : "https"}://${text}`
+	return `${ip || LOCAL_NAME.test(host) ? "http" : "https"}://${text}`
 }
 
 /**
  * Turns what the user typed in the address field into a URL: a URL as is, a bare host gets `https://`
- * (`http://` for localhost and IP addresses), and anything else is a search with `engine`. Typed or
+ * (`http://` for IP addresses and `LOCAL_NAME`s), and anything else is a search with `engine`. Typed or
  * pasted script (`javascript:`) and pages written into a `data:` URL are searched for instead, as text.
  */
 export const resolveInput = (input: string, engine: SearchEngine): string => {

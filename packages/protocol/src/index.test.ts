@@ -35,6 +35,18 @@ describe("resolveInput", () => {
 		["main.rs", "https://main.rs"],
 		["https://node.js/", "https://node.js/"],
 		["1.1.1.1", "http://1.1.1.1"],
+		// Names no certificate can be had for, which a home server or a dev server answers over http.
+		["homeassistant.local:8123", "http://homeassistant.local:8123"],
+		["app.localhost:3000/a", "http://app.localhost:3000/a"],
+		["shop.test", "http://shop.test"],
+		["192.168.0.1.nip.io:3000", "http://192.168.0.1.nip.io:3000"],
+		["router.home.arpa", "http://router.home.arpa"],
+		["localhost.example.com", "https://localhost.example.com"],
+		["local.example.com", "https://local.example.com"],
+		["[::1]:3000/x", "http://[::1]:3000/x"],
+		["[fe80::1]", "http://[fe80::1]"],
+		["macbook:3000", "http://macbook:3000"],
+		["my-host:8080/x", "http://my-host:8080/x"],
 		["例え.jp/パス", "https://例え.jp/パス"],
 		["file:///etc/hosts", "file:///etc/hosts"],
 	])("opens %s as %s", (input, url) => {
@@ -58,6 +70,15 @@ describe("resolveInput", () => {
 		// What reads as an address and is none.
 		["999.1.1.1"],
 		["localhost:99999"],
+		["10:30"],
+		["ratio:5"],
+		["John3:16"],
+		["error:404"],
+		["tel:5550100"],
+		["http:8080"],
+		["192.168.1"],
+		["[draft]"],
+		["[1:2]"],
 	])("searches for %s", (input) => {
 		expect(resolveInput(input, google)).toBe(googled(input))
 	})

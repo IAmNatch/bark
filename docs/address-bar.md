@@ -29,7 +29,9 @@ until another is picked, or DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Perple
 address of one's own with `%s` where the search goes. It is kept in `layout.json`, and the palette, the
 address bar and agents' `open` all search with it (`packages/protocol/src/address.ts`). A name or a number
 with a dot whose end is no domain's (`node.js`, `package.json`, `3.14`) is a search too, unless its scheme is
-typed. Script typed or
+typed. An address without a scheme opens over `https://`, or over `http://` where no public certificate is
+given: IP addresses, single names (`localhost`, `macbook:3000`), and names ending in `.localhost`, `.local`,
+`.lan`, `.test`, `.internal` or `.home.arpa`. Script typed or
 pasted as an address (`javascript:`, however its letters are broken up by tabs or line breaks) never
 runs: it is searched for as text. Nor is a page drawn from the address itself: a `data:` URL opens only as
 a picture, sound, video, plain text or a PDF, and one holding a page (HTML, XHTML, SVG, XML) is searched
