@@ -189,6 +189,11 @@ export type PageEvent = Data.TaggedEnum<{
 		readonly matches: number
 		readonly active: number
 		readonly uncounted?: boolean
+		/**
+		 * Where the active match is in the page's viewport, in pixels, from an engine that finds it but does not
+		 * scroll to it (Chromium): the shell does.
+		 */
+		readonly rect?: { readonly top: number; readonly bottom: number }
 	}
 	ContextMenu: { readonly request: ContextMenuRequest }
 	/** A link the page opened as a real window (`OpenDisposition` "NewWindow") has its page. */

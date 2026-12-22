@@ -574,7 +574,12 @@ export const makeView = (
 				bus.emit(
 					PageEvent.FoundInPage(
 						event.found && event.matches !== undefined && event.active !== undefined
-							? { requestId: event.request, active: event.active, matches: event.matches }
+							? {
+									requestId: event.request,
+									active: event.active,
+									matches: event.matches,
+									...(event.rect != null && { rect: event.rect }),
+								}
 							: {
 									requestId: event.request,
 									active: 0,
