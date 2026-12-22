@@ -3,9 +3,21 @@
 use super::Item;
 use rune::{Color, El, ImageCache, Pixels, SurfaceFit, TextStyle, col, color::hex, text};
 
+/// The gallery's photos. The landing page's demo has no first run, so its download leaves them out.
+#[cfg(not(target_arch = "wasm32"))]
+const PHOTOS: &[&[u8]] = &[
+    include_bytes!("../../../public/onboarding/photo-1519451241324-20b4ea2c4220.webp"),
+    include_bytes!("../../../public/onboarding/photo-1500530855697-b586d89ba3ee.webp"),
+    include_bytes!("../../../public/onboarding/photo-1518837695005-2083093ee35b.webp"),
+    include_bytes!("../../../public/onboarding/photo-1613490493576-7fde63acd811.webp"),
+    include_bytes!("../../../public/onboarding/photo-1507525428034-b723cf961d3e.webp"),
+];
+#[cfg(target_arch = "wasm32")]
+const PHOTOS: &[&[u8]] = &[];
+
 pub(super) struct Artwork {
     pub mark: Pixels,
-    photos: [Pixels; 5],
+    photos: Vec<Pixels>,
 }
 
 impl Artwork {
@@ -28,23 +40,7 @@ impl Artwork {
         };
         Self {
             mark,
-            photos: [
-                load(include_bytes!(
-                    "../../../public/onboarding/photo-1519451241324-20b4ea2c4220.webp"
-                )),
-                load(include_bytes!(
-                    "../../../public/onboarding/photo-1500530855697-b586d89ba3ee.webp"
-                )),
-                load(include_bytes!(
-                    "../../../public/onboarding/photo-1518837695005-2083093ee35b.webp"
-                )),
-                load(include_bytes!(
-                    "../../../public/onboarding/photo-1613490493576-7fde63acd811.webp"
-                )),
-                load(include_bytes!(
-                    "../../../public/onboarding/photo-1507525428034-b723cf961d3e.webp"
-                )),
-            ],
+            photos: PHOTOS.iter().map(|bytes| load(bytes)).collect(),
         }
     }
 
