@@ -244,9 +244,9 @@ private final class DesktopHost {
   /// A key before anything else has it (the keyboard monitor). `true` when Bark took it.
   ///
   /// A page that has the keyboard hears a key first unless the key is Bark's before the page (Prefer Bark,
-  /// the numbered keys, the system's own), or it is a Use Both key the page kept the last press of. Every
-  /// other key the page leaves comes back from its engine (`afterPage`), and Bark runs it then: so ⌘F finds
-  /// in Google Docs, and ⌘Z undoes on a canvas.
+  /// the numbered keys, the system's own), or it is a Use Both key the page kept the last press of.
+  /// The engine returns unused keys through `afterPage`. For ⌘Z the shell asks the page script because
+  /// only it can tell whether an editor had focus or the site cancelled the key.
   func beforePage(_ event: NSEvent, window id: Int) -> Bool {
     guard let binding = binding(event) else {
       if recording.contains(id), event.keyCode == 53 || event.keyCode == 51 {
