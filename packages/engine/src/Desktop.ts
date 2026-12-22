@@ -3,7 +3,7 @@
  * own place in it (its paths, the system's appearance, being the default browser). Like `Engine`, the
  * browser reaches it only through this service.
  */
-import type { DefaultBrowserRoute, HostFeature, Scheme } from "@bark/protocol"
+import type { Backdrop, DefaultBrowserRoute, HostFeature, Scheme, ShaderProblem } from "@bark/protocol"
 import { Context, Data, type Effect, type Option, type Stream } from "effect"
 import type { HostWindow } from "./Engine.ts"
 
@@ -62,6 +62,14 @@ export class DesktopFailed extends Data.TaggedError("DesktopFailed")<{ readonly 
 export interface SystemMemory {
 	readonly total: number
 	readonly available?: number
+}
+
+/** What the host made of a theme's backdrop (`Desktop.texture`). */
+export interface TextureAnswer {
+	/** Why its shader cannot be drawn, if it has one that cannot. */
+	readonly problem: ShaderProblem | null
+	/** A PNG of a window in it, when one was asked for and the host can draw one. */
+	readonly picture: Option.Option<Uint8Array>
 }
 
 export interface DesktopDefinition {
@@ -148,6 +156,11 @@ export interface DesktopDefinition {
 	 * system cannot decode it.
 	 */
 	readonly pixels: (image: Uint8Array, size: number) => Effect.Effect<Option.Option<Uint8Array>>
+	/**
+	 * Checks the backdrop's shader, if it has one, and with `picture` draws a window in it: the sidebar and
+	 * a page, away from any window on screen.
+	 */
+	readonly texture: (backdrop: Backdrop, picture: boolean) => Effect.Effect<TextureAnswer, DesktopFailed>
 
 	/** The app's directories. */
 	readonly path: (name: "userData" | "appData" | "downloads") => string

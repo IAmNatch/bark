@@ -41,6 +41,7 @@ import {
 import { BrowsingData } from "./browsing-data.ts"
 import { FeedbackKind } from "./feedback.ts"
 import { Backdrop, ThemeId } from "./theme.ts"
+import { ThemeShader } from "./shader.ts"
 import { SplitId, SplitSide } from "./split.ts"
 import { SplitDropTarget } from "./split-drop.ts"
 import { TabId } from "./tab-id.ts"
@@ -279,6 +280,12 @@ export const ShellCommand = Schema.TaggedUnion({
 	 * the shell saves an edited copy and makes it the active theme, so the next edit goes to the copy.
 	 */
 	EditTheme: { backdrop: Backdrop },
+	/**
+	 * Draws the active theme with `shader`, as `EditTheme` changes it, once the native side has let it in.
+	 * What it said of it comes back in `Overlay.ThemeEditor`, and one it refuses changes nothing. `id` is the
+	 * theme it was written on: when another is worn by then, nothing changes either.
+	 */
+	EditThemeShader: { id: ThemeId, shader: ThemeShader },
 	/** Taps the trackpad, as the theme editor's dials do at each step they turn past. */
 	PlayHaptic: { pattern: HapticPattern },
 	/** Makes the active theme always light, always dark, or follow the system (`Auto`). */

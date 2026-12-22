@@ -111,7 +111,7 @@ type BrowserCheck<E> = (
 	desktop: Desktop["Service"],
 	chromium: ReturnType<typeof memoryEngine>,
 	pages: ReadonlyMap<EngineName, ReturnType<typeof memoryEngine>>,
-) => Effect.Effect<void, E>
+) => Effect.Effect<void, E, Browser | Desktop | Engine | FileSystem.FileSystem | Storage>
 
 /**
  * Each contract gets fresh stores and pages. Close the engines before removing the profile.

@@ -5,13 +5,15 @@
  *
  * Agents may do anything the user can, in any tab. A few things still ask the user first, in a dialog
  * on the window: running JavaScript, uploading files, typing into password or card fields, clearing a
- * site's data, installing or removing extensions, and making, changing or deleting a boost. A boost
+ * site's data, installing or removing extensions, making, changing or deleting a boost, and changing or
+ * deleting a theme no agent made. A boost
  * whose JavaScript changes is asked about every time. Every request is logged to `agent-log.ndjson`, and
  * the sidebar shows while an agent is connected, with a Stop button.
  */
 import {
 	ACTIONS,
 	actionAvailable,
+	type Backdrop,
 	type Boost,
 	boostHostOf,
 	type BrowserState,
@@ -19,10 +21,16 @@ import {
 	isBoostableHost,
 	type ModManifest,
 	modProblem,
+	pickableThemes,
 	promptWish,
 	resolveInput,
+	shaderProblemText,
+	ShellCommand,
 	type TabId,
+	Theme,
+	type ThemeId,
 	shortcutOf,
+	versionsOf,
 } from "@bark/protocol"
 import {
 	atLeastLevel,
@@ -30,12 +38,15 @@ import {
 	ControlRpcs,
 	type ControlTag,
 	DEFAULT_DEVICES,
+	designedLook,
 	type Device,
 	DEVICES,
 	MAX_MESSAGE_CHARS,
 	MAX_PICTURE_BYTES,
 	presetOf,
 	PROTOCOL_VERSION,
+	type ThemeDesign,
+	themeLine,
 } from "@bark/control"
 import { NOT_IN_CODE } from "@bark/control/reference"
 import { boostJsOf } from "@bark/protocol/boost"
@@ -81,6 +92,7 @@ import { makePages } from "./pages.ts"
 import { makePopups } from "./popups.ts"
 import { hostOf, isPasswordManager, readAgentSites, sensitiveHost } from "./sites.ts"
 import { Storage } from "../storage.ts"
+import { activeTheme, allThemes } from "../themes.ts"
 
 /** Whether a process is running: signal 0 only checks. */
 const alive = (pid: number) => {
@@ -92,6 +104,7 @@ const alive = (pid: number) => {
 	}
 }
 
+const sameTheme = Schema.toEquivalence(Theme)
 const encodeDiscovery = Schema.encodeSync(DiscoveryJson)
 const decodeDiscovery = Schema.decodeUnknownOption(DiscoveryJson)
 
@@ -141,6 +154,7 @@ type Sensitive =
 	| "extensions"
 	| "download"
 	| "boosts"
+	| "themes"
 	| `site:${string}`
 	| `mod:${string}`
 
@@ -436,6 +450,42 @@ export const serveControl = Effect.gen(function* () {
 					)
 				})
 			: Effect.void
+
+	/** The themes agents made since Bark started, as they last saved them. */
+	const madeThemes = new Map<ThemeId, Theme>()
+	/** Whether a theme is all an agent's doing, which it changes and deletes without asking. */
+	const isAgents = (theme: Theme) => {
+		const made = madeThemes.get(theme.id)
+		return made !== undefined && sameTheme(made, theme)
+	}
+
+	/** The theme with this id, but not the Private profile's. */
+	const themeNamed = (id: ThemeId) =>
+		Effect.suspend(() => {
+			const theme = pickableThemes(allThemes(browser.themes())).find((each) => each.id === id)
+			return theme === undefined
+				? Effect.fail(fail("Invalid", `No theme ${id}: theme_list names them`))
+				: Effect.succeed(theme)
+		})
+
+	const lookFrom = (design: ThemeDesign, base: Theme | undefined) =>
+		Effect.suspend(() => {
+			const look = designedLook(design, base)
+			return look === undefined
+				? Effect.fail(fail("Invalid", "A new theme needs colors"))
+				: Effect.succeed(look)
+		})
+
+	/** The backdrop as the native side draws it, or why its shader cannot be. */
+	const drawn = (backdrop: Backdrop, picture: boolean) =>
+		desktop.texture(backdrop, picture).pipe(
+			Effect.mapError(() => fail("NotAvailable", "Bark could not draw the theme")),
+			Effect.tap(({ problem }) =>
+				problem === null
+					? Effect.void
+					: Effect.fail(fail("Invalid", `The shader: ${shaderProblemText(problem)}`)),
+			),
+		)
 
 	const activeUrl = () => {
 		const id = browser.activeTabId()
@@ -866,6 +916,86 @@ export const serveControl = Effect.gen(function* () {
 				yield* ask("boosts", `Delete your boost for ${boost.host}?`, boostDetail(boost))
 				yield* samePublicProfile(targetProfile)
 				browser.deleteBoost(boost.id)
+			}),
+
+		theme_list: ({ id }, { client }) =>
+			Effect.gen(function* () {
+				yield* enterBrowser(client.id, "theme_list")
+				yield* outsidePrivate
+				const saved = browser.themes()
+				const themes = id === undefined ? pickableThemes(allThemes(saved)) : [yield* themeNamed(id)]
+				return { wearing: activeTheme(saved).id, themes }
+			}),
+		theme_preview: ({ id, ...design }, { client }) =>
+			Effect.gen(function* () {
+				yield* enterBrowser(client.id, "theme_preview")
+				yield* outsidePrivate
+				const look = yield* lookFrom(design, id === undefined ? undefined : yield* themeNamed(id))
+				return yield* Effect.forEach(versionsOf(look), (backdrop) =>
+					Effect.gen(function* () {
+						const { picture } = yield* drawn(backdrop, true)
+						if (Option.isNone(picture))
+							return yield* fail("NotAvailable", "This Bark cannot draw a theme's picture")
+						return { scheme: backdrop.scheme, image: picture.value }
+					}),
+				)
+			}),
+		theme_save: ({ id, name, wear, ...design }, { client }) =>
+			Effect.gen(function* () {
+				yield* enterBrowser(client.id, "theme_save")
+				yield* outsidePrivate
+				const profile = browser.state().activeProfileId
+				const base = id === undefined ? undefined : yield* themeNamed(id)
+				if (base?.origin === "Preset")
+					return yield* fail(
+						"Invalid",
+						`${base.name} is Bark's own and never changes: leave id out to make a theme like it`,
+					)
+				const called = name?.trim() ?? base?.name ?? ""
+				if (called === "") return yield* fail("Invalid", "A new theme needs a name")
+				const look = yield* lookFrom(design, base)
+				// The versions share a shader, so the first says what is wrong with it.
+				yield* Effect.forEach(versionsOf(look).slice(0, 1), (backdrop) => drawn(backdrop, false))
+				if (base !== undefined && !isAgents(base))
+					yield* ask(
+						"themes",
+						`Let an agent change your theme “${base.name}”?`,
+						themeLine({ ...base, look }),
+					)
+				yield* samePublicProfile(profile)
+				// Changed meanwhile, it is not what the person or the agent decided on.
+				if (base !== undefined && !sameTheme(yield* themeNamed(base.id), base))
+					return yield* fail("NotAvailable", `${base.name} changed meanwhile. Try again.`)
+				const theme: Theme = {
+					id: base?.id ?? browser.newThemeId(),
+					name: called,
+					origin: base?.origin ?? "Custom",
+					look,
+				}
+				if (base === undefined || isAgents(base)) madeThemes.set(theme.id, theme)
+				browser.saveTheme(theme, wear ?? true)
+				return theme
+			}),
+		theme_select: ({ id }, { client }) =>
+			Effect.gen(function* () {
+				yield* enterBrowser(client.id, "theme_select")
+				yield* outsidePrivate
+				yield* themeNamed(id)
+				browser.run(ShellCommand.cases.SelectTheme.make({ id }))
+			}),
+		theme_delete: ({ id }, { client }) =>
+			Effect.gen(function* () {
+				yield* enterBrowser(client.id, "theme_delete")
+				yield* outsidePrivate
+				const profile = browser.state().activeProfileId
+				const theme = yield* themeNamed(id)
+				if (theme.origin === "Preset")
+					return yield* fail("Invalid", `${theme.name} is Bark's own and cannot be deleted`)
+				if (!isAgents(theme)) {
+					yield* ask("themes", `Let an agent delete your theme “${theme.name}”?`, themeLine(theme))
+					yield* samePublicProfile(profile)
+				}
+				browser.run(ShellCommand.cases.DeleteTheme.make({ id }))
 			}),
 
 		snapshot: ({ tab, interactive, compact, depth, ref, urls }, { client }) =>

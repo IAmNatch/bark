@@ -59,6 +59,8 @@ it("switches presets, edits a custom theme and restores its colors after switchi
 			yield* click("More themes")
 			yield* control("Mint")
 			yield* click("More themes")
+			yield* control("Afterglow")
+			yield* click("More themes")
 			yield* click(custom.name)
 			yield* waitForPatch(() => expect(theme().id).toBe(custom.id))
 			expect(backdropOf(theme(), "Light")).toEqual(edited)

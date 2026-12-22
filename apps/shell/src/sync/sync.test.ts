@@ -1,14 +1,17 @@
 import { SyncHost, type SyncPlatform } from "./host.ts"
 import { type Page, type PageMessage, UiHost } from "@bark/engine"
 import {
+	type Backdrop,
 	BrowserState,
 	Channel,
 	DEFAULT_PROFILE_ID,
 	DEFAULT_THEME,
 	FolderId,
 	ProfileId,
+	ShellCommand,
 	type SyncRequest,
 	ThemeId,
+	ThemeLook,
 } from "@bark/protocol"
 import { Deferred, Effect, Layer, Schema, Redacted } from "effect"
 import { randomBytes, randomUUID } from "node:crypto"
@@ -412,6 +415,51 @@ it("sets up, joins, restores stable pins and keeps local-only data off the wire"
 		),
 	).toHaveLength(2)
 }, 15000)
+
+it("keeps textures and shaders on the device, where older Barks know neither", async () => {
+	const { a, b, host } = fixture()
+	const shader = "fn shade(p: vec2f, t: f32, aspect: f32) -> vec2f { return p; }"
+	const backdrop: Backdrop = { colors: ["#f2a0c0"], intensity: 1, grain: 0.4, scheme: "Light" }
+	const textured = { ...backdrop, texture: "Custom" as const, shader }
+	const theme = {
+		id: ThemeId.make("custom-tide"),
+		name: "Tide",
+		origin: "Custom" as const,
+		look: ThemeLook.cases.Adaptive.make({ light: textured, dark: { ...textured, scheme: "Dark" } }),
+	}
+	const themeOf = (browser: Browser["Service"]) =>
+		browser.state().themes.find((each) => each.id === theme.id)
+	writeFileSync(join(a, "themes.json"), savedThemes.write({ themes: [theme], themeId: theme.id }))
+	await runBrowser(a, host, (browser, send) =>
+		Effect.gen(function* () {
+			send({ _tag: "Create", passphrase: password })
+			yield* synced(browser)
+			expect(themeOf(browser)).toEqual(theme)
+		}),
+	)
+	const { remote } = await resume(a, host)
+	expect(JSON.stringify((await project(testReplica(null, remote))).changes)).not.toMatch(/texture|shader/i)
+	await runBrowser(b, host, (browser, send) =>
+		Effect.gen(function* () {
+			send({ _tag: "Join", passphrase: password })
+			yield* synced(browser)
+			const plain = { light: backdrop, dark: { ...backdrop, scheme: "Dark" as const } }
+			expect(themeOf(browser)?.look).toEqual(ThemeLook.cases.Adaptive.make(plain))
+			browser.run(ShellCommand.cases.EditTheme.make({ backdrop: { ...backdrop, grain: 0.9 } }))
+			const joined = browser.state().sync?.lastSync
+			send({ _tag: "Now" })
+			while (browser.state().sync?.lastSync === joined || browser.state().sync?.busy)
+				yield* Effect.sleep(5)
+		}),
+	)
+	// Its new grain comes over, and the texture it does not speak of stays.
+	await runBrowser(a, host, (browser) =>
+		Effect.gen(function* () {
+			yield* synced(browser)
+			expect(themeOf(browser)?.look).toMatchObject({ light: { ...textured, grain: 0.9 } })
+		}),
+	)
+})
 
 it("syncs a pinned tab as its pinned page, and keeps it pinned wherever it has gone since", async () => {
 	const { a, host } = fixture()

@@ -10,7 +10,7 @@ import { Effect, type Fiber, Option, Schedule, Schema } from "effect"
 import type { OpenTab, Profile } from "../browser-model.ts"
 import type { ProfileMeta } from "../profiles.ts"
 import { makeSync } from "../sync/controller.ts"
-import { applySidebar, type Model } from "../sync/model.ts"
+import { applySidebar, type Model, withLocalTexture } from "../sync/model.ts"
 import { addThemes, normalize, type SavedThemes } from "../themes.ts"
 
 const decodeSync = Schema.decodeUnknownOption(SyncRequest)
@@ -70,15 +70,21 @@ export const makeBrowserSync = (isPrivate: () => boolean) => {
 					owner.themeId = meta.themeId
 					applySidebar(owner, tabs, sidebars.get(meta.id), (url) => options.pin(owner, url))
 				}
+				const local = themes.current().themes
 				const retained = new Set(custom.map((theme) => theme.id))
 				themes.replace(
 					normalize(
 						addThemes(
 							{
 								themeId: options.activeThemeId(),
-								themes: themes.current().themes.filter((theme) => retained.has(theme.id)),
+								themes: local.filter((theme) => retained.has(theme.id)),
 							},
-							custom,
+							custom.map((theme) =>
+								withLocalTexture(
+									theme,
+									local.find((each) => each.id === theme.id),
+								),
+							),
 						),
 					),
 				)

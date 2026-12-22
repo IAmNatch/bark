@@ -21,7 +21,8 @@ impl Gradients {
         for item in &mut patch.put {
             super::images::prepare(item);
             item.prepare();
-            if !item.attrs.contains_key("end") {
+            // A texture is drawn on the GPU (`texture.rs`), with its own grain.
+            if !item.attrs.contains_key("end") || item.texture().is_some() {
                 continue;
             }
             // A part that names its `backdrop` shows a theme at the size of a swatch too.
@@ -93,6 +94,12 @@ impl Picture {
     }
 }
 
+/// A plain theme's picture as the window shows it, less its grain: its size and its pixels.
+pub fn plain(item: &Item) -> Option<(u32, u32, Vec<u8>)> {
+    let (w, h, bytes) = Backdrop::from(item, None)?.bytes(160, 100);
+    Some((w as u32, h as u32, bytes))
+}
+
 #[derive(PartialEq)]
 struct Backdrop {
     start: [f32; 4],
@@ -123,6 +130,13 @@ impl Backdrop {
     }
 
     fn raster(&self, w: usize, h: usize) -> Pixels {
+        let (w, h, bytes) = self.bytes(w, h);
+        let pixels = Pixels::new();
+        pixels.set(w as u32, h as u32, bytes);
+        pixels
+    }
+
+    fn bytes(&self, w: usize, h: usize) -> (usize, usize, Vec<u8>) {
         let mut bytes = Vec::with_capacity(w * h * 4);
 
         let (rx, ry) = if self.middle.is_some() {
@@ -154,9 +168,7 @@ impl Backdrop {
                 bytes.push(255)
             }
         }
-        let pixels = Pixels::new();
-        pixels.set(w as u32, h as u32, bytes);
-        pixels
+        (w, h, bytes)
     }
 }
 
@@ -337,6 +349,9 @@ impl Item {
     /// `scale` of its strength: the window, the page the theme editor empties, and a part
     /// that washes the theme over what is behind it.
     pub(super) fn film(&self, scale: f32) -> Option<Film> {
+        if self.attrs.contains_key("texture") {
+            return None;
+        }
         let opacity = self.attrs.get("grain")?.parse::<f32>().ok()?;
         let washed = |strength: &String| strength.parse::<f32>().is_ok_and(|strength| strength < 1.);
         if ![cls::APP, cls::LITTLE_ARC, cls::TE_PAGE_BLANK].iter().any(|name| self.class(name))

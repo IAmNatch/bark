@@ -229,6 +229,16 @@ impl Tree {
                     .pixels(image.at(1.))
                     .inert(),
             )
+        } else if let Some(look) = item.texture().filter(|_| class(cls::OB_WINDOW)) {
+            col().child(
+                col()
+                    .absolute(0., 0.)
+                    .w_full()
+                    .h_full()
+                    .clip_rounded(number("radius").unwrap_or(0.))
+                    .child(look.layer(self.flow.is_some() && !env.reduced_motion))
+                    .inert(),
+            )
         } else if attr("select").is_some() {
             self.select(id, item, env)
         } else if class(cls::PROFILE_TRACK) {
@@ -325,7 +335,17 @@ impl Tree {
                 film.map(|film| film.tile()),
                 film.map_or(0., |film| film.layer()),
             );
-            if !glass && let Some(image) = item.wash(env.grain_scale) {
+            if !glass && let Some(look) = item.texture().filter(|_| !class(cls::OB_SWATCH)) {
+                // Cut to the part's own corners, as its fill would be.
+                let corner = item.corner().unwrap_or(paint::Corner::of(0., None, false));
+                wrap = wrap.child(
+                    corner
+                        .clip(col().key("texture-clip").pin(Some(0.), Some(0.), Some(0.), Some(0.)))
+                        .inert()
+                        .a11y_hidden()
+                        .child(look.layer(self.flow.is_some() && !env.reduced_motion)),
+                );
+            } else if !glass && let Some(image) = item.wash(env.grain_scale) {
                 // `backdrop` under 1: the theme washed over what is behind the part, then its
                 // grain, both cut to the part's own box. The web keeps such a part apart from
                 // what is behind it (`isolation: isolate`), so its noise is overlaid on the wash
@@ -430,6 +450,7 @@ impl Tree {
                 el = el.pixels(image.at(env.grain_scale))
             }
         } else if let Some(fill) = fill()
+            && !item.texture().is_some_and(|look| look.strength < 1. || class(cls::OB_SWATCH))
             && !(picture.is_some() && class(cls::FAVICON))
         {
             // Under grain a flat colour is drawn as the theme's picture is.
@@ -1195,7 +1216,7 @@ impl Tree {
             el = el.inert().a11y_hidden();
         }
         let control = !(handles("pointerdown") && !class(cls::TE_PAD)) && fields::pressable(item);
-        let painted = item.gradient.is_some() || class(cls::TE_PAD);
+        let painted = item.gradient.is_some() || item.texture().is_some() || class(cls::TE_PAD);
         let kind = a11y::Kind {
             plain: boxed.get() && !control,
             container: control || painted,

@@ -111,18 +111,23 @@ export const backdropFor = (backdrop: Backdrop, scheme: Scheme): Backdrop => {
 	}
 }
 
-const otherScheme = (scheme: Scheme): Scheme => (scheme === "Light" ? "Dark" : "Light")
+const sameColors = Schema.toEquivalence(Schema.Array(Schema.String))
 
 /**
- * The theme with the backdrop it shows now replaced: what editing it in the theme editor does. An `Auto` theme's other version follows the edit, made for its own scheme, so the light and dark
- * versions stay one theme.
+ * The theme with the backdrop it shows now replaced: what editing it in the theme editor does. An `Auto`
+ * theme's other version follows the edit, made for its own scheme, so the light and dark versions stay one
+ * theme; it keeps its own colours when the edit left these alone (a texture, a shader, the grain).
  */
 export const withEditedBackdrop = (theme: Theme, backdrop: Backdrop): Theme => ({
 	...theme,
 	look: ThemeLook.match(theme.look, {
 		Fixed: () => ThemeLook.cases.Fixed.make({ backdrop }),
-		Adaptive: () => {
-			const other = backdropFor(backdrop, otherScheme(backdrop.scheme))
+		Adaptive: ({ light, dark }) => {
+			const [was, beside] = backdrop.scheme === "Light" ? [light, dark] : [dark, light]
+			const recolored = !sameColors(was.colors, backdrop.colors)
+			const other = recolored
+				? backdropFor(backdrop, beside.scheme)
+				: { ...backdrop, scheme: beside.scheme, colors: beside.colors }
 			return backdrop.scheme === "Light"
 				? ThemeLook.cases.Adaptive.make({ light: backdrop, dark: other })
 				: ThemeLook.cases.Adaptive.make({ light: other, dark: backdrop })
@@ -143,12 +148,30 @@ export const modeOf = (theme: Theme): ThemeMode =>
 		Adaptive: () => "Auto" as const,
 	})
 
-/** The theme in `mode`, starting from the backdrop it shows now in `appearance`. */
+/** The theme's own version for `scheme` when it has one for each, or `current` made for it. */
+const versionFor = (theme: Theme, current: Backdrop, scheme: Scheme): Backdrop =>
+	backdropFor(
+		ThemeLook.match(theme.look, {
+			Fixed: () => current,
+			Adaptive: ({ light, dark }) =>
+				current.scheme === scheme ? current : scheme === "Light" ? light : dark,
+		}),
+		scheme,
+	)
+
+/**
+ * The theme in `mode`, starting from the backdrop it shows now, `current`. Fixing a theme that follows
+ * the system to its other side keeps the version it already has for it.
+ */
 export const withMode = (theme: Theme, current: Backdrop, mode: ThemeMode): Theme => ({
 	...theme,
 	look: Match.value(mode).pipe(
-		Match.when("Light", () => ThemeLook.cases.Fixed.make({ backdrop: backdropFor(current, "Light") })),
-		Match.when("Dark", () => ThemeLook.cases.Fixed.make({ backdrop: backdropFor(current, "Dark") })),
+		Match.when("Light", () =>
+			ThemeLook.cases.Fixed.make({ backdrop: versionFor(theme, current, "Light") }),
+		),
+		Match.when("Dark", () =>
+			ThemeLook.cases.Fixed.make({ backdrop: versionFor(theme, current, "Dark") }),
+		),
 		Match.when("Auto", () =>
 			ThemeLook.cases.Adaptive.make({
 				light: backdropFor(current, "Light"),

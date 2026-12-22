@@ -11,6 +11,7 @@
 //! composites again too, so a ring that turned for as long as its Favorite was open kept Bark and
 //! WindowServer busy all day. At rest it asks for none, nor while it is out of sight, the window
 //! covered, or motion reduced.
+use super::texture::{TEXTURE, Textures};
 use rune::compose::{Compositor, DeviceKey, Frame};
 use rune::render::{CLIP_WGSL, EffectSite, KIND_EFFECT};
 #[cfg(target_os = "macos")]
@@ -337,6 +338,7 @@ impl Gpu {
 #[derive(Default)]
 pub struct Metal {
     gpu: Option<Gpu>,
+    textures: Textures,
     drew: bool,
     /// Only the main window's compositor drains `CAPTURE_WAITERS`, so embedded surfaces never steal a capture.
     #[cfg(target_os = "macos")]
@@ -394,12 +396,19 @@ impl Compositor<crate::Tree> for Metal {
                 .iter()
                 .filter(|i| i.params[1] == KIND_EFFECT)
                 .count() as u64;
+        // Before anything is drawn: the shapes' pictures are passes of their own.
+        let textured = self.textures.prepare(f);
+        let moving = !textured
+            || self.textures.flowing()
+            || f.rt.instances.iter().any(|i| i.params[1] == KIND_EFFECT && !super::texture::marked(i));
         let materials = f.rt.state.glass_enabled;
         #[cfg(target_os = "macos")]
         let materials = materials && !f.rt.state.glass.borrow().is_empty();
-        self.drew = rings > 0 || materials;
+        let own = rings > 0 || materials;
+        // Textures at rest draw the same frame again: a due timer that changes nothing needs none.
+        self.drew = materials || (rings > 0 && moving);
         let clear = f.rt.clear_color();
-        if self.drew {
+        if own {
             f.ui.set_fade_stops(f.rt.fade_stops());
             f.ui.prepare(
                 f.device,
@@ -409,7 +418,7 @@ impl Compositor<crate::Tree> for Metal {
                 f.size,
             );
         }
-        if !self.drew {
+        if !own {
             f.draw_ui();
         } else if rings == 0 {
             #[cfg(target_os = "macos")]
@@ -424,7 +433,11 @@ impl Compositor<crate::Tree> for Metal {
             gpu.reserve(device, rings);
             let (reduced, clock) = (f.rt.reduced_motion, f.rt.clock);
             let mut next = 0u64;
+            let textures = &mut self.textures;
             let mut draw_ring = |pass: &mut wgpu::RenderPass<'_>, site: &EffectSite<'_>| {
+                if site.mark == TEXTURE {
+                    return textures.draw(device, queue, pass, site);
+                }
                 if !matches!(site.mark, RING | RIBBON) || next >= rings {
                     return;
                 }
@@ -560,11 +573,15 @@ impl Metal {
             f.ui.draw(&mut encoder, &view, clear);
         } else if let Some(gpu) = self.gpu.as_mut() {
             let mut next = 0u64;
+            let textures = &mut self.textures;
             f.ui.draw_with(
                 &mut encoder,
                 &view,
                 clear,
                 &mut |pass, site: &EffectSite<'_>| {
+                    if site.mark == TEXTURE {
+                        return textures.draw(f.device, f.queue, pass, site);
+                    }
                     if !matches!(site.mark, RING | RIBBON) || next >= rings {
                         return;
                     }

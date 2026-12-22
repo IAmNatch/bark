@@ -5,6 +5,7 @@ import { RuneHandoff } from "./Handoff.ts"
 import { webAddress } from "../web-address.ts"
 import { capsuleMaterial } from "@bark/ui/rune/BarkDesign"
 import { runeDocument } from "@bark/ui/rune/Document"
+import { nativeTexture } from "./Desktop.ts"
 import { pictureResources } from "@bark/ui/rune/Pictures"
 import {
 	type ActionId,
@@ -443,6 +444,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 						}),
 						// Headless, as a smoke run, nobody is there to answer the host's own questions.
 						...platform.desktop(native, () => attached, smoke || headless),
+						texture: nativeTexture(native.ask),
 						...(!smoke &&
 							platform.capabilities.holdsQuit && {
 								quits: { asked: () => !unasked, answered: answerQuit },

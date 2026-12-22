@@ -12,6 +12,7 @@ import {
 	SIDEBAR_WIDTH,
 	CAPTION_WIDTH,
 	CONTENT_INSET,
+	textureOf,
 	pageTopOf,
 	TOP_BAR_HEIGHT,
 	UNIFIED_BAR_HEIGHT,
@@ -499,6 +500,13 @@ export const backdropPaint = (backdrop: Backdrop, colors = blendedColors(backdro
 		attrs.end = colors.at(-1) ?? colors[0]
 	}
 	if (colors.length === 3 && colors[1]) attrs.middle = colors[1]
+	// Rune draws these with a shader (`texture.rs`), grain and all.
+	const texture = textureOf(backdrop)
+	if (texture !== "Smooth") {
+		attrs.texture = texture.toLowerCase()
+		if (texture === "Custom" && backdrop.shader !== undefined) attrs.shader = backdrop.shader
+		attrs.grain = String(grainOpacity(backdrop.grain))
+	}
 	return attrs
 }
 

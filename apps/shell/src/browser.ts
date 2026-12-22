@@ -15,6 +15,7 @@ import {
 	ShellCommand,
 	type TabId,
 	type TabZone,
+	type Theme,
 	type ToastKind,
 	WidevineFailure,
 } from "@bark/protocol"
@@ -51,6 +52,7 @@ import { Storage } from "./storage.ts"
 import { Telemetry } from "./telemetry.ts"
 import { Updater } from "./updater.ts"
 import { type ActionSource, commandUsage, launchUsage, processGoneUsage } from "./usage.ts"
+import { putTheme } from "./themes.ts"
 
 export const StartUrl = Context.Reference<string>("bark/StartUrl", {
 	defaultValue: () => "https://www.google.com",
@@ -581,6 +583,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const { window, toasts } = yield* WindowChrome
 		const profileRegistry = yield* ProfileRegistry
 		const { profiles, current, publicProfile, themeStore } = profileRegistry
+		const { newThemeId } = yield* BrowserPrefs
 		const { groups, tabPersistence, tabs, openTab, select, selectTabAt, selectProfileAt, close, move } =
 			yield* TabStore
 		const { extensionPopups } = yield* SecondaryWindows
@@ -635,6 +638,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			saveBoost: (boost: Boost) => boostPages.saveBoost(boost, current()),
 			boostForHost: (host: string) => boostPages.boostForHost(host, current()),
 			deleteBoost: (id: BoostId) => boostPages.deleteBoost(id, current()),
+			themes: () => themeStore.current(),
+			newThemeId,
+			saveTheme: (theme: Theme, wear: boolean) =>
+				wear
+					? themeStore.change(putTheme(themeStore.current(), theme, true))
+					: themeStore.add([theme]),
 			clearSiteData,
 			setExtensionPinned,
 			installExtension: (id: string) => publicProfile().session.extensions.install(id),

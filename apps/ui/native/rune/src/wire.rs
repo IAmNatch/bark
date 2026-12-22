@@ -20,6 +20,9 @@ pub(crate) enum Line {
     Click(Id),
     #[cfg(all(feature = "chromium", target_os = "macos"))]
     Chromium(bark_chromium::DirectCommand),
+    /// A theme's shader to check or window to picture (`theme_pictures.rs`).
+    #[cfg(not(target_arch = "wasm32"))]
+    Texture(serde_json::Value),
     Command(CString),
     Skip,
 }
@@ -78,6 +81,10 @@ pub(crate) fn read(line: String, gradients: &mut Gradients) -> Line {
     #[cfg(all(feature = "chromium", target_os = "macos"))]
     if let Some(direct) = bark_chromium::parse_direct(&line) {
         return Line::Chromium(direct);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(cmd) = super::theme_pictures::parse(&line) {
+        return Line::Texture(cmd);
     }
     CString::new(line).map_or(Line::Skip, Line::Command)
 }

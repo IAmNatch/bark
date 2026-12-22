@@ -135,6 +135,9 @@ pub(crate) struct Tree {
     // `metal` rings that turn, and when each began: `None` until the next frame starts it. One that
     // has turned its rounds leaves, and is drawn at rest (`metal.rs`).
     pub(crate) rings: HashMap<Id, Option<f64>>,
+    // The theme's texture flows (`texture.rs`), and since when: `None` within until the next frame
+    // starts it. At rest it is `None`.
+    pub(crate) flow: Option<Option<f64>>,
     // Where the keyboard is, and the row or hidden part drawn open for it.
     pub(crate) keyed: pseudo::Keyed,
     // What a part draws over the whole window while it is open: a select's menu.
@@ -231,6 +234,15 @@ impl Tree {
                         .any(|(k, v)| k != "grain" && self.palette.get(k) != Some(v))
                 {
                     self.ink_version = self.revision;
+                }
+                // Another theme comes on flowing. One that flows already, under a drag on the colour
+                // pad, flows on to its rest.
+                let looks = ["texture", "fill", "middle", "end"];
+                if item.attrs.contains_key("texture")
+                    && self.flow.is_none()
+                    && looks.iter().any(|key| self.palette.get(*key) != item.attrs.get(*key))
+                {
+                    self.flow = Some(None);
                 }
                 self.palette.clone_from(&item.attrs);
                 self.palette_colors.clear();
