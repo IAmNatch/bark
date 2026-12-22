@@ -15,6 +15,12 @@ describe("address bar layouts", () => {
 		expect(pageTopOf("Unified")).toBe(UNIFIED_BAR_HEIGHT)
 	})
 
+	it("starts the page under Windows' caption buttons where no bar already makes them room", () => {
+		expect(pageTopOf("Sidebar", true)).toBeGreaterThan(CONTENT_INSET)
+		expect(pageTopOf("TopBar", true)).toBe(pageTopOf("TopBar"))
+		expect(pageTopOf("Unified", true)).toBe(pageTopOf("Unified"))
+	})
+
 	it("keeps Unified off macOS and allows it on Windows and Linux", () => {
 		expect(normalizeAddressBar("Unified", false)).toBe("Sidebar")
 		expect(normalizeAddressBar("TopBar", false)).toBe("TopBar")

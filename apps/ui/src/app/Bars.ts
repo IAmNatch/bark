@@ -80,7 +80,11 @@ export const UnifiedBar = (h: H, model: AppModel) => {
 			h
 				.extension(ChromeBarGroup, { kind: "start" })
 				.key("start")
-				.children(AppMenus(h), ...NavButtons(h, browser)),
+				.children(
+					// Windows' host has no app menu to drop from them.
+					browser?.windowButtons !== "Caption" && AppMenus(h),
+					...NavButtons(h, browser),
+				),
 			h
 				.extension(ChromeBarGroup, { kind: "center" })
 				.key("center")
@@ -107,7 +111,7 @@ export const UnifiedBar = (h: H, model: AppModel) => {
 					browser !== null && PinnedExtensions(h, browser),
 					Match.value(browser?.windowButtons ?? "Windows").pipe(
 						Match.whenOr("System", "FullScreen", "Windows", () => CaptionButtons(h)),
-						Match.when("Hidden", () => null),
+						Match.whenOr("Hidden", "Caption", () => null),
 						Match.exhaustive,
 					),
 				),

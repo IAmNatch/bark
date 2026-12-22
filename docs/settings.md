@@ -31,7 +31,12 @@ and every window take it at once (`packages/protocol/src/shortcuts.ts`).
 
 ## Window buttons
 
-On Linux and Windows Bark has no system title bar: it draws the window's minimize, maximize and close itself,
+On Windows the main window has no title bar of its own, and Windows' minimize, maximize and close are over its
+top right, with Snap Layouts on maximize: in the unified top bar or the bar over the page, or in a strip above
+the page with the address in the sidebar. They stay in reach while Settings or the palette is open, and go in
+full screen (F11), as in every browser there. A Little Arc keeps the system's title bar.
+
+Where Bark draws the buttons itself, it draws the window's minimize, maximize and close
 at the top of the sidebar (and at the start of the top bar while the sidebar is hidden), or at the right end
 of the unified top bar. **Show window
 buttons** in General ▸ Layout turns them off, for tiling window managers such as niri, Hyprland or sway, where
@@ -42,7 +47,8 @@ loses its buttons and keeps its height, its navigation and its pinned extensions
 centred in the window. Everything else is unchanged: the
 sidebar's empty space and the top bar still drag the window, and every keyboard shortcut still works (they
 are the app menu's accelerators, which work with its bar hidden). The choice is kept in `layout.json`
-(`windowButtonsShown`, shown when missing). macOS keeps its traffic lights and does not offer the switch.
+(`windowButtonsShown`, shown when missing). macOS keeps its traffic lights and Windows its own buttons, and
+neither offers the switch.
 
 `BARK_DRAWN_BUTTONS=1` makes a Bark run from this workspace on macOS draw its own buttons, as on Linux, with
 the traffic lights hidden, so the switch can be tried there; a packaged Bark ignores it.

@@ -80,8 +80,9 @@ export class BrowserPrefs extends Context.Service<BrowserPrefs>()("bark/browser/
 
 		const layoutText = yield* storage.load(layoutFile, savedLayout.readable)
 		const drawnButtons = desktop.drawsWindowButtons
-		const restoredLayout = savedLayout.read(layoutText, drawnButtons ? "Unified" : "Sidebar")
-		const allowUnified = drawnButtons
+		/** The window has no title bar of the system's, so the address can go across its top. */
+		const allowUnified = drawnButtons || desktop.drawsCaption
+		const restoredLayout = savedLayout.read(layoutText, allowUnified ? "Unified" : "Sidebar")
 
 		/** The layout and the settings kept with it (`layout.json`). */
 		const layoutPrefs = cell<LayoutPrefs>({
@@ -242,6 +243,7 @@ export class BrowserPrefs extends Context.Service<BrowserPrefs>()("bark/browser/
 					revealLabel: desktop.revealLabel,
 					windowButtons: windowButtonsOf({
 						drawn: drawnButtons,
+						caption: desktop.drawsCaption,
 						shown: layout.windowButtonsShown,
 						fullScreen: fullScreen,
 					}),

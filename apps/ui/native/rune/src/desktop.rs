@@ -212,8 +212,23 @@ fn size(id: i32, width: f32, height: f32) {
         json!({"_tag":"Size","id":id,"width":width,"height":height})
     );
 }
+/// How far down the caption buttons are pressed at most: where the page starts under a bar. On the bar over
+/// the page they are drawn taller, under it (`captionOf` in `Styles.ts`).
+#[cfg(target_os = "windows")]
+const CAPTION_REACH: f64 = 42.;
 pub(super) fn frame(rt: &rune::Runtime<Tree>) {
     let (w, h) = rt.viewport;
+    #[cfg(target_os = "windows")]
+    bark_desktop::caption(
+        rt.state
+            .palette
+            .get("caption-height")
+            .and_then(|height| height.parse::<f64>().ok())
+            .map(|height| {
+                let width = 3. * f64::from(rune::Titlebar::CAPTION_BUTTON_WIDTH);
+                (width, height.min(CAPTION_REACH))
+            }),
+    );
     if MOTION.replace(Some(rt.system_reduced_motion())) != Some(rt.system_reduced_motion()) {
         println!(
             "motion {}",

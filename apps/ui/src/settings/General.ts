@@ -14,6 +14,7 @@ import {
 	archiveAfterLabel,
 	BrowserState,
 	drawsOwnButtons,
+	offersUnified,
 	isSearchTemplate,
 	keptLinkRouteText,
 	keptSiteSearch,
@@ -444,9 +445,10 @@ export const windowButtonsDetail = (browser: Pick<BrowserState, "windowButtons" 
 				browser.addressBar === "Unified" ? "at the right of the top bar" : "at the top of the sidebar"
 			}. Turn off for a tiling window manager.`
 
-/** Off macOS, the row that shows or hides the window's buttons; macOS keeps its traffic lights. */
+/** The row that shows or hides the window's buttons where Bark draws them: macOS and Windows keep their own. */
 const WindowButtonsRow = (h: H, browser: BrowserState) => {
-	if (!drawsOwnButtons(browser.windowButtons)) return null
+	// In full screen Windows' own are gone (`Hidden`), but they are not Bark's to show.
+	if (!drawsOwnButtons(browser.windowButtons) || browser.platform === "win32") return null
 	const shown = browser.windowButtons === "Windows"
 	return TsRow(
 		h,
@@ -466,7 +468,7 @@ const ADDRESS_PLACES: ReadonlyArray<{ readonly value: AddressBarPlace; readonly 
 
 const General = (h: H, browser: BrowserState, model: GeneralModel): Array<Child> => {
 	const mac = isMac(browser)
-	const places = drawsOwnButtons(browser.windowButtons)
+	const places = offersUnified(browser.windowButtons)
 		? ADDRESS_PLACES
 		: ADDRESS_PLACES.filter(({ value }) => value !== "Unified")
 	return [

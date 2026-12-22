@@ -17,6 +17,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows_sys::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn,
+};
 thread_local! {static PRESS: RefCell<Option<crate::Press>> = const { RefCell::new(None) };}
 /// Hooks the mouse messages of the main window's thread, which is Rune's and CEF's: Chromium's windows
 /// for its pages are made on it, inside each page's container.
@@ -107,6 +110,29 @@ pub fn place(parent: usize, child: usize, x: i32, y: i32, w: i32, h: i32) {
             h,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
+    }
+}
+pub fn client_width(id: usize) -> i32 {
+    let mut rect = NO_RECT;
+    // SAFETY: a query on a live window of this thread's.
+    unsafe {
+        GetClientRect(id as _, &mut rect);
+    }
+    rect.right
+}
+/// Cuts the corner `[width, height, cut width, cut height]` out of the top right of a view of that size, or
+/// makes it whole: what is under it shows there, and takes the presses.
+pub fn cut(id: usize, shape: Option<[i32; 4]>) {
+    // SAFETY: the regions are made here, and Windows owns the one the window is given.
+    unsafe {
+        let region = shape.map_or(std::ptr::null_mut(), |[w, h, cut_w, cut_h]| {
+            let region = CreateRectRgn(0, 0, w, h);
+            let corner = CreateRectRgn(w - cut_w, 0, w, cut_h);
+            CombineRgn(region, region, corner, RGN_DIFF);
+            DeleteObject(corner);
+            region
+        });
+        SetWindowRgn(id as _, region, 1);
     }
 }
 pub fn adopt(parent: usize, handle: RawWindowHandle) -> usize {

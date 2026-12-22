@@ -506,6 +506,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 					cornerToast: toasts.inCorner(),
 					left: sidebar.left(),
 					addressBar: prefs().addressBar,
+					caption: desktop.drawsCaption && !window.isFullScreen(),
 					square: squarePage(window.isFullScreen(), prefs().sidebarVisible),
 				}
 			},
