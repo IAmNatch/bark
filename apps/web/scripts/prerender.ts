@@ -8,6 +8,7 @@
  * privacy policy, release archive, individual notes and the page for a missing address use the same styles
  * without the script.
  */
+import { fileURLToPath } from "node:url"
 import { HtmlServer } from "@effect/ui/html"
 import { Effect } from "effect"
 import { Page } from "../src/Page.ts"
@@ -17,7 +18,7 @@ import { PRIVACY_PATH, releasePath, RELEASES_PATH, SITE_URL } from "../src/relea
 import { MissingNotes, NotFound } from "../src/NotFound.ts"
 import { Privacy } from "../src/Privacy.ts"
 
-const dist = (name: string) => new URL(`../dist/${name}`, import.meta.url).pathname
+const dist = (name: string) => fileURLToPath(new URL(`../dist/${name}`, import.meta.url))
 
 function fail(message: string): never {
 	console.error(message)
