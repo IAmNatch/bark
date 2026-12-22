@@ -355,11 +355,12 @@ Windows and Linux, CEF's `on_pre_key_event` and `on_key_event` are the two place
 records keys (`recordKeys`), the window sends every ⌘ or ⌃ chord, Escape and Delete to the shell and runs
 none. ⌃'s release after a ⌃ shortcut (`ControlReleased`) lets the tab switcher go.
 
-The macOS Edit menu can take ⌘Z even when there is no text to undo. When a page has priority, the
-keyboard monitor sends ⌘Z directly to its renderer and tells the shell (`ShortcutToPage`). The
-[isolated script](../apps/shell/src/engine/link-page.ts) checks the editing target during dispatch
-and reports whether the site cancelled the key after its handlers run. The engine's usual return path
-can still invoke text Undo. Only the shell decides whether to run sidebar Undo.
+When a page has priority for Undo, the host tells the shell about the press (`ShortcutToPage`).
+On macOS the keyboard monitor sends ⌘Z directly to the renderer because the Edit menu can take it
+even when there is no text to undo. On Windows and Linux, the desktop host lets Chromium deliver
+Ctrl+Z. The [isolated script](../apps/shell/src/engine/link-page.ts) checks the editing target during
+dispatch and reports whether the site cancelled the key after its handlers run. The usual return
+path through `afterPage` or `on_key_event` must not trigger a second sidebar Undo.
 
 Each report settles the oldest pending press for that page. A quick sequence of presses can restore
 several tabs even as focus moves between them. Switching profiles or making a new undoable change

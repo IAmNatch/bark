@@ -404,7 +404,9 @@ it("stops listening for keys when Settings goes to another section or the search
 		}),
 	))
 
-it("remaps, disables and resets Undo Sidebar Action in Shortcuts", () =>
+const platforms = ["darwin", "win32", "linux"] as const
+
+it.each(platforms)("remaps, disables and resets Undo Sidebar Action on %s", (platform) =>
 	withBrowserPlay(
 		({ play, memory }, browser) =>
 			Effect.gen(function* () {
@@ -426,7 +428,9 @@ it("remaps, disables and resets Undo Sidebar Action in Shortcuts", () =>
 				yield* publish
 				yield* play.type(field("Search shortcuts"), "undo sidebar")
 				yield* publish
-				yield* play.expect(button("Undo Sidebar Action shortcut")).toExist()
+				yield* play
+					.expect(button("Undo Sidebar Action shortcut"))
+					.toHaveText(platform === "darwin" ? "⌘Z" : "CtrlZ")
 				expect(lastShortcuts(memory.commands)!.pageFirst).toContain("⌘Z")
 				yield* record("⌘E")
 				expect(lastShortcuts(memory.commands)!.shortcuts).not.toContain("⌘Z")
@@ -445,10 +449,11 @@ it("remaps, disables and resets Undo Sidebar Action in Shortcuts", () =>
 				expect(lastShortcuts(memory.commands)!.pageFirst).toContain("⌘Z")
 			}),
 		"Memory",
-		{ desktop: { platform: "darwin" } },
-	))
+		{ desktop: { platform } },
+	),
+)
 
-it("matches each ⌘Z with one page reply and falls back while loading", () =>
+it.each(platforms)("matches Undo to page replies and falls back while loading on %s", (platform) =>
 	withBrowserPlay(
 		({ memory }, browser) =>
 			Effect.gen(function* () {
@@ -518,8 +523,9 @@ it("matches each ⌘Z with one page reply and falls back while loading", () =>
 				expect(pins()).toEqual([])
 			}),
 		"Memory",
-		{ desktop: { platform: "darwin" } },
-	))
+		{ desktop: { platform } },
+	),
+)
 
 it("discards a pending ⌘Z when the user switches profiles before the page answers", () =>
 	withBrowserPlay(

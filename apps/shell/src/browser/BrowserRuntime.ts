@@ -49,7 +49,6 @@ export class BrowserRuntime extends Context.Service<BrowserRuntime>()("bark/brow
 		const unsupported: ReadonlyArray<HostFeature> = [
 			...new Set<HostFeature>([
 				...engine.capabilities.unsupported,
-				...(desktop.platform === "darwin" ? [] : ["SidebarUndo" as const]),
 				...(engine.capabilities.pictureInPicture ? [] : ["PictureInPicture" as const]),
 				...(engine.capabilities.extensions ? [] : ["Extensions" as const]),
 				...(desktop.unsupported ?? []),

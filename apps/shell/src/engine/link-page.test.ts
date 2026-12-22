@@ -40,7 +40,7 @@ type Post = { channel: string; payload: { _tag: string; url: string; keys: Keys 
  * `composedPath` does (through shadow roots too), and the window's and the document's listeners, running
  * the same self-contained source each engine injects.
  */
-const frame = ({ sub = false }: { readonly sub?: boolean } = {}) => {
+const frame = ({ sub = false, mac = true }: { readonly sub?: boolean; readonly mac?: boolean } = {}) => {
 	const posts: Array<Post> = []
 	/** Whether each post said it came from the top frame (`top`), kept apart from what the tests compare. */
 	const tops: Array<boolean | undefined> = []
@@ -107,7 +107,7 @@ const frame = ({ sub = false }: { readonly sub?: boolean } = {}) => {
 			posts.push({ channel, payload })
 		},
 	}
-	runInNewContext(`(${installLinks.toString()})()(post)`, context)
+	runInNewContext(`(${installLinks.toString()})(${mac})(post)`, context)
 	const fire = (scope: string, type: string, event: FakeEvent) => {
 		for (const listener of listeners.get(`${scope}:${type}`) ?? []) listener(event)
 	}
@@ -136,7 +136,7 @@ const frame = ({ sub = false }: { readonly sub?: boolean } = {}) => {
 		/** The test can cancel this event before the next task, as a site's handler would. */
 		undo: (target: Node | null = null, overrides: FakeEvent = {}) => {
 			const event = {
-				...mouse(target, { metaKey: true }),
+				...mouse(target, { metaKey: mac, ctrlKey: !mac }),
 				key: "z",
 				isTrusted: true,
 				defaultPrevented: false,
@@ -407,8 +407,11 @@ describe("installLinks", () => {
 	})
 })
 
-it("reports a trusted ⌘Z as unused only outside editors and after site handlers run", () => {
-	const page = frame()
+it.each([
+	{ mac: true, keys: "⌘Z" },
+	{ mac: false, keys: "Ctrl+Z" },
+])("reports a trusted $keys as unused only outside editors and after site handlers run", ({ mac }) => {
+	const page = frame({ mac })
 	const undos = () => page.payloads().filter((each) => each._tag === "Undo")
 	page.undo().defaultPrevented = true
 	page.tick(0)
@@ -418,6 +421,10 @@ it("reports a trusted ⌘Z as unused only outside editors and after site handler
 	page.tick(0)
 	page.undo(null, { isTrusted: false })
 	page.undo(null, { shiftKey: true })
+	page.tick(0)
+	page.undo(null, { metaKey: !mac, ctrlKey: mac })
+	page.tick(0)
+	page.undo(null, { metaKey: true, ctrlKey: true })
 	page.tick(0)
 	expect(undos()).toEqual([
 		{ _tag: "Undo", kept: true },

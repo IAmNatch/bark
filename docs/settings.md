@@ -18,10 +18,11 @@ the current profile’s theme. Use the arrow keys to change a selection, includi
 
 ## Shortcuts
 
-On macOS, search for **Undo Sidebar Action** to change ⌘Z or press Delete while recording to turn it off.
-Reset restores ⌘Z and **Prefer Websites**. With that priority, editors and websites get the first chance
-to handle Undo. Bark's own text fields keep ⌘Z regardless of priority. See [Undo in the palette](palette.md#history-and-closed-tabs)
-for which actions it can reverse.
+Search for **Undo Sidebar Action** to change the shortcut or press Delete while recording to turn it off.
+Reset restores ⌘Z on macOS or Ctrl+Z on Windows and Linux, with **Prefer Websites**. With that priority,
+editors and websites get the first chance to handle Undo. Bark's own text fields keep their usual Undo
+shortcut regardless of priority. See [Undo in the palette](palette.md#history-and-closed-tabs) for which
+actions it can reverse.
 
 Settings ▸ Shortcuts lists the actions of the keyboard sheet (⌘/), in its sections, with their keys, and those that have none yet. Click the
 keys to change them: the next keys pressed with ⌘ or ⌃ become the action's (keys another action had move

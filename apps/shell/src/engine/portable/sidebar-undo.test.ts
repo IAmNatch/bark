@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { expect, it } from "vitest"
 import { withBrowser } from "./test-browser.ts"
 
-it("offers ⌘Z to the page first and undoes Clear Today in place without stealing focus", () =>
+it.each(["darwin", "win32", "linux"] as const)("undoes Clear Today in place on %s", (platform) =>
 	withBrowser(
 		(browser, memory) =>
 			Effect.sync(() => {
@@ -21,8 +21,9 @@ it("offers ⌘Z to the page first and undoes Clear Today in place without steali
 				expect(browser.state().closedTabs).toBe(closed)
 				expect(memory.commands.findLast((cmd) => cmd.op === "shortcuts")?.pageFirst).toContain("⌘Z")
 			}),
-		{ desktop: { platform: "darwin" } },
-	))
+		{ desktop: { platform } },
+	),
+)
 
 it("undoes moves and closes in order, showing a tab ⌘Z reopens, leaving ⇧⌘T to reopen and select", () =>
 	withBrowser(

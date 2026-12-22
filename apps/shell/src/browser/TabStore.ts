@@ -45,7 +45,7 @@ import { BrowserRuntime } from "./BrowserRuntime.ts"
 import { makeGroups } from "./groups.ts"
 import { makePinnedFolders } from "./pinned-folders.ts"
 import { ProfileRegistry } from "./ProfileRegistry.ts"
-import { leftPlace, type LeftPlace, makeSidebarUndo, type TrackMove } from "./sidebar-undo.ts"
+import { leftPlace, type LeftPlace, makeSidebarUndo } from "./sidebar-undo.ts"
 import { makeSidebar } from "./sidebar.ts"
 import { makeSplitView } from "./split-view.ts"
 import { makeSwitcher } from "./switcher.ts"
@@ -141,8 +141,8 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 		const { profiles, current, saveProfiles, showProfile } = profileRegistry
 
 		const tabs = new Map<TabId, OpenTab>()
-		const sidebarUndo = desktop.platform === "darwin" ? makeSidebarUndo(tabs) : undefined
-		const trackMove: TrackMove = sidebarUndo?.trackMove ?? ((_owner, _ids, _zone, run) => run())
+		const sidebarUndo = makeSidebarUndo(tabs)
+		const { trackMove } = sidebarUndo
 		const tabOfContents = new Map<PageId, TabId>()
 		const sessionTabs = new Set<TabId>()
 		const departing = new Set<TabId>()
@@ -682,7 +682,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			const open = addTab(cur, closed.zone, closed)
 			open.history = closed.history
 			cur.dispatch({ _tag: "Reopen", id: open.id })
-			sidebarUndo?.reopened(cur, closed, open.id)
+			sidebarUndo.reopened(cur, closed, open.id)
 			if (focus || cur.activeTabId === null) select(open.id)
 			else publish()
 		}
@@ -820,7 +820,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 							pin: open.shared ? null : open.pin,
 						}
 					: undefined
-			if (closed) sidebarUndo?.closed(closed, id, batch)
+			if (closed) sidebarUndo.closed(closed, id, batch)
 			owner.dispatch({ _tag: "Close", id, keep: false, closed })
 			tabs.delete(id)
 			sessionTabs.delete(id)
@@ -848,7 +848,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 		}
 
 		const closeAll = (ids: ReadonlyArray<TabId>, reopenable: boolean) => {
-			const batch = reopenable ? sidebarUndo?.batch() : undefined
+			const batch = reopenable ? sidebarUndo.batch() : undefined
 			const shown = ids.filter((id) => tabs.get(id)?.profile.activeTabId === id)
 			for (const id of [...ids.filter((id) => !shown.includes(id)), ...shown])
 				close(id, reopenable, batch)
@@ -967,7 +967,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 
 		const undoSidebar = () => {
 			const owner = current()
-			sidebarUndo?.undo(owner, reopen, ({ id, zone, index, folder, inFolder }) => {
+			sidebarUndo.undo(owner, reopen, ({ id, zone, index, folder, inFolder }) => {
 				if (zone === "Pinned" && (folder === null || findFolder(owner.pinnedTree, folder)))
 					pinnedFolders.pinInto(owner, [id], folder, inFolder)
 				else moveWithin(owner, [id], zone, index)
@@ -1064,12 +1064,12 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			addSleepingTab,
 			reopenClosedTab: () => reopen(true),
 			undoSidebar,
-			canUndoSidebar: () => sidebarUndo?.available(current()) ?? false,
+			canUndoSidebar: () => sidebarUndo.available(current()),
 			// Several quick presses can change the active tab as they settle. A new
 			// action or a different profile must never become an earlier press's target.
 			undoTarget: () => {
 				const page = active()
-				if (!page || !sidebarUndo) return
+				if (!page) return
 				const owner = current()
 				const sequence = sidebarUndo.sequence()
 				return {

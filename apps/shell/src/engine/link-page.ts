@@ -19,7 +19,7 @@
 type Post = (channel: "link", payload: unknown) => void
 
 /** Each engine installs this function by source at document start. Keep it self-contained. */
-export const installLinks = () => (post: Post) => {
+export const installLinks = (mac: boolean) => (post: Post) => {
 	/** A longer address is not worth a preview: a `data:` link, say. */
 	const LONGEST = 2048
 	/** How long after its press a click is still Bark's; the shell waits a little longer for its word. */
@@ -133,9 +133,9 @@ export const installLinks = () => (post: Post) => {
 			// Read defaultPrevented in the next task so the site's handlers have all run.
 			if (
 				event.isTrusted &&
-				event.metaKey &&
+				event.metaKey === mac &&
+				event.ctrlKey === !mac &&
 				!event.altKey &&
-				!event.ctrlKey &&
 				!event.shiftKey &&
 				event.key.toLowerCase() === "z"
 			) {
