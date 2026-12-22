@@ -119,6 +119,10 @@ final class SurfaceView: NSView {
     return super.hitTest(point)
   }
   private var timer: DispatchWorkItem?
+  /// Gives the layer's drawables back once the surface has shown nothing for `restAfter`.
+  private var resting: DispatchWorkItem?
+  /// Long enough that a palette closed and opened again draws at once.
+  private static let restAfter = 2.0
   private var link: SurfaceClock?
   private var tracking: NSTrackingArea?
   override var isFlipped: Bool { true }
@@ -161,6 +165,7 @@ final class SurfaceView: NSView {
   func dispose() {
     WindowTree.changed(window)
     timer?.cancel()
+    resting?.cancel()
     timing?.finish()
     timing = nil
     link?.invalidate()
@@ -182,6 +187,25 @@ final class SurfaceView: NSView {
     pending = true
     DispatchQueue.main.async { [weak self] in self?.requestFrame() }
   }
+  /// Whether nothing of the surface shows: hidden, or an overlay that has closed.
+  private var showsNothing: Bool { isHidden || passThrough }
+  private func restSoon() {
+    resting?.cancel()
+    guard !closed, showsNothing, !metal.resting else { return }
+    let work = DispatchWorkItem { [weak self] in self?.rest() }
+    resting = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.restAfter, execute: work)
+  }
+  private func rest() {
+    guard !closed, showsNothing else { return }
+    // A frame is on its way, or an exit still plays: later.
+    guard !pending, link?.isPaused != false else { return restSoon() }
+    link?.invalidate()
+    link = nil
+    // The next frame takes the size back (`requestFrame`).
+    configuredSize = .zero
+    metal.rest()
+  }
   private func requestFrame() {
     pending = false
     guard !closed, let window, !isHidden, !fadingPalette, bounds.width > 0, bounds.height > 0
@@ -197,6 +221,7 @@ final class SurfaceView: NSView {
       link = nil
       configuredSize = bounds.size
       configuredScale = window.backingScaleFactor
+      metal.wake()
       call(.resize, bounds.width, bounds.height)
       metal.isOpaque = false
     }
@@ -293,6 +318,7 @@ final class SurfaceView: NSView {
       CATransaction.commit()
     }
     if delay != 0 { link?.isPaused = true }
+    restSoon()
     if delay > 0 || (delay == 0 && link == nil) {
       let work = DispatchWorkItem { [weak self] in self?.invalidate() }
       timer = work
@@ -621,6 +647,7 @@ extension SurfaceView {
       if isHidden {
         link?.isPaused = true
         timer?.cancel()
+        restSoon()
       }
     case "focus": window?.makeFirstResponder(self)
     case "control":
@@ -672,9 +699,10 @@ extension SurfaceView {
         if !passThrough {
           let wasFading = fadingPalette
           fadingPalette = false
-          if wasFading || layer?.opacity == 0 { invalidate() }
-        } else if let duration = cmd["duration"] as? Double {
-          fadePalette(duration)
+          if wasFading || metal.resting || layer?.opacity == 0 { invalidate() }
+        } else {
+          if let duration = cmd["duration"] as? Double { fadePalette(duration) }
+          restSoon()
         }
         return
       }

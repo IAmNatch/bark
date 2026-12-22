@@ -5,7 +5,8 @@
 //!   `-` for a free edge or size; two more words, a width and a colour, give it a border, and
 //!   one more names the shadow it casts (an elevation, as `shadow` does).
 //! - `metal`: `outset radius width colour`, a band out from the part's edge, `radius` round at
-//!   its outside, in a polished-metal sweep of the colour that turns (`metal.rs` paints it).
+//!   its outside, in a polished-metal sweep of the colour that turns as the part comes and then
+//!   rests (`metal.rs` paints it).
 //! - `between`: the same box, on every such part but the first in its parent (`a + a::before`).
 //! - `groupBox`: the same box, drawn only while the pointer is on the hover group the part is
 //!   in (`a:hover b { box-shadow }`).
@@ -135,15 +136,18 @@ impl Tree {
                 row.words.first().and_then(|v| self.tint(v)),
             ) {
                 let edge = Some(-outset);
-                let ring = col()
+                let began = self.rings.get(&id).map(|began| began.unwrap_or_default());
+                let mut ring = col()
                     .key(format!("{id}-metal"))
                     .pin(edge, edge, edge, edge)
                     .effect(super::metal::RING)
                     .effect_bleed(super::metal::BLOOM)
-                    .effect_data(super::metal::data(color, radius, width))
-                    .cycle(super::metal::turn())
+                    .effect_data(super::metal::data(color, radius, width, began))
                     .inert()
                     .a11y_hidden();
+                if began.is_some() {
+                    ring = ring.cycle(super::metal::turn());
+                }
                 // A tile that may be flying in (a tab dropped on Favorites) is cut to its box as it
                 // flies, and so would its ring be: the ring comes once it has landed.
                 el = el.child(if self.arrivals.borrow().contains(&id) && !reduced {

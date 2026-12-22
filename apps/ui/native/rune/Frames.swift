@@ -25,6 +25,26 @@ final class SurfaceLayer: CAMetalLayer {
   // display link's drawable once, for the duration of this main-thread tick.
   var scheduled: CAMetalDrawable?
 
+  /// The size it draws at, kept while it rests.
+  private var drawnSize: CGSize?
+  var resting: Bool { drawnSize != nil }
+
+  /// Gives back its drawables, up to three of the window's size (29 MB each on a 14-inch MacBook Pro),
+  /// while there is nothing to show, but for the one it last showed, which stays until the next frame.
+  /// Only a new drawable size frees them: pausing or ending the display link, or hiding the view, does not.
+  func rest() {
+    guard !resting else { return }
+    drawnSize = drawableSize
+    drawableSize = CGSize(width: 1, height: 1)
+  }
+
+  /// Takes back the size it drew at. Rune sets one only when the surface's own size changes.
+  func wake() {
+    guard let size = drawnSize else { return }
+    drawnSize = nil
+    drawableSize = size
+  }
+
   // Only for the timer-backed path, while no display link owns this layer.
   // Leave the scheduled drawable and all timing state on the main thread.
   func acquireFallback(_ deliver: @escaping (CAMetalDrawable?) -> Void) {
