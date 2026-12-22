@@ -809,114 +809,6 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
 }
 var pages = [Int: Tab]()
 
-/// Bark's ad and tracker blocking on WebKit's pages (`docs/content-blocking.md`): the shell's content-
-/// blocker lists, compiled once and kept by WebKit between launches under their identifiers, the sites
-/// paused in each profile, and the scripts every frame runs from the start.
-final class Blocking {
-  static let shared = Blocking()
-  private(set) var lists = [WKContentRuleList]()
-  /// The sites paused, by profile.
-  private var paused = [String: Set<String>]()
-  private(set) var scripts = [WKUserScript]()
-  /// The world the hiding script runs in, apart from the page's own scripts.
-  private let world = WKContentWorld.world(name: "Bark blocking")
-  /// Each `blocking` command, so a slower compile of an older one never replaces a newer one's lists.
-  private var generation = 0
-  private let prefix = "bark-blocking-"
-
-  /// Whether the profile paused blocking on `host`, or a site it is under.
-  func isPaused(_ profile: String, _ host: String) -> Bool {
-    guard let sites = paused[profile] else { return false }
-    var at = Substring(host.lowercased())
-    while true {
-      if sites.contains(String(at)) { return true }
-      guard let dot = at.firstIndex(of: ".") else { return false }
-      at = at[at.index(after: dot)...]
-    }
-  }
-
-  private func readPaused(_ cmd: Object) {
-    let byProfile = cmd["paused"] as? [String: [String]] ?? [:]
-    paused = byProfile.mapValues { Set($0.map { $0.lowercased() }) }
-  }
-
-  /// The sites paused changed, and nothing else (`blockingPaused`): no list compiles again.
-  func applyPaused(_ cmd: Object) {
-    readPaused(cmd)
-    for tab in pages.values { tab.blockingChanged() }
-  }
-
-  func apply(_ cmd: Object) {
-    generation += 1
-    let current = generation
-    readPaused(cmd)
-    let page = cmd["pageScript"] as? String ?? ""
-    let isolated = cmd["isolatedScript"] as? String ?? ""
-    scripts =
-      (page.isEmpty
-        ? []
-        : [WKUserScript(source: page, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)])
-      + (isolated.isEmpty
-        ? []
-        : [
-          WKUserScript(source: isolated, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
-        ])
-    // The scripts and the sites paused hold from now, so a page reloaded at once (pausing a site) has
-    // them; the lists follow once they are compiled.
-    for tab in pages.values { tab.blockingChanged() }
-    let wanted = (cmd["lists"] as? [Object] ?? []).compactMap { list -> (String, String)? in
-      guard let id = list["id"] as? String, let path = list["path"] as? String else { return nil }
-      return (id, path)
-    }
-    guard let store = WKContentRuleListStore.default() else { return }
-    var found = [WKContentRuleList?](repeating: nil, count: wanted.count)
-    let group = DispatchGroup()
-    for (index, (id, path)) in wanted.enumerated() {
-      group.enter()
-      store.lookUpContentRuleList(forIdentifier: id) { list, _ in
-        if let list {
-          DispatchQueue.main.async {
-            found[index] = list
-            group.leave()
-          }
-          return
-        }
-        guard let json = try? String(contentsOfFile: path, encoding: .utf8) else {
-          FileHandle.standardError.write(Data("Blocking list \(id) could not be read\n".utf8))
-          group.leave()
-          return
-        }
-        store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) { list, error in
-          if let error {
-            FileHandle.standardError.write(Data("Blocking list \(id) did not compile: \(error)\n".utf8))
-          }
-          DispatchQueue.main.async {
-            found[index] = list
-            group.leave()
-          }
-        }
-      }
-    }
-    group.notify(queue: .main) { [self] in
-      guard current == generation else { return }
-      lists = found.compactMap { $0 }
-      for tab in pages.values { tab.blockingChanged() }
-      // What an older run compiled and this one no longer uses goes, so WebKit keeps one copy; not for
-      // provisional rules (the bundled list's at launch), whose next rules use what an older run compiled.
-      guard cmd["prune"] as? Bool != false else { return }
-      // The provisional rules' lists stay too, for the next launch's provisional rules.
-      let kept = Set(wanted.map(\.0)).union(cmd["keep"] as? [String] ?? [])
-      store.getAvailableContentRuleListIdentifiers { identifiers in
-        // A newer command may want one of them again.
-        guard current == self.generation else { return }
-        for id in identifiers ?? [] where id.hasPrefix(self.prefix) && !kept.contains(id) {
-          store.removeContentRuleList(forIdentifier: id) { _ in }
-        }
-      }
-    }
-  }
-}
-
 /// The process the view's page is drawn in (`_webProcessIdentifier`), or `nil` before it has one.
 func webProcessId(_ view: WKWebView) -> Int? {
   guard let pid = WebKitPrivate.int32(view, "_webProcessIdentifier"), pid > 0 else { return nil }
@@ -1655,6 +1547,7 @@ private func apply(_ cmd: Object) {
     pages[id] = Tab(
       id, profile, cmd["store"] as? String, cmd["keyScript"] as? String,
       cmd["mediaScript"] as? String, cmd["isolatedScript"] as? String, cmd["extensionTab"] as? Bool == true)
+    Blocking.shared.pageOpened()
     engineLine.emit("Ready", id)
   case "securityKey": tab?.answerKey(serial, cmd["value"] as? String ?? "null")
   case "blocking": Blocking.shared.apply(cmd)
