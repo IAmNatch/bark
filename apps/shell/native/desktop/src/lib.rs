@@ -11,7 +11,7 @@ mod native;
 pub use native::poll_presses;
 pub use native::{adopt, attach, container, hide, open_link};
 #[cfg(target_os = "windows")]
-pub use native::{popup, popup_close, popup_fullscreen, popup_title};
+pub use native::{popup, popup_close, popup_fullscreen, popup_title, room};
 /// The modifier keys held as a mouse button went down, named as the page's `MouseEvent` names them:
 /// `meta` is the Windows key, or Super.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -35,6 +35,9 @@ struct Layout {
     pages: HashMap<i64, Placement>,
     windows: HashMap<i64, Frame>,
     focus: Option<i64>,
+    /// The room the main window's own caption buttons take at its top right, in points.
+    #[cfg(target_os = "windows")]
+    caption: Option<(f64, f64)>,
 }
 #[derive(Default)]
 struct Frame {
@@ -49,6 +52,9 @@ struct Placement {
     rect: [f64; 4],
     visible: bool,
     pass: bool,
+    /// Its size and the corner cut out of it (`corner`), as last asked of Windows.
+    #[cfg(target_os = "windows")]
+    cut: Option<[i32; 4]>,
 }
 impl Layout {
     fn arrange(&mut self) {
@@ -78,6 +84,22 @@ impl Layout {
                     .map(|n| (n * frame.scale.unwrap_or(1.)).round() as i32);
                 if let Some(child) = page.child.filter(|_| w > 0 && h > 0) {
                     native::place(page.parent, child, x, y, w, h);
+                    #[cfg(target_os = "windows")]
+                    if handle == native::root() {
+                        let scale = frame.scale.unwrap_or(1.);
+                        let caption = self.caption.map(|(w, h)| {
+                            ((w * scale).round() as i32, (h * scale).round() as i32)
+                        });
+                        let cut = caption
+                            .and_then(|caption| {
+                                corner([x, y, w, h], native::client_width(handle), caption)
+                            })
+                            .map(|(cut_w, cut_h)| [w, h, cut_w, cut_h]);
+                        if page.cut != cut {
+                            page.cut = cut;
+                            native::cut(page.parent, cut);
+                        }
+                    }
                     if self.focus == Some(*id) {
                         self.focus = None;
                         native::focus(child)
@@ -88,6 +110,26 @@ impl Layout {
             }
         }
     }
+}
+/// How much of the top right corner of a view at `rect` lies over the caption buttons of a window `width`
+/// wide: an overlay drawn across the window, whose buttons have to stay in reach.
+#[cfg(any(target_os = "windows", test))]
+fn corner([x, y, w, _]: [i32; 4], width: i32, caption: (i32, i32)) -> Option<(i32, i32)> {
+    let across = (x + w - (width - caption.0)).min(w);
+    let down = caption.1 - y;
+    // One that ends short of the window's edge leaves the buttons past it alone.
+    (across > 0 && down > 0 && x + w >= width).then_some((across, down))
+}
+/// The room the main window's caption buttons take at its top right, or none while it has none: every view
+/// over them has it cut out, so they show and are pressed whatever is open.
+#[cfg(target_os = "windows")]
+pub fn caption(room: Option<(f64, f64)>) {
+    LAYOUT.with_borrow_mut(|l| {
+        if l.caption != room {
+            l.caption = room;
+            l.arrange()
+        }
+    })
 }
 thread_local! { static LAYOUT: RefCell<Layout> = RefCell::default(); }
 pub fn window(id: i64, handle: Option<raw_window_handle::RawWindowHandle>) {
@@ -159,6 +201,8 @@ pub fn register(id: i64, parent: usize) {
             rect: [0.; 4],
             visible: true,
             pass: false,
+            #[cfg(target_os = "windows")]
+            cut: None,
         });
     });
 }
@@ -366,4 +410,24 @@ fn binding_of(key: &str, shift: bool, alt: bool) -> String {
         other => binding.push_str(&other.to_uppercase()),
     }
     binding
+}
+
+#[cfg(test)]
+mod tests {
+    use super::corner;
+
+    const CAPTION: (i32, i32) = (138, 42);
+
+    #[test]
+    fn an_overlay_across_the_window_leaves_the_caption_buttons_their_corner() {
+        assert_eq!(corner([0, 0, 1440, 900], 1440, CAPTION), Some((138, 42)));
+        // One narrower than the buttons, at the edge, is cut all the way across.
+        assert_eq!(corner([1400, 10, 40, 300], 1440, CAPTION), Some((40, 32)));
+    }
+
+    #[test]
+    fn a_page_under_them_or_a_view_beside_them_stays_whole() {
+        assert_eq!(corner([260, 42, 1172, 850], 1440, CAPTION), None);
+        assert_eq!(corner([0, 0, 600, 900], 1440, CAPTION), None);
+    }
 }

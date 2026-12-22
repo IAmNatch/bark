@@ -175,4 +175,6 @@ Quitting, relaunching or updating brings the window back as it was: every tab, F
 Today, in its place, with its groups, splits and folders, and the tab on screen shown again. Each tab
 comes back asleep and wakes where it was, with up to 50 pages of Back and Forward either side (their
 addresses and titles, not form or scroll state). The tabs ⇧⌘T can bring back are kept too, in
-`closed-tabs.json`. The Private profile does not come back: nothing of it was kept (see [Profiles](profiles.md)).
+`closed-tabs.json`. On Windows the window opens where it was too, at its size and maximized if it was
+(`window.json`, which [the host](../apps/ui/native/rune/src/place.rs) keeps); if that display is gone, it opens
+in the middle of the main one. The Private profile does not come back: nothing of it was kept (see [Profiles](profiles.md)).

@@ -19,7 +19,8 @@ in Settings ▸ General, or from the palette) and kept in `layout.json`:
   holding them all when the window is too narrow for their names. Sidebar toggle and back/forward follow, a centred address pill in the middle with site controls,
   copy link and reload, and pinned extensions with the window's caption buttons on the right (unless
   Settings ▸ General ▸ Show window buttons is off, see [Settings](settings.md#window-buttons)); Favorites
-  start flush with the page's top edge and hiding the sidebar leaves the bar steady.
+  start flush with the page's top edge and hiding the sidebar leaves the bar steady. On Windows the buttons are
+  the system's own, and the app menu is not there yet: the palette and Settings have what it holds.
 
 Stop Loading (⌘., in the View menu and the palette while the page loads) ends the load: the page that was there,
 or what came of the new one, stays. A page that has ⌘. for itself gets it first.

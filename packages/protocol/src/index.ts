@@ -370,6 +370,7 @@ export {
 	CONTENT_INSET,
 	TOP_BAR_HEIGHT,
 	UNIFIED_BAR_HEIGHT,
+	CAPTION_WIDTH,
 	AddressBarPlace,
 	nextAddressBar,
 	normalizeAddressBar,

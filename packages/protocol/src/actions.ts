@@ -5,7 +5,7 @@
 import { Match, Schema } from "effect"
 import { cleanUrl } from "./address.ts"
 import type { BrowserState, Tab } from "./index.ts"
-import { drawsOwnButtons, hasOverlay, type HostFeature, supports } from "./state.ts"
+import { offersUnified, hasOverlay, type HostFeature, supports } from "./state.ts"
 import { updateBusy, UpdateStatus } from "./updates.ts"
 import { nextAddressBar, SIDEBAR_WIDTH } from "./sidebar.ts"
 import { clearedToday, MAX_SPLIT_TABS } from "./split.ts"
@@ -331,7 +331,7 @@ export const actionTitle = Match.fn((action: Action, _state: BrowserState) => ac
 		state.peek !== null ? action.title : activeTabOf(state)?.muted === true ? "Unmute Tab" : "Mute Tab",
 	),
 	Match.when("SwitchAddressBar", (_id, _action, state) =>
-		Match.value(nextAddressBar(state.addressBar, drawsOwnButtons(state.windowButtons))).pipe(
+		Match.value(nextAddressBar(state.addressBar, offersUnified(state.windowButtons))).pipe(
 			Match.when("Sidebar", () => "Move Address Bar to Sidebar"),
 			Match.when("TopBar", () => "Move Address Bar to Top"),
 			Match.when("Unified", () => "Use Unified Top Bar"),

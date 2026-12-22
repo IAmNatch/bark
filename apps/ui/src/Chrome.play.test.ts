@@ -242,6 +242,21 @@ it("says Bark was updated, opens its rows and goes when dismissed", () =>
 		}),
 	))
 
+it("draws no window buttons or dead menus in the unified bar where Windows draws its own", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { play, show } = yield* mountChrome
+			yield* show({ ...testBrowser, addressBar: "Unified", windowButtons: "Windows" })
+			yield* play.expect(button("Minimize")).toExist()
+			yield* play.expect(button("Menu")).toExist()
+
+			yield* show({ ...testBrowser, addressBar: "Unified", windowButtons: "Caption" })
+			for (const name of ["Minimize", "Maximize", "Close", "Menu"])
+				yield* play.expect(button(name)).toBeAbsent()
+			yield* play.expect(button("Back")).toExist()
+		}),
+	))
+
 it("routes full-screen and Windows caption controls to the shell", () =>
 	runPlay(
 		Effect.gen(function* () {
