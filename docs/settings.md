@@ -12,6 +12,12 @@ usage, privacy policy and clear browsing data), [Shortcuts](#shortcuts), Agents 
 and About (version, [updates and beta opt-in](updates.md), help). It keeps no settings of its own: each control sends the command its menu item or the sidebar
 already sends (installing is `InstallExtension`, which reports how it goes in `extensionInstall`), so it always shows what `BrowserState` says (`apps/ui/src/Settings.ts`).
 
+Search, over the sections, finds a setting by its name or by another word for it (“cookies” finds Clear
+browsing data, “telemetry” the usage switch) and lists what it finds in place of the sections. The first is
+chosen as you type and its page scrolls to it; Escape empties the search before it closes the sheet. A new
+setting is found once `apps/ui/src/settings/settings-search.ts` names it. A window too narrow for the
+sections' names has no search.
+
 Use ↑ and ↓ to move between sections. Each section opens at the top, with the title and close button
 always in reach. In General ▸ Layout, the previews show the address bar in each available position using
 the current profile’s theme. Use the arrow keys to change a selection, including the app icon on macOS.

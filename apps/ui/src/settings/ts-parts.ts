@@ -10,7 +10,7 @@ import {
 	type BrowserState,
 	type Profile,
 } from "@bark/protocol"
-import type { View } from "@effect/ui"
+import { Renderer, type View } from "@effect/ui"
 import { type IconName, UI } from "@mapletechlabs/tessera/ui"
 import { shortcutText } from "../keys.ts"
 import type { BarkControl } from "../tessera/screen.ts"
@@ -21,6 +21,9 @@ export type SettingsH<M> = View.WithTags<M, unknown, UI.Subset<BarkControl>>
 
 export const activeProfileOf = (browser: BrowserState): Profile | undefined =>
 	browser.profiles.find((each) => each.id === browser.activeProfileId)
+
+/** A page's row or section by the name on it, which the search over the sections scrolls to. */
+export const SettingRow = Renderer.ref("Settings.row")
 
 /** The scrolling column a Settings page's groups sit in. */
 export const TsPage = <M>(h: SettingsH<M>) =>
@@ -35,6 +38,7 @@ export const TsGroup = <M, R = never>(
 	h.section
 		.appearance("sidebar")
 		.title(title ?? undefined)
+		.ref(SettingRow.at(title ?? ""))
 		.children(h.frame.surface("card").children(...rows))
 
 /** One row inside a Settings card: label and optional detail on the left, controls on the right. */
@@ -47,6 +51,7 @@ export const TsRow = <M, R = never>(
 	h.property
 		.appearance("justified")
 		.label(label)
+		.ref(SettingRow.at(label))
 		.description(detail ?? undefined)
 		.children(...controls)
 

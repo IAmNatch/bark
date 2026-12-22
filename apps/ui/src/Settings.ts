@@ -7,7 +7,7 @@
 import { BrowserState, hasOverlay, SettingsSection, supports } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { HtmlSubscription } from "@effect/ui/html"
-import { type IconName, type TabTint, UI } from "@mapletechlabs/tessera/ui"
+import { type IconName, type TabTint, TextField, UI } from "@mapletechlabs/tessera/ui"
 import { Layer, Match, Schema, Stream } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
 import { barkThemes, settingsStyles } from "./design/index.ts"
@@ -21,8 +21,17 @@ import { ExtensionsSettings } from "./settings/Extensions.ts"
 import { GeneralSettings } from "./settings/General.ts"
 import { PrivacySettings } from "./settings/Privacy.ts"
 import { ProfilesSettings } from "./settings/Profiles.ts"
+import { type FoundSetting, settingsMatching } from "./settings/settings-search.ts"
 import { ShortcutsSettings, stopListening } from "./settings/Shortcuts.ts"
-import { DRAFT_PAGES, DraftPage, forward, PutBack, SheetSignal, signalsLayer } from "./settings/signals.ts"
+import {
+	DRAFT_PAGES,
+	DraftPage,
+	forward,
+	PutBack,
+	SheetSignal,
+	ShowFound,
+	signalsLayer,
+} from "./settings/signals.ts"
 import { activeProfileOf } from "./settings/ts-parts.ts"
 import { TabLayout } from "./tessera/presentation.ts"
 import { BarkMark, ProfileMarkExt } from "./tessera/extensions.ts"
@@ -64,6 +73,8 @@ const isSection = Schema.is(SettingsSection)
 const SettingsMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
 	ClickedSection: { section: SettingsSection },
+	ChangedSearch: TextField.ChangePayload.fields,
+	ClickedFound: { id: Schema.String },
 	/** A page that keeps drafts says what Escape would put back on it. */
 	ChangedPutBack: { page: DraftPage, putBack: PutBack },
 	PressedEscape: {},
@@ -78,6 +89,10 @@ const SettingsModel = Schema.Struct({
 	leaving: Schema.NullOr(BrowserState),
 	/** The section shown, kept from one opening to the next. */
 	section: SettingsSection,
+	/** What is typed in the search over the sections, until the sheet closes. */
+	search: TextField.State,
+	/** The setting picked from what the search found (`foundId`), or `null` for the first. */
+	found: Schema.NullOr(Schema.String),
 	/** What Escape would put back on each page that keeps drafts of its own, as the page last said. */
 	putBack: Schema.Record(DraftPage, PutBack),
 })
@@ -86,6 +101,8 @@ type SettingsModel = typeof SettingsModel.Type
 const SettingsDef = barkScreen({ name: "Settings", model: SettingsModel, message: SettingsMessage })
 
 type H = Component.Helper<typeof SettingsDef>
+
+type Up = Component.Update<SettingsModel, typeof SettingsMessage.Type, never, {}>
 
 const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "Settings")
 
@@ -145,10 +162,44 @@ const Content = (h: H, browser: BrowserState, model: SettingsModel) =>
 		Match.exhaustive,
 	)
 
-/** The profile's theme carries through from the sidebar to the settings navigation. */
-const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
+const foundId = ({ section, title }: FoundSetting) => `${section}/${title}`
+
+/** What the search finds now: nothing while it is empty. */
+const foundSettings = (browser: BrowserState | null, search: TextField.State) =>
+	browser === null
+		? []
+		: settingsMatching(
+				search.text,
+				sectionsOf(browser).map((each) => each.section),
+				browser,
+			)
+
+/**
+ * Goes to a section, or a setting `on` its page, which that scrolls to. It stops listening for keys: they are
+ * the search's, or nothing's.
+ */
+const showing = ($: Up, patch: Partial<SettingsModel>, on: FoundSetting | undefined = undefined) => {
+	const next = $.evolve(patch).run(ShowFound.make({ title: on?.title ?? null }))
+	return $.model.browser?.recordingShortcut == null ? next : next.run(stopListening)
+}
+
+/**
+ * The profile's theme carries through from the sidebar to the settings navigation. Typing in its search puts
+ * what it finds in place of the sections, the first of it chosen, with its section shown beside it.
+ */
+const Nav = (h: H, browser: BrowserState, { section, search, found }: SettingsModel) => {
 	const profile = activeProfileOf(browser)
+	const searching = search.text.trim() !== ""
+	const settings = foundSettings(browser, search)
+	const chosen = settings.find((each) => foundId(each) === found) ?? settings[0]
 	const sections = sectionsOf(browser)
+	const tabs = searching
+		? settings.flatMap((each) =>
+				sections
+					.filter(({ section }) => section === each.section)
+					.map(({ icon, tint }) => ({ id: foundId(each), label: each.title, icon, tint })),
+			)
+		: sections.map(({ section, icon, tint }) => ({ id: section, label: section, icon, tint }))
 	return h.scroll
 		.style(settingsStyles.nav)
 		.inset("none")
@@ -161,23 +212,26 @@ const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 					h.extension(BarkMark, { surface: "nav" }),
 					h.heading.style(settingsStyles.navTitle).level("2").children("Settings"),
 				),
-			h.tabBar
-				.annotate(UI.Presentation, "custom")
-				.annotate(TabLayout, "sidebar")
-				.appearance("page")
-				.tabs(
-					sections.map((each) => ({
-						id: each.section,
-						label: each.section,
-						icon: each.icon,
-						tint: each.tint,
-					})),
-				)
-				.selected(section)
-				.on("change", ({ id }) =>
-					isSection(id) ? SettingsMessage.ClickedSection({ section: id }) : undefined,
-				),
-			profile !== undefined &&
+			h.textField
+				.label("Search settings")
+				.placeholder("Search")
+				.value(search)
+				.on("change", (edit) => SettingsMessage.ChangedSearch(edit)),
+			searching && chosen === undefined
+				? h.emptyState.description("No settings match.")
+				: h.tabBar
+						.annotate(UI.Presentation, "custom")
+						.annotate(TabLayout, "sidebar")
+						.appearance("page")
+						.tabs(tabs)
+						.selected(chosen === undefined ? section : foundId(chosen))
+						.on("change", ({ id }) =>
+							isSection(id)
+								? SettingsMessage.ClickedSection({ section: id })
+								: SettingsMessage.ClickedFound({ id }),
+						),
+			!searching &&
+				profile !== undefined &&
 				h.item
 					.appearance("account")
 					.title(profile.name)
@@ -191,6 +245,8 @@ export const SettingsNoDeps = SettingsDef.make({
 		browser: null,
 		leaving: null,
 		section: "General" as const,
+		search: TextField.empty,
+		found: null,
 		putBack: {
 			Profiles: "Nothing",
 			Extensions: "Nothing",
@@ -207,7 +263,11 @@ export const SettingsNoDeps = SettingsDef.make({
 					// Asked again for a section while open (Clear browsing data… from the menu): it goes there.
 					const section =
 						asked !== null && asked !== askedSection($.model.browser) ? asked : $.model.section
-					const next = $.evolve({ browser: state, section })
+					const next = $.evolve(
+						section === $.model.section
+							? { browser: state }
+							: { browser: state, section, search: TextField.set($.model.search, "") },
+					)
 					return state.activeProfileId !== $.model.browser?.activeProfileId
 						? next.run(forward(SheetSignal.cases.SwitchedProfile.make({})))
 						: next.run(
@@ -224,23 +284,35 @@ export const SettingsNoDeps = SettingsDef.make({
 					browser: state,
 					leaving: null,
 					section,
-				}).run(forward(SheetSignal.cases.OpenedSheet.make({})))
+					search: TextField.set($.model.search, ""),
+				})
+					.run(ShowFound.make({ title: null }))
+					.run(forward(SheetSignal.cases.OpenedSheet.make({})))
 			}
 			if (!wasOpen) return $.evolve({ browser: state })
 			return $.evolve({ browser: state, leaving: $.model.browser })
 				.run(waitForExit(PALETTE_EXIT_MS, SettingsMessage.CompletedWaitForExit()))
 				.run(forward(SheetSignal.cases.ClosedSheet.make({})))
 		},
-		// Another section, or typing in the search, stops listening for keys: they are the field's, or nothing's.
 		ClickedSection: ($, { section }) =>
-			$.model.browser?.recordingShortcut == null
-				? $.evolve({ section })
-				: $.evolve({ section }).run(stopListening),
+			showing($, { section, search: TextField.set($.model.search, "") }),
+		ChangedSearch: ($, edit) => {
+			const search = TextField.changed($.model.search, edit)
+			const [first] = foundSettings($.model.browser, search)
+			return showing($, { search, found: null, section: first?.section ?? $.model.section }, first)
+		},
+		ClickedFound: ($, { id }) => {
+			const picked = foundSettings($.model.browser, $.model.search).find((each) => foundId(each) === id)
+			return picked === undefined ? $.model : showing($, { found: id, section: picked.section }, picked)
+		},
 		ChangedPutBack: ($, { page, putBack }) =>
 			$.evolve({ putBack: { ...$.model.putBack, [page]: putBack } }),
 		PressedEscape: ($) => {
 			// A page that keeps its own drafts puts one back, in the order Escape always has: a name being
 			// typed in Profiles, then what Extensions holds, then a Clear asked to confirm, then General's.
+			// What is typed in the search goes before any of them.
+			if (isOpen($.model.browser) && $.model.search.text !== "")
+				return $.evolve({ search: TextField.set($.model.search, "") })
 			const page = escapedPage($.model)
 			if (page !== null) return $.run(forward(SheetSignal.cases.PressedEscape.make({ page })))
 			return isOpen($.model.browser) ? $.run(closeOverlay) : $.model
@@ -288,7 +360,7 @@ export const SettingsNoDeps = SettingsDef.make({
 						.style(settingsStyles.rootSplit)
 						.axis("horizontal")
 						.children(
-							Nav(h, browser, model.section),
+							Nav(h, browser, model),
 							h.stack.style(settingsStyles.panel).children(
 								h.stack
 									.style(settingsStyles.panelHeader)

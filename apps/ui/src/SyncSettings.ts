@@ -4,6 +4,7 @@ import { TextField } from "@mapletechlabs/tessera/ui"
 import { Effect, Match, Redacted, Schema } from "effect"
 import { barkScreen } from "./tessera/screen.ts"
 import { ShellBridge } from "./ShellBridge.ts"
+import { SettingRow } from "./settings/ts-parts.ts"
 
 const Secret = Schema.Redacted(Schema.String)
 const Operation = Schema.Literals(["Create", "Join", "Now", "Disconnect"])
@@ -162,6 +163,7 @@ export const SyncSettings = barkScreen({
 			return h.section
 				.appearance("sidebar")
 				.title("Encrypted folder sync")
+				.ref(SettingRow.at("Encrypted folder sync"))
 				.children(
 					h.frame.surface("card").children(
 						h.property

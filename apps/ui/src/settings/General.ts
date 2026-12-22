@@ -45,7 +45,7 @@ import { Match, Schema } from "effect"
 import { barkScreen } from "../tessera/screen.ts"
 import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
-import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
+import { DraftEvents, foundSetting, type PutBack, scrolledTo, SheetSignal, sheetSignals } from "./signals.ts"
 import {
 	activeProfileOf,
 	TsActionButton,
@@ -60,6 +60,7 @@ import { settingsStyles } from "../design/index.ts"
 
 const GeneralMessage = UiSchema.TaggedEnum({
 	Signaled: { signal: SheetSignal },
+	FoundSetting: { title: Schema.String },
 	ClickedAction: { id: ActionId },
 	ClickedAddressBar: { place: AddressBarPlace },
 	ClickedArchiveAfter: { after: ArchiveAfter },
@@ -678,6 +679,7 @@ export const GeneralSettings = GeneralDef.make({
 		routeEdit: 0,
 	}),
 	update: {
+		FoundSetting: ($, { title }) => $.run(scrolledTo(title)),
 		Signaled: ($, { signal }) =>
 			SheetSignal.match(signal, {
 				// Opened, the template being typed is put back; the keyword and the route being added stay.
@@ -772,6 +774,9 @@ export const GeneralSettings = GeneralDef.make({
 			return save === null ? $.model : evolve($, { searchDraft: null }).run(save)
 		},
 	},
-	subscriptions: () => [sheetSignals((signal) => GeneralMessage.Signaled({ signal }))],
+	subscriptions: () => [
+		sheetSignals((signal) => GeneralMessage.Signaled({ signal })),
+		foundSetting((title) => GeneralMessage.FoundSetting({ title })),
+	],
 	view: (h, model) => TsPage(h).children(...General(h, h.props, model)),
 }).pipe(Component.provide(SendShellCommand.layer))
