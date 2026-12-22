@@ -77,6 +77,7 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "ClearBrowsingData", title: "Clear Browsing Data…", shortcut: "⇧⌘⌫" },
 	{ id: "ToggleFullScreen", title: "Toggle Full Screen", shortcut: "⌃⌘F" },
 	{ id: "PictureInPicture", title: "Picture in Picture", shortcut: "⌥⌘P" },
+	{ id: "ToggleMute", title: "Mute or Unmute Tab", shortcut: null },
 	{ id: "PauseAllMedia", title: "Pause All Media", shortcut: null },
 	{ id: "OpenDevTools", title: "Developer Tools", shortcut: "⌥⌘I" },
 	{ id: "OpenUiDevTools", title: "Browser UI Developer Tools", shortcut: "⌥⇧⌘I" },
@@ -200,6 +201,7 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 				"Print",
 				"TakeScreenshot",
 				"PictureInPicture",
+				"ToggleMute",
 				"OpenDevTools",
 				"FindInPage",
 				"FindNext",
@@ -315,6 +317,9 @@ export const actionTitle = Match.fn((action: Action, _state: BrowserState) => ac
 	),
 	Match.when("ToggleFavorite", (_id, _action, state) =>
 		activeTabOf(state)?.zone === "Favorite" ? "Remove from Favorites" : "Add to Favorites",
+	),
+	Match.when("ToggleMute", (_id, _action, state) =>
+		activeTabOf(state)?.muted === true ? "Unmute Tab" : "Mute Tab",
 	),
 	Match.when("SwitchAddressBar", (_id, _action, state) =>
 		Match.value(nextAddressBar(state.addressBar, drawsOwnButtons(state.windowButtons))).pipe(

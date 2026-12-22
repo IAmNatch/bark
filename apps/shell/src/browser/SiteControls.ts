@@ -398,6 +398,7 @@ export class SiteControls extends Context.Service<SiteControls>()("bark/browser/
 			zoomSite,
 			setSiteMuted,
 			actions: {
+				ToggleMute: toggleSiteMuted,
 				PauseAllMedia: mediaControls.pauseAll,
 				FindInPage: find.open,
 				FindNext: () => find.again(true),

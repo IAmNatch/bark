@@ -192,6 +192,7 @@ const GLYPHS = {
 	ClearBrowsingData: "clear",
 	ToggleFullScreen: "expand",
 	PictureInPicture: "pip",
+	ToggleMute: "muted",
 	PauseAllMedia: "pause-solid",
 	OpenDevTools: "code",
 	OpenUiDevTools: "code",

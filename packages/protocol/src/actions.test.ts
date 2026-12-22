@@ -469,6 +469,13 @@ describe("actionTitle", () => {
 		expect(actionTitle(actionOf("ToggleFavorite"), today)).toBe("Add to Favorites")
 	})
 
+	it("names muting for what it would do", () => {
+		expect(actionTitle(actionOf("ToggleMute"), browser([tab("a", {})], {}))).toBe("Mute Tab")
+		expect(actionTitle(actionOf("ToggleMute"), browser([tab("a", { muted: true })], {}))).toBe(
+			"Unmute Tab",
+		)
+	})
+
 	it("names agent control for what it would do", () => {
 		const on = browser([], {})
 		const off = browser([], { agent: { enabled: false, clients: 0, driving: [] } })

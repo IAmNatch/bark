@@ -20,6 +20,13 @@ describe("SHORTCUT_SECTIONS", () => {
 })
 
 describe("shortcutMatches", () => {
+	it("offers keys in Settings to the actions that come without any", () => {
+		const found = (query: string) =>
+			shortcutMatches(query, null, true).flatMap((section) => section.rows.map((row) => row.action))
+		expect(found("mute")).toEqual(["ToggleMute"])
+		expect(shortcutMatches("mute")).toEqual([])
+	})
+
 	it("keeps the rows with every word typed, in their sections", () => {
 		expect(shortcutMatches("copy markdown")).toEqual([
 			{

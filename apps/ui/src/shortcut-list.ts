@@ -79,6 +79,7 @@ const LAYOUT: ReadonlyArray<{ readonly title: string; readonly entries: Readonly
 			"ViewSource",
 			"Print",
 			"PictureInPicture",
+			"ToggleMute",
 			"OpenDevTools",
 		],
 	},

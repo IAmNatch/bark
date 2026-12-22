@@ -32,6 +32,7 @@ const PageAction = Schema.Literals([
 	"ZoomIn",
 	"ZoomOut",
 	"ActualSize",
+	"ToggleMute",
 	"Print",
 	"OpenDevTools",
 ])
@@ -84,7 +85,7 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 			const { trialPage, openInOtherEngine, toggleSiteEngine, closeAsking, wake } = yield* PageLifecycle
 			const { floatingVideos, peekCard, linkRouting } = yield* SecondaryWindows
 			const sleepAndArchive = yield* TabMaintenance
-			const { sitePermissions, zoomSite, clearSiteData } = yield* SiteControls
+			const { sitePermissions, zoomSite, setSiteMuted, clearSiteData } = yield* SiteControls
 			const desktop = yield* Desktop
 
 			/**
@@ -169,6 +170,7 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 					Match.when("ZoomIn", () => zoomSite("In", contents)),
 					Match.when("ZoomOut", () => zoomSite("Out", contents)),
 					Match.when("ActualSize", () => zoomSite("Reset", contents)),
+					Match.when("ToggleMute", () => setSiteMuted(contents, !contents.isMuted())),
 					Match.when("Print", () => contents.print()),
 					Match.when("OpenDevTools", () => contents.openDevTools()),
 					Match.exhaustive,
