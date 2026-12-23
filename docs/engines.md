@@ -392,8 +392,8 @@ Chromium drops the keys a page is sent before it first draws. On any other page 
 kept: an editor might be slow to respond, and Chromium runs a cross-origin frame without the isolated
 script. There the shell waits six seconds for a report, then drops the press: the key and the report both pass
 through the host, whose main thread can stop for a second at a time on a busy machine. The script reports as
-the press ends, after the site's own handlers. Only when the site stopped the press on its way does the report
-wait for the next task, and then it comes within two seconds of the key or not at all.
+the press ends, after every handler the site had when it began. Only when the site stopped the press on its
+way does the report wait for the next task, and then it comes within two seconds of the key or not at all.
 
 Embedded editors send marked text and selections through Rune's
 input method support. A display link advances the sidebar and page together, starting a reversal

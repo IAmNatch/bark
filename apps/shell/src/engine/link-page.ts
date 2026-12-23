@@ -159,8 +159,9 @@ export const installLinks = (mac: boolean) => (post: Post) => {
 					answered = true
 					post("link", { _tag: "Undo", kept: editing || event.defaultPrevented })
 				}
-				// Added as the press goes out, so it comes after the site's own handlers, and in the same task: a
-				// timer in a busy page can come seconds later, too late to answer.
+				// Added as the press goes out, so it comes after every handler the site had by then, and in the
+				// same task: a timer in a busy page can come seconds later, too late to answer. A handler the site
+				// adds to the window during this very press comes after it, and is not heard.
 				const last = (each: Event) => {
 					if (each === event) answer()
 				}
