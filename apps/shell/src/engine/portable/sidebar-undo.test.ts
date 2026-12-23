@@ -181,3 +181,35 @@ it("focuses the restored page once when undoing the last tab's close", () =>
 			}),
 		{ desktop: { platform: "darwin" } },
 	))
+
+it.each(["UndoSidebar", "ReopenClosedTab"] as const)(
+	"brings a closed Pinned tab back to its folder with its name by %s",
+	(action) =>
+		withBrowser(
+			(browser) =>
+				Effect.sync(() => {
+					const [first, second, loose] = ["first", "second", "loose", "last"].map((name) =>
+						browser.openTab(`https://${name}.example/`, true, "Pinned"),
+					)
+					browser.runUserAction("NewFolder", "Ui")
+					const folder = browser.state().folders[0]!.id
+					browser.run({ _tag: "RenameFolder", id: folder, name: "Reading" })
+					browser.run({ _tag: "MovePinnedTab", id: first!, folder, index: 0 })
+					browser.run({ _tag: "MovePinnedTab", id: second!, folder, index: 1 })
+					browser.run({ _tag: "RenameTab", id: first!, name: "News" })
+					const rows = () =>
+						browser
+							.state()
+							.tabs.map(({ url, zone, folder, name }) => ({ url, zone, folder, name }))
+					const before = rows()
+					// The first in its folder, and the one just past the folder's end.
+					for (const id of [first, loose]) {
+						browser.run({ _tag: "RemoveTab", id: id! })
+						expect(rows()).toHaveLength(before.length - 1)
+						browser.runUserAction(action, "Ui")
+						expect(rows()).toEqual(before)
+					}
+				}),
+			{ desktop: { platform: "darwin" } },
+		),
+)

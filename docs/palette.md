@@ -169,5 +169,6 @@ in the current profile. Press ⌘Z on macOS or Ctrl+Z on Windows and Linux. Undo
 tab. When it restores several tabs from Clear Today or Archive Tabs Below, the current tab stays in front.
 
 Undo and Reopen Closed Tab (⇧⌘T or Ctrl+Shift+T) share the same 25 closed tabs. Once either shortcut
-restores a tab, the other can't reopen it again. Undo leaves the Archive intact and only covers the
-current session. After a restart, use Reopen Closed Tab.
+restores a tab, the other can't reopen it again. A Pinned tab closed in this session returns to its
+folder with the name it was given. Undo leaves the Archive intact and only covers the current session.
+After a restart, use Reopen Closed Tab.

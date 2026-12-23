@@ -51,7 +51,10 @@ type Closed = Profile["closed"][number]
  * ⇧⌘T consumes it, history is cleared or it falls off the stack. One archive has one sequence number. */
 export const makeSidebarUndo = (tabs: ReadonlyMap<TabId, OpenTab>) => {
 	let sequence = 0
-	const closes = new WeakMap<Closed, { sequence: number; id: TabId }>()
+	const closes = new WeakMap<
+		Closed,
+		{ sequence: number; id: TabId; name: string | null; place: LeftPlace | undefined }
+	>()
 	const moves = new WeakMap<Profile, Array<Move>>()
 
 	const trackMove: TrackMove = (owner, ids, zone, run) => {
@@ -93,7 +96,8 @@ export const makeSidebarUndo = (tabs: ReadonlyMap<TabId, OpenTab>) => {
 	}
 
 	// Reopening allocates a fresh tab ID. Older moves can refer to the closed
-	// tab either as the tab that moved or as its next sibling.
+	// tab either as the tab that moved or as its next sibling. Returns what the closed
+	// stack does not keep: the tab's name, and its place among a folder's tabs.
 	const reopened = (owner: Profile, closed: Closed, id: TabId) => {
 		const previous = closes.get(closed)
 		if (!previous) return
@@ -102,6 +106,7 @@ export const makeSidebarUndo = (tabs: ReadonlyMap<TabId, OpenTab>) => {
 				if (row.id === previous.id) row.id = id
 				if (row.before === previous.id) row.before = id
 			}
+		return previous
 	}
 
 	const undo = (owner: Profile, reopen: (focus: boolean) => void, restore: (row: Moved) => void) => {
@@ -168,7 +173,13 @@ export const makeSidebarUndo = (tabs: ReadonlyMap<TabId, OpenTab>) => {
 		reopened,
 		undo,
 		batch: () => ++sequence,
-		closed: (closed: Closed, id: TabId, batch = ++sequence) =>
-			closes.set(closed, { sequence: batch, id }),
+		/** Call before the tab leaves the sidebar, while its place and name can still be read. */
+		closed: (owner: Profile, closed: Closed, id: TabId, batch = ++sequence) =>
+			closes.set(closed, {
+				sequence: batch,
+				id,
+				name: tabs.get(id)?.name ?? null,
+				place: leftPlace(owner, id),
+			}),
 	}
 }

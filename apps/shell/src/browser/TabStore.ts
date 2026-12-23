@@ -682,7 +682,12 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			const open = addTab(cur, closed.zone, closed)
 			open.history = closed.history
 			cur.dispatch({ _tag: "Reopen", id: open.id })
-			sidebarUndo.reopened(cur, closed, open.id)
+			const left = sidebarUndo.reopened(cur, closed, open.id)
+			if (left && closed.zone !== "Today") open.name = left.name
+			if (left?.place?.zone === "Pinned") {
+				const { folder, inFolder } = left.place
+				pinnedFolders.pinInto(cur, [open.id], folder, inFolder)
+			}
 			if (focus || cur.activeTabId === null) select(open.id)
 			else publish()
 		}
@@ -820,7 +825,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 							pin: open.shared ? null : open.pin,
 						}
 					: undefined
-			if (closed) sidebarUndo.closed(closed, id, batch)
+			if (closed) sidebarUndo.closed(owner, closed, id, batch)
 			owner.dispatch({ _tag: "Close", id, keep: false, closed })
 			tabs.delete(id)
 			sessionTabs.delete(id)
