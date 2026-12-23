@@ -21,7 +21,7 @@ add ":keychain-access-groups array"
 add ":keychain-access-groups:0 string $TEAM.dev.bark.browser.webauthn"
 if [[ $(plutil -extract "Entitlements.${BROWSER_PASSKEYS//./\\.}" raw -o - $PROFILE 2>/dev/null || true) == true ]]; then
 	add ":$BROWSER_PASSKEYS bool true"
-	echo "The profile grants $BROWSER_PASSKEYS: iCloud Keychain passkeys are on"
+	echo "The profile grants $BROWSER_PASSKEYS: Bark.app claims it"
 else
-	echo "The profile does not grant $BROWSER_PASSKEYS: iCloud Keychain passkeys are off"
+	echo "The profile does not grant $BROWSER_PASSKEYS: Bark.app does not claim it"
 fi

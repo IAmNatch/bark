@@ -8,7 +8,7 @@ its views::Widget, which Bark's has none of, and leaves the authenticator out wh
 
 Upstream-Status: Inappropriate (Bark macOS AppKit embedder window parenting and Bark keychain group)
 Owner: bark-chromium
-Remove-When: CEF hosts macOS web-modal dialogs over external AppKit windows and reads the Touch ID keychain group from the host app's entitlements
+Remove-When: CEF hosts macOS web-modal dialogs over external AppKit windows and reads the Touch ID keychain group from the host app's entitlements, and Chrome's ConfigureNSWindow takes a window with no views::Widget
 
 diff --git a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc b/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
 --- a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
