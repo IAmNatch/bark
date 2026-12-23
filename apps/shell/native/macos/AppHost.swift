@@ -193,6 +193,8 @@ private final class DesktopHost {
   var shortcuts = [Int: WindowKeys]()
   /// The Use Both key the page kept, whose next press until then is Bark's (`offerShortcut`).
   var offered = [Int: (key: String, until: TimeInterval)]()
+  /// When the newest ⌘Z offered to a page was pressed (`beforePage`).
+  var undoOffered: TimeInterval?
   /// The windows listening for keys to bind (`recordKeys`): a key there is reported, and does nothing else.
   var recording = Set<Int>()
   /// A shortcut that holds ⌃ ran (⌃⇥): letting ⌃ go says so, and the tab switcher goes where it is.
@@ -275,6 +277,10 @@ private final class DesktopHost {
     // directly. Bark's isolated world reports an unused press after DOM dispatch (link-page.ts).
     func offerUndo() -> Bool {
       guard binding == "⌘Z", let responder = event.window?.firstResponder else { return false }
+      // WebKit sends a key the page left through the app again, so it comes back here, perhaps after a
+      // newer press: the shell has heard of it, and the Edit menu's Undo is next for it.
+      if let last = undoOffered, event.timestamp <= last { return false }
+      undoOffered = event.timestamp
       emit("ShortcutToPage", id, ["key": binding])
       responder.keyDown(with: event)
       return true
@@ -286,7 +292,7 @@ private final class DesktopHost {
         offered[id] = nil
         return run(binding, window: id)
       }
-      if offerUndo() { return true }
+      if binding == "⌘Z" { return offerUndo() }
       emit("ShortcutToPage", id, ["key": binding])
       return false
     }
