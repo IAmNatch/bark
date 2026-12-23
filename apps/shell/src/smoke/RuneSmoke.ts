@@ -286,26 +286,32 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			ask({ op: "testDrawn", id: windowId, page: 0 }).pipe(Effect.ignore),
 		)
 		yield* checkDownloads(page)
-		// Use real key events. testShortcut bypasses the responder chain that has to
-		// give Undo back when the previous website or a blank tab receives the key.
-		const checkUndoClose = Effect.gen(function* () {
-			const previous = browser.activeTabId()
-			const closed = browser.state().closedTabs
-			const before = new Set(browser.state().tabs.map((tab) => tab.id))
-			const opened = browser.openTab(page.url(), true, "Today")
-			yield* until(
-				() =>
-					browser.contentsOf(opened)?.url() === page.url() &&
-					!browser.contentsOf(opened)?.isLoading(),
-			)
-			typeKey("w", 13, "⌘")
-			yield* until(
-				() => browser.state().closedTabs > closed && browser.activeTabId() === previous,
-				"a closed website",
-			)
-			if (previous === id) {
-				// A site can keep its first Undo, then leave the next press to Bark.
-				yield* page.run(`(() => {
+		/**
+		 * Undo as a person presses it. In WebKit it runs last: once WebKit pages have come and gone quickly, macOS
+		 * can start refusing Bark's frames on GitHub's virtual graphics chip, and each after that takes a second.
+		 * Not in Chromium, whose other checks fill the list of closed tabs (`MAX_CLOSED_TABS`) these count on.
+		 */
+		const checkUndo = Effect.gen(function* () {
+			// Use real key events. testShortcut bypasses the responder chain that has to
+			// give Undo back when the previous website or a blank tab receives the key.
+			const checkUndoClose = Effect.gen(function* () {
+				const previous = browser.activeTabId()
+				const closed = browser.state().closedTabs
+				const before = new Set(browser.state().tabs.map((tab) => tab.id))
+				const opened = browser.openTab(page.url(), true, "Today")
+				yield* until(
+					() =>
+						browser.contentsOf(opened)?.url() === page.url() &&
+						!browser.contentsOf(opened)?.isLoading(),
+				)
+				typeKey("w", 13, "⌘")
+				yield* until(
+					() => browser.state().closedTabs > closed && browser.activeTabId() === previous,
+					"a closed website",
+				)
+				if (previous === id) {
+					// A site can keep its first Undo, then leave the next press to Bark.
+					yield* page.run(`(() => {
 					window.barkUndo = false
 					addEventListener("keydown", event => {
 						if (event.metaKey && event.key === "z") {
@@ -315,49 +321,45 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 					}, { once: true })
 					return true
 				})()`)
-				typeKey("z", 6, "⌘")
-				yield* page
-					.run("window.barkUndo")
-					.pipe(
-						Effect.repeat({ schedule: Schedule.spaced(30), until: (heard) => heard === true }),
+					typeKey("z", 6, "⌘")
+					yield* page.run("window.barkUndo").pipe(
+						Effect.repeat({
+							schedule: Schedule.spaced(30),
+							until: (heard) => heard === true,
+						}),
 						Effect.timeout(PATIENCE),
 					)
-				if (browser.state().closedTabs !== closed + 1)
-					return yield* Effect.die("The site kept Undo but Bark reopened the tab")
-			}
-			typeKey("z", 6, "⌘")
-			yield* until(
-				() =>
-					browser.state().closedTabs === closed && browser.state().tabs.length === before.size + 1,
-				"⌘Z to restore the closed website",
-			)
-			const restored = browser.state().tabs.find((tab) => !before.has(tab.id))
-			if (!restored || restored.url !== page.url())
-				return yield* Effect.die("Undo did not restore the closed website")
-			yield* until(
-				() =>
-					browser.activeTabId() === restored.id &&
-					browser.contentsOf(restored.id)?.url() === page.url() &&
-					!browser.contentsOf(restored.id)?.isLoading(),
-				"⌘Z to show the restored website",
-			)
-			browser.close(restored.id)
-			if (previous !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: previous }))
-			yield* until(() => browser.activeTabId() === previous, "the previous tab back in front")
-		})
-		yield* checkUndoClose
-		console.log("⌘Z restored a website with another website in front")
-		const empty = browser.openTab("about:blank", true, "Today")
-		yield* until(() => browser.contentsOf(empty)?.url() === "about:blank")
-		yield* checkUndoClose
-		console.log("⌘Z restored a website with a blank tab in front")
-		browser.close(empty)
-		/**
-		 * Undo with many tabs. In WebKit it runs last: once many WebKit pages have come and gone, macOS can start
-		 * refusing Bark's frames on GitHub's virtual graphics chip, and each frame after that takes a second.
-		 * Not in Chromium, whose other checks fill the list of closed tabs (`MAX_CLOSED_TABS`) these count on.
-		 */
-		const checkUndoTabs = Effect.gen(function* () {
+					if (browser.state().closedTabs !== closed + 1)
+						return yield* Effect.die("The site kept Undo but Bark reopened the tab")
+				}
+				typeKey("z", 6, "⌘")
+				yield* until(
+					() =>
+						browser.state().closedTabs === closed &&
+						browser.state().tabs.length === before.size + 1,
+					"⌘Z to restore the closed website",
+				)
+				const restored = browser.state().tabs.find((tab) => !before.has(tab.id))
+				if (!restored || restored.url !== page.url())
+					return yield* Effect.die("Undo did not restore the closed website")
+				yield* until(
+					() =>
+						browser.activeTabId() === restored.id &&
+						browser.contentsOf(restored.id)?.url() === page.url() &&
+						!browser.contentsOf(restored.id)?.isLoading(),
+					"⌘Z to show the restored website",
+				)
+				browser.close(restored.id)
+				if (previous !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: previous }))
+				yield* until(() => browser.activeTabId() === previous, "the previous tab back in front")
+			})
+			yield* checkUndoClose
+			console.log("⌘Z restored a website with another website in front")
+			const empty = browser.openTab("about:blank", true, "Today")
+			yield* until(() => browser.contentsOf(empty)?.url() === "about:blank")
+			yield* checkUndoClose
+			console.log("⌘Z restored a website with a blank tab in front")
+			browser.close(empty)
 			// A person closes several websites, then presses ⌘Z once per tab without
 			// waiting for each restored page to load: every press must restore one more.
 			const checkUndoSeveral = (gaps?: readonly [number, number]) =>
@@ -517,7 +519,7 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			yield* checkUndoTyping
 			console.log("⌘Z in a page's field left the sidebar alone, and outside it undid the move")
 		})
-		if (pagesName !== "WebKit") yield* checkUndoTabs
+		if (pagesName !== "WebKit") yield* checkUndo
 		yield* checkAgent(page)
 		yield* checkContentBlocking(page)
 		const pageClick = (target: Page, x: number, y: number, keys?: Readonly<Record<string, unknown>>) =>
@@ -1095,9 +1097,12 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		browser.run({ _tag: "RemoveMod", ...focus })
 		console.log("Detached native mod window updated shared state")
 		if (pagesName === "WebKit") {
+			// With the check page alone, as it is at the start; closed this way, a tab is not one ⌘Z brings back.
 			browser.run(ShellCommand.cases.SelectTab.make({ id }))
 			yield* until(() => browser.activeTabId() === id, "the check page in front")
-			yield* checkUndoTabs
+			for (const tab of browser.state().tabs) if (tab.id !== id) browser.close(tab.id)
+			yield* until(() => browser.state().tabs.every((tab) => tab.id === id), "the check page alone")
+			yield* checkUndo
 		}
 		// The checks' tabs close, leaving the one the run started with, for the launcher to see Bark's
 		// helpers go back to as many as then.
