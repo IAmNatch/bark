@@ -364,7 +364,7 @@ export const checkWidevineHandoff = Effect.fn("Trial.checkWidevineHandoff")(func
 		)
 	const inChromium = yield* loaded("Chromium")
 	if (inChromium === undefined) return yield* Effect.die("The player's tab has no page")
-	// The tab was made at the player, whose first document has the media script once it is in.
+	// Its first document has the media script.
 	yield* inChromium.run(`typeof window[Symbol.for("bark.mediaScript")]`).pipe(
 		Effect.repeat({ schedule: Schedule.spaced(50), until: (kind) => kind === "boolean" }),
 		Effect.timeout("15 seconds"),
@@ -1280,11 +1280,10 @@ export const checkContentBlocking = Effect.fn("Trial.checkContentBlocking")(func
 			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
 		)
 	/**
-	 * What the page's elements and scripts came to (`BLOCKING_PAGE_RESULTS`), against what `when` expects.
-	 * A new Chromium page's first document runs the script only once it has started (`install_blocking`),
-	 * after the page's own first calls: there, what scriptlets do to those is not asked (`timed`).
+	 * What the page's elements and scripts came to (`BLOCKING_PAGE_RESULTS`), against what `when` expects: in
+	 * a new tab's first document as in any later one (`install_scripts`).
 	 */
-	const pageIs = (when: keyof typeof BLOCKING_PAGE_RESULTS, timed = true) =>
+	const pageIs = (when: keyof typeof BLOCKING_PAGE_RESULTS) =>
 		Effect.gen(function* () {
 			const said = yield* blocking.run("window.barkPage").pipe(
 				Effect.repeat({ schedule: Schedule.spaced(50), until: (each) => typeof each === "string" }),
@@ -1293,11 +1292,8 @@ export const checkContentBlocking = Effect.fn("Trial.checkContentBlocking")(func
 					Effect.sync(() => console.error("Timed out waiting for the page's rules")),
 				),
 			)
-			const untimed = (key: string, value: unknown) =>
-				timed || (key !== "parsed" && key !== "other") ? value : undefined
-			const got = JSON.stringify(JSON.parse(String(said)), untimed)
-			const expected = JSON.stringify(BLOCKING_PAGE_RESULTS[when], untimed)
-			if (got !== expected)
+			const expected = JSON.stringify(BLOCKING_PAGE_RESULTS[when])
+			if (said !== expected)
 				return yield* Effect.die(
 					`With blocking ${when}, the page's rules came to ${String(said)}, not ${expected}`,
 				)
@@ -1340,7 +1336,7 @@ export const checkContentBlocking = Effect.fn("Trial.checkContentBlocking")(func
 		return yield* Effect.die("The tracker loaded with blocking on")
 	yield* others(true)
 	console.log("A redirect to the tracker and a Service Worker's fetch of it were blocked too")
-	yield* pageIs("On", false)
+	yield* pageIs("On")
 	console.log("Hiding, scriptlets and procedural rules applied to the page")
 	if (site()?.counted === true) yield* until("the count", () => (site()?.blocked ?? 0) >= 1)
 	console.log("The tracker was blocked, and the site's controls say", JSON.stringify(site()))
