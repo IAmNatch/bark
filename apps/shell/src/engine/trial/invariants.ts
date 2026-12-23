@@ -135,6 +135,19 @@ const INTRUDED = /^Headless: (an? .+ came up: .+), made by$/
 export const intrudersIn = (lines: ReadonlyArray<string>) =>
 	lines.flatMap((line) => INTRUDED.exec(line)?.[1] ?? [])
 
+/**
+ * What a headless run did that a person at the Mac could have met. The launcher says it of a run stopped
+ * by its time limit too, as one waiting on an app-modal window is.
+ */
+export const disturbances = (observed: Pick<Observed, "activations" | "intruders">) => [
+	...(observed.activations > 0
+		? [
+				`A headless Bark was made the active app, ${observed.activations} time(s): its log has the stack of each`,
+			]
+		: []),
+	...observed.intruders.map((each) => `In a headless run ${each}: its log has the stack that made it`),
+]
+
 export interface Process {
 	readonly pid: number
 	readonly parent: number
@@ -266,12 +279,7 @@ export const judge = (observed: Observed, budgets: Budgets) => {
 		)
 	for (const report of observed.crashReports) failures.push(`New crash report: ${report}`)
 	for (const line of observed.faults) failures.push(`Fault in the log: ${line}`)
-	if (observed.activations > 0)
-		failures.push(
-			`A headless Bark was made the active app, ${observed.activations} time(s): its log has the stack of each`,
-		)
-	for (const each of observed.intruders)
-		failures.push(`In a headless run ${each}: its log has the stack that made it`)
+	failures.push(...disturbances(observed))
 	for (const [thread, stalls] of Object.entries(observed.stalls))
 		if (stalls.longestMs > budgets.longestStallMs)
 			(budgets.reportOnly ? said : failures).push(

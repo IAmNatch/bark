@@ -31,6 +31,7 @@ import { writeExtensionFixture } from "./extension-fixture.ts"
 import {
 	activationsIn,
 	type Budgets,
+	disturbances,
 	faultLines,
 	helpersUnder,
 	intrudersIn,
@@ -396,15 +397,18 @@ const run = async (engine: Engine) => {
 	const exit = await closed
 	children.delete(child)
 	rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
-	if (stopping) return false
+	const disturbed = { activations: activationsIn(lines), intruders: intrudersIn(lines) }
+	if (stopping) {
+		for (const each of disturbances(disturbed)) console.error(`[${engine}] Invariant broken: ${each}`)
+		return false
+	}
 	if (!aliveAtEnd) console.error(`[${engine}] Bark Rune stopped unexpectedly`)
 	const observed: Observed = {
 		aliveAtEnd,
 		goneBeforeQuit,
 		crashReports: crashReportsSince(started, child.pid, seen),
 		faults: faultLines(lines, KNOWN_LINES),
-		activations: activationsIn(lines),
-		intruders: intrudersIn(lines),
+		...disturbed,
 		stalls: checked ?? {},
 		helpers,
 		quitMs,

@@ -65,15 +65,15 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate {
       try process.run()
     } catch {
       if headless {
-        // Nobody would answer the alert, which would keep the run waiting.
+        // Nobody would answer the alert, which would keep the run waiting: it fails instead.
         FileHandle.standardError.write(
           Data("Bark could not start: \(error.localizedDescription)\n".utf8))
-      } else {
-        let alert = NSAlert()
-        alert.messageText = "Bark could not start"
-        alert.informativeText = error.localizedDescription
-        alert.runModal()
+        exit(1)
       }
+      let alert = NSAlert()
+      alert.messageText = "Bark could not start"
+      alert.informativeText = error.localizedDescription
+      alert.runModal()
       NSApp.terminate(nil)
       return
     }

@@ -121,9 +121,8 @@ private var told = Set<Int>()
 private func sweepWindows() {
   for window in NSApp?.windows ?? [] where window.isVisible {
     let shown = window.alphaValue > 0 || !window.ignoresMouseEvents
-    let modal = window === NSApp.modalWindow || (window is NSPanel && window.level == .modalPanel)
-    guard shown || modal else { continue }
-    if shown { conceal(window) }
+    guard shown || window === NSApp.modalWindow else { continue }
+    conceal(window)
     guard told.insert(window.windowNumber).inserted else { continue }
     let what = shown ? "a window a person could see or click" : "an app-modal window nobody can answer"
     let makers = objc_getAssociatedObject(window, &madeBy) as? [NSNumber] ?? []

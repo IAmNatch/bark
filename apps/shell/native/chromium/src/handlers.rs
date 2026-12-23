@@ -646,8 +646,8 @@ wrap_jsdialog_handler! {
                 callback.cont(1, Some(&CefString::from("")));
                 return 1;
             }
-            // Nor is anyone asked for a browser that is no page of the shell's: CEF would ask in an app-modal
-            // alert of its own, over everything.
+            // Nor does one whose page the shell no longer has: left unanswered here, CEF would ask in an
+            // app-modal alert of its own, over everything.
             let Some(id) = popups::dialog_owner(browser) else {
                 callback.cont(1, Some(&CefString::from("")));
                 return 1;

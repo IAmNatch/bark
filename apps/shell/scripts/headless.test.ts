@@ -49,9 +49,11 @@ describe("launchMode", () => {
 })
 
 describe.runIf(process.platform === "darwin")("a headless process's windows", () => {
-	const dir = mkdtempSync(join(tmpdir(), "bark-headless-"))
-	const check = join(dir, "check")
+	let dir = ""
+	let check = ""
 	beforeAll(() => {
+		dir = mkdtempSync(join(tmpdir(), "bark-headless-"))
+		check = join(dir, "check")
 		const mac = join(import.meta.dirname, "../native/macos")
 		const sources = [join(mac, "Headless.swift"), join(mac, "tests/HeadlessCheck.swift")]
 		execFileSync("swiftc", ["-parse-as-library", ...sources, "-o", check])
