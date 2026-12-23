@@ -331,6 +331,13 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 					)
 					if (browser.state().closedTabs !== closed + 1)
 						return yield* Effect.die("The site kept Undo but Bark reopened the tab")
+					// WebKit can hand the press back while no page has the keyboard: it is not a second one.
+					if (process.platform === "darwin") {
+						write(JSON.stringify({ op: "testUndoAgain", id: windowId }))
+						yield* ask({ op: "testKeysHandled", id: windowId })
+						if (browser.state().closedTabs !== closed + 1)
+							return yield* Effect.die("Bark ran a ⌘Z handed back to it a second time")
+					}
 				}
 				typeKey("z", 6, "⌘")
 				yield* until(

@@ -263,6 +263,10 @@ private final class DesktopHost {
     }
     if binding == "⌘Z", shortcuts[id]?.all.contains(binding) == true {
       pageHost.settleKeyboard(event.window)
+      // WebKit sends a key the page left through the app again, so it comes back here, perhaps after a
+      // newer press or with the keyboard on its way to another tab. The shell has heard of it: only the Edit
+      // menu's Undo is next for it, in the page.
+      if let last = undoOffered, event.timestamp <= last { return !pageHasKeys(event.window) }
     }
     guard pageHasKeys(event.window) else {
       // Keep Undo on the responder chain for Rune fields and native text editors.
@@ -277,9 +281,6 @@ private final class DesktopHost {
     // directly. Bark's isolated world reports an unused press after DOM dispatch (link-page.ts).
     func offerUndo() -> Bool {
       guard binding == "⌘Z", let responder = event.window?.firstResponder else { return false }
-      // WebKit sends a key the page left through the app again, so it comes back here, perhaps after a
-      // newer press: the shell has heard of it, and the Edit menu's Undo is next for it.
-      if let last = undoOffered, event.timestamp <= last { return false }
       undoOffered = event.timestamp
       emit("ShortcutToPage", id, ["key": binding])
       responder.keyDown(with: event)
@@ -571,6 +572,19 @@ public func command(_ json: UnsafePointer<CChar>) {
         NSApp.postEvent(event, atStart: false)
       }
     }
+    return
+  }
+  // The last ⌘Z a page had, handed back while no page has the keyboard, as WebKit can between two tabs.
+  if op == "testUndoAgain" && smokeRun, let desktop, let last = desktop.undoOffered,
+    let event = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: .command, timestamp: last,
+      windowNumber: window.windowNumber, context: nil, characters: "z", charactersIgnoringModifiers: "z",
+      isARepeat: false, keyCode: 6)
+  {
+    let had = window.firstResponder
+    window.makeFirstResponder(nil)
+    _ = desktop.beforePage(event, window: cmd["id"] as? Int ?? 0)
+    window.makeFirstResponder(had)
     return
   }
   if op == "testMenus" && smokeRun {
