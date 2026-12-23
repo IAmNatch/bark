@@ -4,7 +4,7 @@ import { Locator } from "@effect/ui/testing"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
-import { USE_BOTH_ANSWER_MS } from "../../shell/src/use-both.ts"
+import { UNDO_HEARD_MS, USE_BOTH_ANSWER_MS } from "../../shell/src/use-both.ts"
 import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 
 const button = (name: string) => HtmlLocator.role("button", { name })
@@ -500,7 +500,7 @@ it.each(platforms)("matches Undo to page replies and falls back on a blank tab o
 				expect(pins()).toEqual([c, b, a])
 				// A busy editor can report cancellation after the deadline.
 				press()
-				yield* TestClock.adjust(USE_BOTH_ANSWER_MS + 1)
+				yield* TestClock.adjust(UNDO_HEARD_MS + 1)
 				answer(d, true)
 				yield* publish
 				expect(pins()).toEqual([c, b, a])
@@ -508,7 +508,7 @@ it.each(platforms)("matches Undo to page replies and falls back on a blank tab o
 				// site has none of Bark's script.
 				memory.emit({ _tag: "Start", id: browser.contentsOf(d!)!.id })
 				press()
-				yield* TestClock.adjust(USE_BOTH_ANSWER_MS + 1)
+				yield* TestClock.adjust(UNDO_HEARD_MS + 1)
 				expect(pins()).toEqual([c, b, a])
 				memory.emit({ _tag: "Finish", id: browser.contentsOf(d!)!.id })
 				// A tab with no document yet has nothing to answer, or to undo.
@@ -537,6 +537,53 @@ it.each(platforms)("matches Undo to page replies and falls back on a blank tab o
 	),
 )
 
+it("undoes once per quick ⌘Z when a busy machine delivers the page's answers late", () =>
+	withBrowserPlay(
+		({ memory }, browser) =>
+			Effect.gen(function* () {
+				const win = memory.commands.find((cmd) => cmd.op === "window")!
+				const [a, b] = ["a", "b"].map((name) =>
+					browser.openTab(`https://${name}.example/`, true, "Today"),
+				)
+				for (const tab of [a, b]) browser.move(tab!, "Pinned", 0)
+				yield* publish
+				const pins = () =>
+					browser
+						.state()
+						.tabs.filter((tab) => tab.zone === "Pinned")
+						.map((tab) => tab.id)
+				const press = () => memory.emit({ _tag: "ShortcutToPage", id: win.id, key: "⌘Z" })
+				const answer = () =>
+					memory.emit({
+						_tag: "Message",
+						id: browser.contentsOf(b!)!.id,
+						channel: Channel.link,
+						payload: { _tag: "Undo", kept: false },
+					})
+				press()
+				press()
+				// Past the page's own time to answer, but not past the shell's to hear of it.
+				yield* TestClock.adjust(USE_BOTH_ANSWER_MS * 3)
+				expect(pins()).toEqual([b, a])
+				answer()
+				yield* publish
+				expect(pins()).toEqual([a])
+				answer()
+				yield* publish
+				expect(pins()).toEqual([])
+				// A press the page never answers is the page's: nothing is undone once the wait is over.
+				browser.move(b!, "Pinned", 0)
+				yield* publish
+				press()
+				yield* TestClock.adjust(UNDO_HEARD_MS + 1)
+				answer()
+				yield* publish
+				expect(pins()).toEqual([b])
+			}),
+		"Memory",
+		{ desktop: { platform: "darwin" } },
+	))
+
 it("discards a pending ⌘Z when the user switches profiles before the page answers", () =>
 	withBrowserPlay(
 		({ memory }, browser) =>
@@ -559,7 +606,7 @@ it("discards a pending ⌘Z when the user switches profiles before the page answ
 					channel: Channel.link,
 					payload: { _tag: "Undo", kept: false },
 				})
-				yield* TestClock.adjust(USE_BOTH_ANSWER_MS + 1)
+				yield* TestClock.adjust(UNDO_HEARD_MS + 1)
 				yield* publish
 				expect(browser.state().activeProfileId).toBe(first)
 				expect(browser.state().tabs.find(({ id }) => id === pinned)?.zone).toBe("Pinned")
@@ -584,7 +631,7 @@ it("does not undo a move made after ⌘Z was sent to the page", () =>
 					channel: Channel.link,
 					payload: { _tag: "Undo", kept: false },
 				})
-				yield* TestClock.adjust(USE_BOTH_ANSWER_MS + 1)
+				yield* TestClock.adjust(UNDO_HEARD_MS + 1)
 				yield* publish
 				expect(browser.state().tabs.find(({ id }) => id === tab)?.zone).toBe("Today")
 			}),

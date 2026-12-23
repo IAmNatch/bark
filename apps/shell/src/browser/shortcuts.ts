@@ -21,7 +21,14 @@ import {
 	withShortcut,
 } from "@bark/protocol"
 import { Effect, type Fiber } from "effect"
-import { NO_PRESSES, pageKept, pageLeft, pressedToPage, USE_BOTH_ANSWER_MS } from "../use-both.ts"
+import {
+	NO_PRESSES,
+	pageKept,
+	pageLeft,
+	pressedToPage,
+	UNDO_HEARD_MS,
+	USE_BOTH_ANSWER_MS,
+} from "../use-both.ts"
 import type { Cell } from "./cell.ts"
 import type { CommandHandlers } from "./commands.ts"
 
@@ -132,8 +139,11 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 		// not, silence can mean the key was kept: by a busy editor, or in a frame without Bark's script.
 		const url = target.page.url()
 		const fallback = !url || url === "about:blank"
+		// Such a page's answer may still be on its way after the page's own time to answer is up.
 		options.runFork(
-			Effect.sleep(USE_BOTH_ANSWER_MS).pipe(Effect.andThen(Effect.sync(() => settle(press, fallback)))),
+			Effect.sleep(fallback ? USE_BOTH_ANSWER_MS : UNDO_HEARD_MS).pipe(
+				Effect.andThen(Effect.sync(() => settle(press, fallback))),
+			),
 		)
 	}
 

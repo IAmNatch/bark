@@ -12,6 +12,12 @@
 /** How long a page has to hand a press back before it counts as the page's: Chromium's and WebKit's take far less. */
 export const USE_BOTH_ANSWER_MS = 500
 
+/**
+ * How long the shell waits to hear a loaded page's answer to a ⌘Z. The page has only `USE_BOTH_ANSWER_MS` to
+ * answer, by its own clock (`link-page.ts`), but on a busy machine the answer can take over a second to arrive.
+ */
+export const UNDO_HEARD_MS = 3_000
+
 interface Press {
 	readonly keys: string
 	readonly at: number

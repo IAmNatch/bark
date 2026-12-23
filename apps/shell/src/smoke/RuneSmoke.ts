@@ -9,8 +9,8 @@
  * the native side or a page is asked for, which says nothing when it changes (whether a page is drawn, what
  * a reader meets, a page's script), is asked again until it answers.
  */
-import type { Page } from "@bark/engine"
-import { ModManifest, ShellCommand } from "@bark/protocol"
+import { forEachEvent, type Page, UiHost } from "@bark/engine"
+import { Channel, LinkReport, ModManifest, ShellCommand } from "@bark/protocol"
 import type { Patch } from "@bark/ui/rune/Host"
 import { offscreenInput } from "@bark/ui/rune/offscreen"
 import { Done, Heard, nameOf, reading, type Reading } from "@bark/ui/rune/Reader"
@@ -49,7 +49,6 @@ import {
 } from "../engine/trial/pages.ts"
 import { acceptPages, reportChecked, reportChecking } from "../engine/trial/window.ts"
 import { SmokeSeam, type SmokeLaunch, type SmokeProbe } from "../rune/SmokeSeam.ts"
-import { USE_BOTH_ANSWER_MS } from "../use-both.ts"
 import { encodeLine } from "@bark/ui/rune/Wire"
 
 /** How long anything a check waits for may take. */
@@ -72,6 +71,8 @@ const motionRuns = Math.min(
 
 /** Whether a shell part has the class `name`. */
 const hasClass = (item: Patch["put"][number], name: string) => item.attrs.class?.split(" ").includes(name)
+
+const decodeLinkReport = Schema.decodeUnknownOption(LinkReport)
 
 /** The checks for one run of the browser. */
 const attach = (launch: SmokeLaunch): SmokeProbe => {
@@ -439,6 +440,21 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			const before = zone()
 			browser.move(id, before === "Pinned" ? "Today" : "Pinned", 0)
 			const moved = zone()
+			/** What the page said of each ⌘Z: whether it kept it. */
+			const answers: Array<boolean> = []
+			const uiHost = yield* UiHost
+			yield* forEachEvent(
+				uiHost.messages(Channel.link),
+				({ page: from, payload }) =>
+					Effect.sync(() => {
+						const report = decodeLinkReport(payload)
+						if (from.id !== page.id || Option.isNone(report) || report.value._tag !== "Undo")
+							return
+						answers.push(report.value.kept)
+						notify()
+					}),
+				"The page's answer to ⌘Z",
+			).pipe(Effect.forkScoped)
 			yield* page.run(`(() => {
 				const field = document.createElement("input")
 				field.id = "bark-undo"
@@ -455,13 +471,15 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 					Effect.repeat({ schedule: Schedule.spaced(30), until: (value) => value === "" }),
 					Effect.timeout(PATIENCE),
 				)
-			// Longer than the shell waits for a page's word.
-			yield* Effect.sleep(USE_BOTH_ANSWER_MS + 100)
+			yield* until(() => answers.length === 1, "the page to answer ⌘Z in its field")
+			if (answers[0] !== true) return yield* Effect.die("The page did not keep ⌘Z in its field")
+			// The shell has the answer too, and any key the page handed back is behind it.
+			yield* ask({ op: "testKeysHandled", id: windowId })
 			if (zone() !== moved) return yield* Effect.die("⌘Z in a page's field moved a sidebar tab too")
 			yield* page.run(`document.getElementById("bark-undo").remove(), true`)
 			typeKey("z", 6, "⌘")
 			yield* until(() => zone() === before, "⌘Z outside the field to undo the move")
-		})
+		}).pipe(Effect.scoped)
 		yield* checkUndoTyping
 		console.log("⌘Z in a page's field left the sidebar alone, and outside it undid the move")
 		yield* checkAgent(page)
