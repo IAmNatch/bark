@@ -71,6 +71,8 @@ export const memoryEngine = () => {
 		readonly url: string
 		/** Where it was asked for, when a redirect brought it to `url`. */
 		readonly original?: string
+		/** Chrome's installer asked for it, for the Web Store's button. */
+		readonly installer?: boolean
 		readonly page?: number
 		readonly name?: string
 		readonly content?: string
@@ -93,6 +95,7 @@ export const memoryEngine = () => {
 			page: start.page,
 			url: start.url,
 			original: start.original,
+			installer: start.installer,
 			name: start.name ?? (URL.parse(start.url)?.pathname.split("/").at(-1) || "download"),
 			total: content.length,
 		})

@@ -1892,6 +1892,7 @@ describe("A portable host's downloads", () => {
 								page: page.id,
 								url: blob,
 								original: installer,
+								installer: true,
 							})
 						const cancelled = (download: number) =>
 							memory.commands.some(
@@ -1929,10 +1930,10 @@ describe("A portable host's downloads", () => {
 			)
 		})
 
-		it("download as a file when they did not start on the store's pages", () =>
+		it("download as a file when a page asked for them, though its tab shows the store by then", () =>
 			withBrowser((browser, memory, _engine, root) =>
 				Effect.gen(function* () {
-					const tab = browser.openTab("https://files.example/", true, "Today")
+					const tab = browser.openTab(storePage, true, "Today")
 					yield* Effect.yieldNow
 					memory.downloads.start({
 						profile: browser.session().profile,

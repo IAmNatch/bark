@@ -52,6 +52,17 @@ pub(crate) fn start_download(envelope: &Envelope) {
     host.start_download(Some(&CefString::from(url.as_str())));
 }
 
+/// Whether a download's request is Chrome's installer's, for the Web Store's "Add to Chrome" button: only
+/// the browser itself asks as no site at all (`initiator`) and in the store's name (`referrer`). A page's
+/// own download, a link's or a script's, is asked for as the page's site, and one from a sandboxed frame,
+/// which has no site either, cannot say it comes from the store. The download's page cannot tell them
+/// apart: it is the one the tab shows by the time the download is heard of, not the one that asked.
+pub(crate) fn asks_to_install(url: &str, initiator: &str, referrer: &str) -> bool {
+    url.starts_with("https://clients2.google.com/service/update2/crx?")
+        && (initiator.is_empty() || initiator == "null")
+        && referrer.starts_with("https://chromewebstore.google.com/")
+}
+
 /// Where the ids of downloads that never began start: past every id Chromium gives one, which counts up
 /// from 1 for the process.
 pub(crate) const REFUSED_DOWNLOADS: i64 = 1 << 31;
@@ -110,5 +121,30 @@ pub(crate) fn download_command(download: i64, to: Option<String>, pause: Option<
 pub(crate) fn cancel_download_command(download: i64) {
     if let Ok(key) = u32::try_from(download) {
         cancel_download(key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_chromes_installer_asks_to_install() {
+        let package =
+            "https://clients2.google.com/service/update2/crx?response=redirect&x=id%3Dabc%26uc";
+        let store = "https://chromewebstore.google.com/";
+        assert!(asks_to_install(package, "null", store));
+        assert!(asks_to_install(package, "", store));
+        // A page's own download: another site's, the store's, and a sandboxed frame's.
+        assert!(!asks_to_install(package, "https://evil.example", "https://evil.example/"));
+        assert!(!asks_to_install(package, "https://chromewebstore.google.com", store));
+        assert!(!asks_to_install(package, "null", "https://evil.example/"));
+        assert!(!asks_to_install(package, "null", ""));
+        assert!(!asks_to_install(
+            package,
+            "null",
+            "https://chromewebstore.google.com.evil.example/"
+        ));
+        assert!(!asks_to_install("https://files.example/a.crx", "null", store));
     }
 }

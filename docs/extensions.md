@@ -106,9 +106,13 @@ answers itself (`on_file_dialog`). The shell asks with `op: "extensions"` and on
   `content/extension-packages.ts`) and installs the extension the store page is about as Settings does,
   asking first, into the profile of the tab: a Private profile's goes in `Private Extensions/<id>/`. It is
   never in Downloads, and a failure is told in a message, as the store page has nothing of Bark's to show
-  it. Chrome's installer is told its download was cancelled, which the store page may show; a click for an
-  extension Bark already has, or is still asking about, does nothing more. Only a download that starts on
-  the store's pages counts: a link to the update service elsewhere downloads a `.crx` file.
+  it. Chrome asks its own question first, then Bark its own. Chrome's installer is told its download was
+  cancelled, whatever the person answers, and the store page leaves its button busy until it is reloaded.
+  A click for an extension Bark already has, or is still asking about, does nothing more. Only a download
+  Chrome's installer asked for counts, which the host tells by its request: it comes from no site and in
+  the store's name, as no page's own can (`asks_to_install` in `native/chromium/src/downloads.rs`). The
+  tab's address is not enough, as another site can start a download and then send its tab to the store. A
+  link to the update service, anywhere, downloads a `.crx` file.
 - **Starting.** Chrome remembers what it loaded. As a profile starts, the shell loads any folder in
   its `Extensions` that Chrome lost, and the lender's for the Private profile.
 - **Listing and removing.** Bark reads names and versions from validated package folders.

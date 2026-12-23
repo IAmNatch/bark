@@ -130,11 +130,12 @@ it("hands the Web Store's installer to the profile's catalog, and every other do
 	const downloaded: Array<string> = []
 	const requested: Array<string> = []
 	const cancelled: Array<string> = []
-	const download = (url: string, originalUrl: string, page: string): Download =>
+	const download = (url: string, originalUrl: string, page: string, installer: boolean): Download =>
 		// SAFETY: composeEngines reads only these of a download, and cancels it.
 		({
 			url,
 			originalUrl,
+			installer,
 			page: { url: () => page, isDestroyed: () => false },
 			cancel: () => void cancelled.push(url),
 		}) as unknown as Download
@@ -161,14 +162,15 @@ it("hands the Web Store's installer to the profile's catalog, and every other do
 		)
 		const [handlers] = given
 		const blob = "https://clients2.googleusercontent.com/crx/blobs/AQ/1password.crx"
-		handlers!.download(
-			download(blob, installer, `https://chromewebstore.google.com/detail/1password/${onePassword}`),
-		)
-		handlers!.download(download(blob, installer, "https://example.com/"))
-		handlers!.download(download("https://files.example/notes.txt", "https://files.example/notes.txt", ""))
+		const storePage = `https://chromewebstore.google.com/detail/1password/${onePassword}`
+		const notes = "https://files.example/notes.txt"
+		handlers!.download(download(blob, installer, storePage, true))
+		// A page asked for this one, whatever its tab shows by now.
+		handlers!.download(download(blob, installer, storePage, false))
+		handlers!.download(download(notes, notes, "", false))
 		expect(requested).toEqual([onePassword])
 		expect(cancelled).toEqual([blob])
-		expect(downloaded).toEqual([blob, "https://files.example/notes.txt"])
+		expect(downloaded).toEqual([blob, notes])
 	}).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise)
 })
 

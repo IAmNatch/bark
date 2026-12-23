@@ -39,8 +39,10 @@ const packageUrl = (id: string, chromeVersion: string) =>
  * Chrome's installer (`WebstoreInstaller`) downloads the package from the update service through the
  * download manager, from the store's tab, and installs the file once it is whole. CEF hands that download to
  * Bark as any other, and Chrome's own install would keep the extension out of Bark's catalog, so Bark
- * cancels it and installs the extension itself. Only a download that started on the store's own pages counts:
- * a link to the update service on another site downloads a `.crx` file, as it does in Chrome.
+ * cancels it and installs the extension itself. Only a download the engine says Chrome's installer asked for
+ * counts (`installer`), never one a page started: the tab's address alone proves nothing, as another site can
+ * start one and send its tab to the store before it is heard of. A link to the update service downloads a
+ * `.crx` file, as it does in Chrome.
  *
  * The installer fetches an extension's shared modules (`import` in its manifest) before the extension, each
  * by its own id. The page names the extension the person asked for, so that is the one installed; on a store
@@ -50,8 +52,10 @@ const packageUrl = (id: string, chromeVersion: string) =>
  */
 export const webStoreInstallOf = (download: {
 	readonly originalUrl: Download["originalUrl"]
+	readonly installer: Download["installer"]
 	readonly page: Pick<Page, "url" | "isDestroyed"> | undefined
 }) => {
+	if (!download.installer) return undefined
 	const url = URL.parse(download.originalUrl)
 	if (url === null || `${url.origin}${url.pathname}` !== updateService) return undefined
 	const requested = new URLSearchParams(url.searchParams.get("x") ?? "").get("id")

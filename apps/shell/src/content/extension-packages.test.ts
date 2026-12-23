@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { webStoreInstallOf } from "./extension-packages.ts"
+import { webStoreInstallOf as installOf } from "./extension-packages.ts"
 
 const onePassword = "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
 const sharedModule = "nmmhkkegccagdldgiimedpiccmgmieda"
@@ -10,6 +10,10 @@ const installerUrl = (id: string, base = "https://clients2.google.com/service/up
 	`${base}?response=redirect&os=mac&arch=arm64&os_arch=arm64&prod=chromecrx&prodchannel=` +
 	`&prodversion=158.0.8127.108&lang=en-US&acceptformat=crx3,puff` +
 	`&x=${encodeURIComponent(`id=${id}&installsource=ondemand&uc`)}&authuser=0`
+
+/** What `webStoreInstallOf` makes of a download Chrome's installer asked for. */
+const webStoreInstallOf = (download: Omit<Parameters<typeof installOf>[0], "installer">) =>
+	installOf({ ...download, installer: true })
 
 const pageAt = (url: string, destroyed = false) => ({ url: () => url, isDestroyed: () => destroyed })
 
@@ -42,6 +46,12 @@ describe("webStoreInstallOf", () => {
 				page: pageAt("https://chromewebstore.google.com/search/password"),
 			}),
 		).toBe(onePassword)
+	})
+
+	it("leaves a package a page asked for alone, even with the store's page in its tab", () => {
+		expect(
+			installOf({ originalUrl: installerUrl(onePassword), page: pageAt(storePage), installer: false }),
+		).toBeUndefined()
 	})
 
 	it("leaves every other download alone", () => {

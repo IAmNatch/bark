@@ -677,6 +677,8 @@ export interface Download {
 	readonly url: string
 	/** The address it was asked for: `url`, unless a redirect took it there. */
 	readonly originalUrl: string
+	/** Whether Chrome's installer asked for it, for the Web Store's button, rather than a page or the person. */
+	readonly installer: boolean
 	readonly suggestedName: string
 	readonly events: Stream.Stream<DownloadEvent>
 	readonly saveTo: (path: string) => void

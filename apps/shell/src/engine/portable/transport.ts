@@ -644,7 +644,8 @@ export const Event = Schema.TaggedUnion({
 	 * (`downloadCancel`); nothing of it arrives before. Its `id` is its own, apart from the pages' and
 	 * windows'. `profile` is whose store it is in, and `page` the page it came from: none for one the shell
 	 * started. `total` is its size in bytes, where the server said. `original` is the address it was asked
-	 * for, when a redirect brought it from there to `url`.
+	 * for, when a redirect brought it from there to `url`. `installer` says Chrome's installer asked for it,
+	 * for the Web Store's button in `page`: a host says so only of a request no page can make.
 	 */
 	Download: {
 		id,
@@ -652,6 +653,7 @@ export const Event = Schema.TaggedUnion({
 		page: Schema.optional(Schema.Int),
 		url: Schema.String,
 		original: Schema.optional(Schema.String),
+		installer: Schema.optional(Schema.Boolean),
 		name: Schema.String,
 		total: Schema.optional(Schema.Finite),
 	},

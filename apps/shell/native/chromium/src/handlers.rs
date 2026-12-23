@@ -478,6 +478,7 @@ wrap_life_span_handler! {
             let key = browser.identifier();
             let gone = with(|state| {
                 state.starting.retain(|(at, _)| *at != key);
+                state.installing.retain(|(at, _)| *at != key);
                 state.unloading.remove(&key);
                 if let Some((id, container)) = state.closing.remove(&key) {
                     return Some((id, container, false, false));
@@ -905,23 +906,34 @@ wrap_request_context_handler! {
         }
 
         // Every request of the profile's, a page's or a worker's that has no page: nothing is asked of each
-        // while blocking is off, nor of a download.
+        // while blocking is off, nor of a download, but whether it is Chrome's installer's. On the network
+        // thread.
         fn resource_request_handler(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
-            _request: Option<&mut Request>,
+            request: Option<&mut Request>,
             _is_navigation: ::std::os::raw::c_int,
             is_download: ::std::os::raw::c_int,
             request_initiator: Option<&CefString>,
             _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
         ) -> Option<ResourceRequestHandler> {
-            (blocking::active() && is_download == 0).then(|| {
-                BarkResources::new(
-                    self.profile.clone(),
-                    request_initiator.map(|each| each.to_string()).unwrap_or_default(),
-                )
-            })
+            let initiator = || request_initiator.map(|each| each.to_string()).unwrap_or_default();
+            if is_download == 1 {
+                if let (Some(browser), Some(request)) = (browser, request) {
+                    let url = CefString::from(&request.url()).to_string();
+                    let referrer = CefString::from(&request.referrer_url()).to_string();
+                    if asks_to_install(&url, &initiator(), &referrer) {
+                        let key = browser.identifier();
+                        // Before the download is heard of, which waits for the answer to this request.
+                        on_main(Box::new(move || {
+                            with(|state| state.installing.push((key, url)));
+                        }));
+                    }
+                }
+                return None;
+            }
+            blocking::active().then(|| BarkResources::new(self.profile.clone(), initiator()))
         }
     }
 }
@@ -1267,15 +1279,20 @@ wrap_download_handler! {
                     Some(*at) == browser && (*from == original || *from == url)
                 });
                 let shell = started.map(|at| state.starting.remove(at)).is_some();
+                let asked = state.installing.len();
+                state.installing.retain(|(at, from)| Some(*at) != browser || *from != original);
+                // Not a popup's: it is told of as the page's that opened it, which shows another address.
+                let installer = state.installing.len() < asked
+                    && browser.is_some_and(|browser| state.ids.contains_key(&browser));
                 let download = state.downloads.entry(key).or_default();
                 download.announced = true;
                 download.profile = profile.clone();
                 download.browser = browser;
                 let steps = download.flow.before(callback.clone());
-                Ok((page, profile, shell, steps))
+                Ok((page, profile, shell, installer, steps))
             })
             .unwrap_or(Err(None));
-            let (page, profile, shell, steps) = match placed {
+            let (page, profile, shell, installer, steps) = match placed {
                 Ok(placed) => placed,
                 Err(item) => {
                     if let Some(item) = item {
@@ -1300,6 +1317,9 @@ wrap_download_handler! {
             // store's update service, which sends it on to a file of Google's (`webStoreInstallOf`).
             if !original.is_empty() && original != url {
                 fields["original"] = original.into();
+            }
+            if installer {
+                fields["installer"] = true.into();
             }
             if item.total_bytes() > 0 {
                 fields["total"] = item.total_bytes().into();
