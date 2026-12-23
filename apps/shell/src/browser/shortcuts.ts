@@ -119,10 +119,10 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 			},
 		}
 		pendingUndos.push(press)
-		// Only a blank or loading tab gets a fallback. On a loaded page silence
-		// can mean a busy editor has already handled the key.
+		// Only a tab with no document of its own yet gets a fallback. On any other page, loading or
+		// not, silence can mean the key was kept: by a busy editor, or in a frame without Bark's script.
 		const url = target.page.url()
-		const fallback = !url || url === "about:blank" || target.page.isLoading()
+		const fallback = !url || url === "about:blank"
 		options.runFork(
 			Effect.sleep(USE_BOTH_ANSWER_MS).pipe(Effect.andThen(Effect.sync(() => settle(press, fallback)))),
 		)

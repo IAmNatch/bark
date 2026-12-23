@@ -365,8 +365,10 @@ path through `afterPage` or `on_key_event` must not trigger a second sidebar Und
 Each report settles the oldest pending press for that page. A quick sequence of presses can restore
 several tabs even as focus moves between them. Switching profiles or making a new undoable change
 prevents an earlier press from acting on the new history. After 500 ms without a report, the shell
-falls back to sidebar Undo only if the tab was blank or loading when the key was pressed. An editor
-on a loaded page might simply be slow to respond.
+falls back to sidebar Undo only if the tab had no document of its own when the key was pressed (a blank
+tab, or one whose first page has yet to commit). On any other page silence can mean the key was kept: an
+editor might be slow to respond, and Chromium runs a cross-origin frame without the isolated script. The
+script drops a report it could only make after those 500 ms, so it can't settle a later press.
 
 Embedded editors send marked text and selections through Rune's
 input method support. A display link advances the sidebar and page together, starting a reversal

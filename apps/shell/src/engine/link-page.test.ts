@@ -1,5 +1,6 @@
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
+import { USE_BOTH_ANSWER_MS } from "../use-both.ts"
 import { installLinks } from "./link-page.ts"
 
 type Held = {
@@ -140,6 +141,7 @@ const frame = ({ sub = false, mac = true }: { readonly sub?: boolean; readonly m
 				key: "z",
 				isTrusted: true,
 				defaultPrevented: false,
+				timeStamp: now,
 				...overrides,
 			}
 			fire("window", "keydown", event)
@@ -435,4 +437,15 @@ it.each([
 	page.tick(0)
 	expect(undos().at(-1)).toEqual({ _tag: "Undo", kept: false })
 	expect(undos()).toHaveLength(4)
+})
+
+it("says nothing of a ⌘Z it hears after the shell stopped waiting, so it cannot answer the next one", () => {
+	const page = frame()
+	const undos = () => page.payloads().filter((each) => each._tag === "Undo")
+	page.undo()
+	page.tick(USE_BOTH_ANSWER_MS)
+	expect(undos()).toEqual([])
+	page.undo(page.editor())
+	page.tick(USE_BOTH_ANSWER_MS - 1)
+	expect(undos()).toEqual([{ _tag: "Undo", kept: true }])
 })

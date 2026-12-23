@@ -48,6 +48,7 @@ import {
 } from "../engine/trial/pages.ts"
 import { acceptPages, reportChecked, reportChecking } from "../engine/trial/window.ts"
 import { SmokeSeam, type SmokeLaunch, type SmokeProbe } from "../rune/SmokeSeam.ts"
+import { USE_BOTH_ANSWER_MS } from "../use-both.ts"
 import { encodeLine } from "@bark/ui/rune/Wire"
 
 /** How long anything a check waits for may take. */
@@ -431,6 +432,37 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		})
 		yield* checkUndoClear
 		console.log("⌘Z brought back Clear Today in place")
+		// Sent straight to the renderer, ⌘Z still has to reach the engine's own Undo in a page's field.
+		const checkUndoTyping = Effect.gen(function* () {
+			const zone = () => browser.state().tabs.find((tab) => tab.id === id)?.zone
+			const before = zone()
+			browser.move(id, before === "Pinned" ? "Today" : "Pinned", 0)
+			const moved = zone()
+			yield* page.run(`(() => {
+				const field = document.createElement("input")
+				field.id = "bark-undo"
+				document.body.append(field)
+				field.focus()
+				return document.execCommand("insertText", false, "typed")
+			})()`)
+			const typed = page.run(`document.getElementById("bark-undo").value`)
+			if ((yield* typed) !== "typed") return yield* Effect.die("The page's field took no text")
+			typeKey("z", 6, "⌘")
+			// WebKit hands the Edit menu's keys back through a key window, which a headless run's is not.
+			if (pagesName === "Chromium")
+				yield* typed.pipe(
+					Effect.repeat({ schedule: Schedule.spaced(30), until: (value) => value === "" }),
+					Effect.timeout(PATIENCE),
+				)
+			// Longer than the shell waits for a page's word.
+			yield* Effect.sleep(USE_BOTH_ANSWER_MS + 100)
+			if (zone() !== moved) return yield* Effect.die("⌘Z in a page's field moved a sidebar tab too")
+			yield* page.run(`document.getElementById("bark-undo").remove(), true`)
+			typeKey("z", 6, "⌘")
+			yield* until(() => zone() === before, "⌘Z outside the field to undo the move")
+		})
+		yield* checkUndoTyping
+		console.log("⌘Z in a page's field left the sidebar alone, and outside it undid the move")
 		yield* checkAgent(page)
 		yield* checkContentBlocking(page)
 		const pageClick = (target: Page, x: number, y: number, keys?: Readonly<Record<string, unknown>>) =>

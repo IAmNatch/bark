@@ -453,7 +453,7 @@ it.each(platforms)("remaps, disables and resets Undo Sidebar Action on %s", (pla
 	),
 )
 
-it.each(platforms)("matches Undo to page replies and falls back while loading on %s", (platform) =>
+it.each(platforms)("matches Undo to page replies and falls back on a blank tab on %s", (platform) =>
 	withBrowserPlay(
 		({ memory }, browser) =>
 			Effect.gen(function* () {
@@ -504,14 +504,24 @@ it.each(platforms)("matches Undo to page replies and falls back while loading on
 				answer(d, true)
 				yield* publish
 				expect(pins()).toEqual([c, b, a])
-				// A loading page may have no renderer to answer yet.
+				// Loading, a page can still keep the key without a word: an editor in a frame of another
+				// site has none of Bark's script.
 				memory.emit({ _tag: "Start", id: browser.contentsOf(d!)!.id })
+				press()
+				yield* TestClock.adjust(USE_BOTH_ANSWER_MS + 1)
+				expect(pins()).toEqual([c, b, a])
+				memory.emit({ _tag: "Finish", id: browser.contentsOf(d!)!.id })
+				// A tab with no document yet has nothing to answer, or to undo.
+				const blank = browser.openTab("about:blank", true, "Today")
+				yield* publish
+				expect(browser.contentsOf(blank)!.url()).toMatch(/^(about:blank)?$/)
 				press()
 				yield* TestClock.adjust(USE_BOTH_ANSWER_MS - 1)
 				expect(pins()).toEqual([c, b, a])
 				yield* TestClock.adjust(2)
 				expect(pins()).toEqual([b, a])
-				memory.emit({ _tag: "Finish", id: browser.contentsOf(d!)!.id })
+				browser.run({ _tag: "SelectTab", id: d! })
+				yield* publish
 				// Two quick presses the page left: two undos.
 				press()
 				press()
