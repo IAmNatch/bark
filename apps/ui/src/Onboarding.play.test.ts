@@ -43,9 +43,12 @@ it("keeps the usage switch focused as it turns, so Return turns it back instead 
 			yield* play.click(usage)
 			yield* play.expect(usage).toHaveAttribute("aria-checked", "false")
 			yield* play.expect(usage).toBeFocused()
-			yield* play.keydown(usage, "Enter")
+			yield* play.press("Enter")
 			yield* play.expect(usage).toHaveAttribute("aria-checked", "true")
 			yield* play.expect(usage).toBeFocused()
+			// Long enough for the step to have left, had Return pressed the main button too.
+			yield* TestClock.adjust(170)
+			yield* play.expect(button(/Get Started/)).toExist()
 			expect(play.root.get(step)).toBe(welcome)
 		}),
 	))

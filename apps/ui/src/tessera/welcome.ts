@@ -3,6 +3,7 @@
  * Draws the `ob-*` surface over the intro's paper, preserving `rune/Welcome.ts` and every ARIA / keyboard
  * contract while `Onboarding.ts` is `barkScreen`.
  */
+import type { View } from "@effect/ui"
 import { UI } from "@mapletechlabs/tessera/ui"
 import { Equal, Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
@@ -120,6 +121,10 @@ type Update<A> = (next: A) => boolean
 
 const isUsage = (extraClass: string) => extraClass === "ob-usage"
 
+/** A Return a part takes is its own: the document, which presses the main button for one, must see it cancelled. */
+const taken = (onMessage: ((options: View.EventOptions) => void) | undefined) =>
+	onMessage && ((options: View.EventOptions) => onMessage({ ...options, preventDefault: true }))
+
 const decodeOb = Schema.decodeUnknownOption(OnboardingView.props)
 const decodeKey = Schema.decodeUnknownOption(Schema.Struct({ key: Schema.String }))
 
@@ -166,7 +171,7 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								keydown: (payload, onMessage) => {
 									const k = decodeKey(payload)
 									return k._tag === "Some" && k.value.key === "Enter"
-										? fire("enterPrivacy", {}, onMessage)
+										? fire("enterPrivacy", {}, taken(onMessage))
 										: false
 								},
 							},
@@ -308,7 +313,7 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 											keydown: (payload, onMessage) => {
 												const k = decodeKey(payload)
 												return k._tag === "Some" && k.value.key === "Enter"
-													? fire("enterPart", { id: enterId }, onMessage)
+													? fire("enterPart", { id: enterId }, taken(onMessage))
 													: false
 											},
 										},
@@ -480,7 +485,7 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 									keydown: (payload, onMessage) => {
 										const k = decodeKey(payload)
 										return k._tag === "Some" && k.value.key === "Enter"
-											? fire("enterNotNow", {}, onMessage)
+											? fire("enterNotNow", {}, taken(onMessage))
 											: false
 									},
 								},
