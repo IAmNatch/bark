@@ -18,6 +18,11 @@ export interface PortableHostDefinition {
 	 * is in memory, gone when the app quits.
 	 */
 	readonly persistent: boolean
+	/**
+	 * Whether an engine whose stores are all under `root` (`EngineHooks.storesUnderRoot`) keeps them on disk
+	 * even so: for a run in a folder that goes with it, whose profiles are then as a person's are.
+	 */
+	readonly persistentUnderRoot?: boolean
 	/** Which way ids count: two platforms on one host count apart. */
 	readonly idStep: 1 | -1
 }

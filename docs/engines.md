@@ -801,7 +801,9 @@ machine. The virtual frame rate controls sampling and does not measure display t
 - `bun run dev --smoke` checks each engine the build has on a profile and check site of its own
   ([`trial/launcher.ts`](../apps/shell/src/engine/trial/launcher.ts), from `macos/engines.ts`): each run
   makes its engine the browser's, with the platform's engines after it, so Chromium's runs with WebKit for
-  the sites whose rule says so, and WebKit's runs WebKit alone. The engines take turns so offscreen replays have
+  the sites whose rule says so, and WebKit's runs WebKit alone. Chromium's profile is on disk, in the run's
+  temporary folder: it runs no extensions in a profile in memory. WebKit keeps its stores outside that folder,
+  so its data stays in memory. The engines take turns so offscreen replays have
   the GPU to themselves. Runs started together in one checkout build one at a time, under an operating system
   lock on `dist/rune/.build-lock` (`flock`, given back however the build ends: `scripts/build-lock.ts`), and
   then run side by side. Each line says which engine it is of (`[chromium]`, `[webkit]`).
