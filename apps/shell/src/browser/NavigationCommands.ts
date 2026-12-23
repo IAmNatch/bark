@@ -196,11 +196,14 @@ export class NavigationCommands extends Context.Service<NavigationCommands>()(
 
 			/**
 			 * Opens a page about Bark in a new tab, with Settings or another sheet out of its way. An unsent
-			 * report and the welcome stay: closing them would lose what was typed, or end the setup.
+			 * report and the welcome stay, and the page opens behind the tab on screen: a report is sent with a
+			 * picture of that one.
 			 */
 			const openOwnPage = (url: string) => {
 				const shown = overlays.current()
-				if (!Overlay.guards.Feedback(shown) && !Overlay.guards.Intro(shown)) overlays.close()
+				if (Overlay.guards.Feedback(shown) || Overlay.guards.Intro(shown))
+					return void openTab(current(), url, false, "Today")
+				overlays.close()
 				linkRouting.openInput(url)
 			}
 

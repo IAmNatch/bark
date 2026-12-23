@@ -387,12 +387,27 @@ it("opens Bark's website and its GitHub repository in new tabs from Help and the
 				yield* pick("github", /Bark on GitHub/)
 				expect(opened()).toEqual({ count: before + 4, url: "https://github.com/Makisuo/bark" })
 
-				// A report being written is kept.
+				// A report being written is kept, and so is the page it is about: the new tab opens behind.
+				const front = browser.activeTabId()
+				const title = HtmlLocator.role("textbox", { name: "Title" })
 				browser.runUserAction("SendFeedback", "Ui")
 				yield* publish
-				yield* choose("Bark on GitHub")
-				expect(browser.state().overlay?._tag).toBe("Feedback")
-				expect(opened()).toEqual({ count: before + 5, url: "https://github.com/Makisuo/bark" })
+				yield* play.type(title, "Crash on launch")
+				yield* choose("Bark Website")
+				yield* play.expect(title).toHaveValue("Crash on launch")
+				expect(browser.activeTabId()).toBe(front)
+				expect(browser.state().tabs).toHaveLength(before + 5)
+				browser.runUserAction("SendFeedback", "Ui")
+				yield* publish
+
+				// The welcome goes on too.
+				browser.runUserAction("ShowOnboarding", "Ui")
+				yield* publish
+				browser.runUserAction("OpenSourceCode", "Menu")
+				yield* publish
+				expect(browser.state().overlay?._tag).toBe("Intro")
+				expect(browser.activeTabId()).toBe(front)
+				expect(browser.state().tabs).toHaveLength(before + 6)
 			}),
 		"Memory",
 		{ desktop: { drawsMenus: true } },
