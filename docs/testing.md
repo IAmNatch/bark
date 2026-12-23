@@ -122,7 +122,7 @@ Every `gap:` row is one. These are the ones the new checks met, left for the cha
 
 ## Scenario invariants
 
-The smoke run (`bun run dev --smoke`) checks five things for each engine once its checks end, whatever the
+The smoke run (`bun run dev --smoke`) checks six things for each engine once its checks end, whatever the
 checks did ([`trial/invariants.ts`](../apps/shell/src/engine/trial/invariants.ts), judged by the launcher):
 
 1. Bark is still running, and macOS wrote no new crash report for any of its processes
@@ -148,6 +148,8 @@ checks did ([`trial/invariants.ts`](../apps/shell/src/engine/trial/invariants.ts
       `BARK_TRIAL_HELPERS_MS` runs out.
     - **Failing.** A run that breaks this names each kind left over, with its counts.
 5. Bark quits within `BARK_TRIAL_QUIT_MS`, with exit code 0 and no signal.
+6. A headless Bark was never made the active app. `Headless.swift` gives the keyboard back at once if it
+   is, and logs the stack; the run counts those lines and fails.
 
 | Budget                      | Default | What                                                                      |
 | --------------------------- | ------- | ------------------------------------------------------------------------- |

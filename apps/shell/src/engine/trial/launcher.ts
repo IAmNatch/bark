@@ -29,6 +29,7 @@ import { serveCheck } from "./check.ts"
 import { writeElectronFixture } from "./electron-fixture.ts"
 import { writeExtensionFixture } from "./extension-fixture.ts"
 import {
+	activationsIn,
 	type Budgets,
 	faultLines,
 	helpersUnder,
@@ -401,6 +402,7 @@ const run = async (engine: Engine) => {
 		goneBeforeQuit,
 		crashReports: crashReportsSince(started, child.pid, seen),
 		faults: faultLines(lines, KNOWN_LINES),
+		activations: activationsIn(lines),
 		stalls: checked ?? {},
 		helpers,
 		quitMs,

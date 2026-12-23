@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
 import {
+	activationsIn,
 	DEFAULT_BUDGETS,
 	type Observed,
 	descendants,
@@ -27,6 +28,7 @@ const clean: Observed = {
 	goneBeforeQuit: false,
 	crashReports: [],
 	faults: [],
+	activations: 0,
 	stalls: { "shell's thread": { longestMs: 120, noticed: 0 } },
 	helpers: { before: helpers(6), after: helpers(6) },
 	quitMs: 1800,
@@ -76,6 +78,18 @@ describe("judge", () => {
 		).toEqual([
 			["Bark was gone before its checks ended, with code null and signal SIGSEGV"],
 			["Bark was gone while its helpers settled, with code null and signal SIGSEGV"],
+		])
+	})
+
+	it("fails a headless run that was made the active app, by what it said", () => {
+		const activations = activationsIn([
+			"A page asking for the camera was asked about in Bark's prompt, and refused",
+			"Headless: Bark was made the active app; giving it back",
+			"0   libBarkNative.dylib  BarkHost.installHeadless",
+			"The page's right-click menu went unchecked: Bark is not the active app",
+		])
+		expect(judge({ ...clean, activations }, DEFAULT_BUDGETS).failures).toEqual([
+			"A headless Bark was made the active app, 1 time(s): its log has the stack of each",
 		])
 	})
 
