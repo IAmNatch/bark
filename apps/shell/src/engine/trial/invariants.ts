@@ -1,10 +1,10 @@
 /**
  * What every trial run must still be at its end, whatever its checks did (`docs/testing.md`, "Scenario
  * invariants"): Bark alive with no new crash report, no fault or error in its log, never the active app
- * nor on the screen when headless, no main-thread stall past its budget, its helper processes back to where they were once
- * its tabs close, and a clean quit in time. The launcher (`launcher.ts`) watches the process from outside;
- * the run reports its own stalls (`watchStalls`). Each decision here is a pure function of what was seen,
- * with no clock of its own.
+ * nor on the screen when headless, no main-thread stall past its budget, its helper processes back to where
+ * they were once its tabs close, and a clean quit in time. The launcher (`launcher.ts`) watches the process
+ * from outside; the run reports its own stalls (`watchStalls`). Each decision here is a pure function of
+ * what was seen, with no clock of its own.
  */
 import { Clock, Effect, Fiber, Ref, Schedule, type Scope } from "effect"
 

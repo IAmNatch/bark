@@ -67,6 +67,9 @@ const stop = () => {
 	stopping = true
 	process.exitCode = 1
 	for (const child of children) child.kill()
+	// One that cannot quit, as when a window nobody can answer holds its main thread, is ended, so what it
+	// said is still judged. The timer holds nothing open: a run still going does.
+	setTimeout(() => children.forEach(endAll), budgets.quitMs).unref()
 }
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, stop)
 
@@ -244,6 +247,18 @@ const closesWithin = async (closed: Promise<unknown>, ms: number) => {
 	return first
 }
 
+/** Ends a run that will not quit, with everything under it, which would otherwise outlive the trial. */
+const endAll = (child: ReturnType<typeof spawn>) => {
+	for (const each of helpersOf(child.pid)) {
+		try {
+			process.kill(each.pid, "SIGKILL")
+		} catch {
+			// Gone meanwhile.
+		}
+	}
+	child.kill("SIGKILL")
+}
+
 /** One smoke run: whether it passed. */
 const run = async (engine: Engine) => {
 	const address = await serveCheck(true)
@@ -383,15 +398,7 @@ const run = async (engine: Engine) => {
 		child.send("quit")
 		if (await closesWithin(closed, budgets.quitMs)) quitMs = Math.round(performance.now() - asked)
 		else {
-			// A hung quit is ended with everything under it, which would otherwise outlive the trial.
-			for (const each of helpersOf(child.pid)) {
-				try {
-					process.kill(each.pid, "SIGKILL")
-				} catch {
-					// Gone meanwhile.
-				}
-			}
-			child.kill("SIGKILL")
+			endAll(child)
 		}
 	}
 	const exit = await closed
