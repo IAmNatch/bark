@@ -562,8 +562,8 @@ it("undoes once per quick ⌘Z when a busy machine delivers the page's answers l
 					})
 				press()
 				press()
-				// Past the page's own time to answer, but not past the shell's to hear of it.
-				yield* TestClock.adjust(USE_BOTH_ANSWER_MS * 3)
+				// Longer than the page has to answer, as on a slow CI runner, but not than the shell waits to hear it.
+				yield* TestClock.adjust(4_500)
 				expect(pins()).toEqual([b, a])
 				answer()
 				yield* publish
@@ -719,6 +719,34 @@ it("does not undo a move made after ⌘Z was sent to the page", () =>
 				yield* TestClock.adjust(UNDO_HEARD_MS + 1)
 				yield* publish
 				expect(browser.state().tabs.find(({ id }) => id === tab)?.zone).toBe("Today")
+			}),
+		"Memory",
+		{ desktop: { platform: "darwin" } },
+	))
+
+it("undoes the newest move with the next ⌘Z when the page never answered one before the move", () =>
+	withBrowserPlay(
+		({ memory }, browser) =>
+			Effect.gen(function* () {
+				const win = memory.commands.find((cmd) => cmd.op === "window")!
+				const tab = browser.openTab("https://news.example/", true, "Today")
+				browser.move(tab, "Pinned", 0)
+				yield* publish
+				const press = () => memory.emit({ _tag: "ShortcutToPage", id: win.id, key: "⌘Z" })
+				// Kept without a word, as a frame without Bark's script does.
+				press()
+				yield* TestClock.adjust(USE_BOTH_ANSWER_MS * 2)
+				browser.move(tab, "Today", 0)
+				yield* publish
+				press()
+				memory.emit({
+					_tag: "Message",
+					id: browser.contentsOf(tab)!.id,
+					channel: Channel.link,
+					payload: { _tag: "Undo", kept: false },
+				})
+				yield* publish
+				expect(browser.state().tabs.find(({ id }) => id === tab)?.zone).toBe("Pinned")
 			}),
 		"Memory",
 		{ desktop: { platform: "darwin" } },

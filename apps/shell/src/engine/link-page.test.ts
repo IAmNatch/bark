@@ -456,3 +456,11 @@ it("still answers a ⌘Z it could only get to a second later, as a hidden page's
 	page.tick(1_000)
 	expect(page.payloads().filter((each) => each._tag === "Undo")).toEqual([{ _tag: "Undo", kept: false }])
 })
+
+it("answers a ⌘Z the host was slow to hand on, whenever it was pressed", () => {
+	const page = frame()
+	page.tick(10_000)
+	page.undo(null, { timeStamp: 10_000 - UNDO_ANSWER_MS * 2 })
+	page.tick(0)
+	expect(page.payloads().filter((each) => each._tag === "Undo")).toEqual([{ _tag: "Undo", kept: false }])
+})

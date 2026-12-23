@@ -22,7 +22,7 @@ type Post = (channel: "link", payload: unknown) => void
 export const installLinks = (mac: boolean) => (post: Post) => {
 	/** A longer address is not worth a preview: a `data:` link, say. */
 	const LONGEST = 2048
-	/** How long the page has to say whether a ⌘Z was used (`UNDO_ANSWER_MS`). */
+	/** How long the page has, once it hears a ⌘Z, to say whether it was used (`UNDO_ANSWER_MS`). */
 	const UNDO_ANSWER = 2000
 	/** How long after its press a click is still Bark's; the shell waits a little longer for its word. */
 	const PRESS_TO_CLICK = 1000
@@ -151,9 +151,11 @@ export const installLinks = (mac: boolean) => (post: Post) => {
 								(target instanceof HTMLElement &&
 									(target.tagName === "INPUT" || target.tagName === "TEXTAREA")),
 						)
+				// Timed from here, not from the press: the key may have waited on the host, which the shell allows for.
+				const heard = performance.now()
 				window.setTimeout(() => {
 					// Too late: the shell may have given up on this press, and the answer would settle the next one.
-					if (performance.now() - event.timeStamp >= UNDO_ANSWER) return
+					if (performance.now() - heard >= UNDO_ANSWER) return
 					post("link", { _tag: "Undo", kept: editing || event.defaultPrevented })
 				}, 0)
 			}

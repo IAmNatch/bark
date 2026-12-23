@@ -121,6 +121,8 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 		readonly page: Page["id"]
 		/** Pressed before the tab had a page that hears keys, or anything of the person's to undo. */
 		readonly early: boolean
+		/** Whether it may still undo: the same profile, and nothing new to undo since. */
+		readonly current: () => boolean
 		readonly run: () => void
 	}
 	const pendingUndos: Array<PendingUndo> = []
@@ -132,8 +134,10 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 	}
 	const pageAnsweredUndo = (page: Page, kept: boolean) => {
 		// A page that has just arrived may not have heard the presses made before it, so its answer is for
-		// one made since, when there is one.
-		const presses = pendingUndos.filter((each) => each.page === page.id)
+		// one made since, when there is one. A press that can no longer undo takes no answer from one that can.
+		const all = pendingUndos.filter((each) => each.page === page.id)
+		const current = all.filter((each) => each.current())
+		const presses = current.length > 0 ? current : all
 		const press = presses.find((each) => !each.early) ?? presses[0]
 		if (press) settle(press, !kept)
 	}
@@ -148,12 +152,13 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 		const press = {
 			page: target.page.id,
 			early,
+			current: target.current,
 			run: () => {
 				if (target.current()) run()
 			},
 		}
 		pendingUndos.push(press)
-		// A loaded page's answer may still be on its way after the page's own time to answer is up.
+		// A loaded page's answer may be a while on its way: the host can hold up the key, the answer or both.
 		options.runFork(
 			Effect.sleep(early ? USE_BOTH_ANSWER_MS : UNDO_HEARD_MS).pipe(
 				Effect.andThen(Effect.sync(() => settle(press, early))),
