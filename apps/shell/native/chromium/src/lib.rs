@@ -874,7 +874,7 @@ struct State {
     /// no page's.
     starting: Vec<(i32, String)>,
     /// What Chrome's installer asked the Web Store for from a browser's page, by CEF's identifier and the
-    /// address, until the download it is comes (`asks_to_install`).
+    /// address, until the download it is comes (`take_installer`) or the page shows another document.
     installing: Vec<(i32, String)>,
     /// The id the next download that never began is given, from `REFUSED_DOWNLOADS`.
     refused: i64,

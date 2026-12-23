@@ -645,7 +645,7 @@ export const Event = Schema.TaggedUnion({
 	 * windows'. `profile` is whose store it is in, and `page` the page it came from: none for one the shell
 	 * started. `total` is its size in bytes, where the server said. `original` is the address it was asked
 	 * for, when a redirect brought it from there to `url`. `installer` says Chrome's installer asked for it,
-	 * for the Web Store's button in `page`: a host says so only of a request no page can make.
+	 * for the Web Store's button in `page`, which no other site's page can pass for.
 	 */
 	Download: {
 		id,

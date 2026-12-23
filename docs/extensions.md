@@ -109,10 +109,11 @@ answers itself (`on_file_dialog`). The shell asks with `op: "extensions"` and on
   it. Chrome asks its own question first, then Bark its own. Chrome's installer is told its download was
   cancelled, whatever the person answers, and the store page leaves its button busy until it is reloaded.
   A click for an extension Bark already has, or is still asking about, does nothing more. Only a download
-  Chrome's installer asked for counts, which the host tells by its request: it comes from no site and in
-  the store's name, as no page's own can (`asks_to_install` in `native/chromium/src/downloads.rs`). The
-  tab's address is not enough, as another site can start a download and then send its tab to the store. A
-  link to the update service, anywhere, downloads a `.crx` file.
+  Chrome's installer asked for counts, which the host tells by its request's referrer: the store, which no
+  other site's page can name (`asks_to_install` in `native/chromium/src/downloads.rs`). The tab's address
+  is not enough, as another site can start a download and then send its tab to the store. A link to the
+  update service, anywhere, downloads a `.crx` file, and so does the button in a window the store's page
+  was opened in as a popup.
 - **Starting.** Chrome remembers what it loaded. As a profile starts, the shell loads any folder in
   its `Extensions` that Chrome lost, and the lender's for the Private profile.
 - **Listing and removing.** Bark reads names and versions from validated package folders.
