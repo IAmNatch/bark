@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
-import { USE_BOTH_ANSWER_MS } from "../use-both.ts"
+import { UNDO_ANSWER_MS } from "../use-both.ts"
 import { installLinks } from "./link-page.ts"
 
 type Held = {
@@ -443,9 +443,16 @@ it("says nothing of a ⌘Z it hears after its time to answer is up, so it cannot
 	const page = frame()
 	const undos = () => page.payloads().filter((each) => each._tag === "Undo")
 	page.undo()
-	page.tick(USE_BOTH_ANSWER_MS)
+	page.tick(UNDO_ANSWER_MS)
 	expect(undos()).toEqual([])
 	page.undo(page.editor())
-	page.tick(USE_BOTH_ANSWER_MS - 1)
+	page.tick(UNDO_ANSWER_MS - 1)
 	expect(undos()).toEqual([{ _tag: "Undo", kept: true }])
+})
+
+it("still answers a ⌘Z it could only get to a second later, as a hidden page's timers run", () => {
+	const page = frame()
+	page.undo()
+	page.tick(1_000)
+	expect(page.payloads().filter((each) => each._tag === "Undo")).toEqual([{ _tag: "Undo", kept: false }])
 })

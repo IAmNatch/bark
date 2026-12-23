@@ -388,8 +388,9 @@ whose first page has yet to commit), or it is a closed tab that came back less t
 Chromium drops the keys a page is sent before it first draws. On any other page silence can mean the key was
 kept: an editor might be slow to respond, and Chromium runs a cross-origin frame without the isolated
 script. There the shell waits three seconds for a report, then drops the press. The script itself only
-reports within 500 ms of the press, so the rest of the wait is for delivery, which can take over a second on
-a busy machine.
+reports within two seconds of the press, so the rest of the wait is for delivery. It needs that long because
+a busy machine can take over half a second to give the page the key, and because an engine may run a hidden
+page's timers only once a second: bringing a tab back hides the page the next quick press went to.
 
 Embedded editors send marked text and selections through Rune's
 input method support. A display link advances the sidebar and page together, starting a reversal

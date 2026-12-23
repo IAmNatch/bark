@@ -13,9 +13,13 @@
 export const USE_BOTH_ANSWER_MS = 500
 
 /**
- * How long the shell waits to hear a loaded page's answer to a ⌘Z. The page has only `USE_BOTH_ANSWER_MS` to
- * answer, by its own clock (`link-page.ts`), but on a busy machine the answer can take over a second to arrive.
+ * How long a page has to answer a ⌘Z, by its own clock (`link-page.ts`). A busy machine can take over half a
+ * second to give the page the key, and an engine may run a hidden page's timers only once a second: the page a
+ * quick press went to is hidden as soon as the press before it brings another tab back.
  */
+export const UNDO_ANSWER_MS = 2_000
+
+/** How long the shell waits to hear that answer: longer than the page has, as it takes time to arrive. */
 export const UNDO_HEARD_MS = 3_000
 
 interface Press {

@@ -22,8 +22,8 @@ type Post = (channel: "link", payload: unknown) => void
 export const installLinks = (mac: boolean) => (post: Post) => {
 	/** A longer address is not worth a preview: a `data:` link, say. */
 	const LONGEST = 2048
-	/** How long the page has to say whether a ⌘Z was used (`USE_BOTH_ANSWER_MS`). */
-	const UNDO_ANSWER = 500
+	/** How long the page has to say whether a ⌘Z was used (`UNDO_ANSWER_MS`). */
+	const UNDO_ANSWER = 2000
 	/** How long after its press a click is still Bark's; the shell waits a little longer for its word. */
 	const PRESS_TO_CLICK = 1000
 	/** Whether this is the page's top frame, not an iframe's: a Little Arc loads only its links in place. */
