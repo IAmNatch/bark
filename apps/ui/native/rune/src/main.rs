@@ -9,7 +9,7 @@ mod contract;
 mod desktop;
 #[cfg(not(target_os = "macos"))]
 mod desktop_images;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 mod desktop_overlay;
 mod drag;
 mod dress;

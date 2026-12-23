@@ -156,7 +156,7 @@ impl Tree {
                 s.key(id, "Escape", rune::Mods::default());
                 tx.live_only()
             });
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", test))]
         let away = {
             let bounds = rune::Live::new([0.; 4]);
             self.backdrops.borrow_mut().push((id, bounds.clone()));

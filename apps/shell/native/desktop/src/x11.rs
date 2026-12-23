@@ -44,7 +44,11 @@ pub fn overlay(parent: usize, outside: impl Fn(f32, f32, bool) + Send + 'static)
             0,
             WindowClass::INPUT_ONLY,
             COPY_FROM_PARENT,
-            &CreateWindowAux::new().event_mask(mask),
+            // Motion, which the wheel's smooth scrolling comes as too, would go up to the main window,
+            // whose sidebar would light up and scroll under an open menu.
+            &CreateWindowAux::new()
+                .event_mask(mask)
+                .do_not_propogate_mask(EventMask::POINTER_MOTION),
         )
         .is_ok_and(|cookie| cookie.check().is_ok());
     if !created

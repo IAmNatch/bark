@@ -1,9 +1,19 @@
 //! X11 child windows are opaque. Limit an overlay to the panels Rune drew, in device
 //! pixels. The frame includes moving and exiting panels, even after a patch drops them.
 use crate::{Tree, paint};
-use rune::Runtime;
+use rune::{Cx, El, Runtime};
 use rune::render::{Instance, Kind};
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4};
+
+// The window has no alpha, so what fades in it fades over the colour the frame is cleared to, which is the
+// root's own and black without one. The fill itself is clear, and so is no panel.
+pub(super) fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
+    let root = crate::view(tree, cx);
+    match tree.tint("sheet") {
+        Some(sheet) => root.fill(sheet.alpha(0.)),
+        None => root,
+    }
+}
 
 // A backdrop fills its parent, which may itself be just a card. Only the
 // frontmost backdrop under the pointer gets the press.
@@ -171,5 +181,88 @@ fn image_rows(
             let end = cols.rfind(visible).unwrap_or(start);
             boxes.push([start, row, end - start + 1, 1]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::Env;
+    use serde_json::{Value, json};
+
+    fn overlay(patch: Value, scale: f32) -> Runtime<Tree> {
+        let mut tree = Tree {
+            surface: 1,
+            ..Tree::default()
+        };
+        tree.apply(serde_json::from_value(patch).unwrap());
+        let mut rt = Runtime::new(tree, view, (320., 240.), Env::new(false, scale));
+        rt.frame(1. / 60.);
+        rt
+    }
+
+    #[test]
+    fn a_menu_over_a_sheet_leaves_the_browser_visible_and_dismisses_first() {
+        let backdrop = |id, fill| {
+            json!({"id":id,"tag":"div","children":[],"attrs":{
+                "absolute":"1","width":"100%","height":"100%","events":"pointerdown","fill":fill
+            }})
+        };
+        let panel = |id, left, children: &[i32]| {
+            json!({"id":id,"tag":"div","children":children,"attrs":{
+                "absolute":"1","left":left,"top":"40","width":"100","height":"80",
+                "fill":"#ffffff","radius":"10","shadow":"site"
+            }})
+        };
+        let patch = json!({"put":[
+            {"id":0,"tag":"root","children":[1,2,3,4],"attrs":{
+                "class":"overlay","sheet":"#ffffff","sheet-end":"#eeeeee"
+            }},
+            backdrop(1, "#00000066"), panel(2, "20", &[]),
+            backdrop(3, "#00000000"), panel(4, "160", &[5]), backdrop(5, "#00000000")
+        ],"drop":[]});
+        let rt = overlay(patch, 2.);
+        let boxes = shape(&rt);
+        let covered = |px, py| {
+            boxes
+                .iter()
+                .any(|&[x, y, w, h]| x <= px && px < x + w && y <= py && py < y + h)
+        };
+        assert!(covered(100, 160) && covered(400, 160));
+        assert!(!covered(280, 160) && !covered(600, 400));
+        assert!(
+            !covered(40, 80),
+            "the rounded corner should reveal the page"
+        );
+        outside_press(&rt.state, 600., 400., false);
+        assert_eq!(*rt.state.sent.borrow(), ["pointerdown 3"]);
+    }
+
+    #[test]
+    fn a_press_outside_an_open_select_closes_just_its_list() {
+        let patch = json!({"put":[
+            {"id":0,"tag":"root","attrs":{},"children":[1,2]},
+            {"id":1,"tag":"div","children":[],"attrs":{
+                "absolute":"1","width":"100%","height":"100%","events":"pointerdown"
+            }},
+            {"id":2,"tag":"select","children":[3],"attrs":{
+                "select":"12 20 6","expanded":"1","width":"100","height":"24"
+            }},
+            {"id":3,"tag":"option","children":[],"attrs":{"option":"1","height":"24"}}
+        ],"drop":[]});
+        let rt = overlay(patch, 1.);
+        outside_press(&rt.state, 300., 200., false);
+        assert_eq!(*rt.state.values.borrow(), ["keydown 2 Escape"]);
+        assert!(rt.state.sent.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_panel_fading_in_comes_up_from_the_sheets_colour_and_not_black() {
+        let patch = json!({"put":[{"id":0,"tag":"root","children":[],"attrs":{
+            "class":"overlay","sheet":"#ffffff","sheet-end":"#eeeeee"
+        }}],"drop":[]});
+        let rt = overlay(patch, 1.);
+        assert_eq!(rt.clear_color(), [1.; 4]);
+        assert!(shape(&rt).is_empty(), "the colour itself is no panel");
     }
 }

@@ -113,7 +113,7 @@ pub(crate) struct Tree {
     pub(crate) kept: Option<Id>,
     // Drop targets in drawing order, with their live bounds and the window inset they accept.
     pub(crate) targets: RefCell<Vec<(Id, Rect, f32)>>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) backdrops: RefCell<Vec<(Id, Rect)>>,
     pub(crate) revision: usize,
     pub(crate) replay: std::collections::VecDeque<(f64, Patch)>,

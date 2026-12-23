@@ -97,7 +97,7 @@ impl Tree {
         } else {
             None
         };
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", test))]
         let target = target.or_else(|| {
             (self.surface != 0 && fields::backdrop(item)).then(|| {
                 let bounds = bounds();
@@ -1278,7 +1278,7 @@ pub(crate) fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
     }
     tree.caret_of.set(caret.map(|(id, _)| id));
     tree.scale.set(cx.env().scale);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", test))]
     tree.backdrops.borrow_mut().clear();
     #[cfg(feature = "settings-player")]
     tree.settings.borrow_mut().sample(tree, cx);
