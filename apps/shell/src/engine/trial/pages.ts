@@ -1725,9 +1725,9 @@ export const checkPageKeptKeys = Effect.fn("Trial.checkPageKeptKeys")(function* 
 			Effect.repeat({ schedule: Schedule.spaced(50), until: (ready) => ready === true }),
 			Effect.timeout("10 seconds"),
 		)
-	// The page keeps ⌘F, ⌘P, ⌘W and ⌘Q, as an editor does, and writes down each it kept.
+	// The page keeps ⌘Z, ⌘F, ⌘P, ⌘W and ⌘Q, as an editor does, and writes down each it kept.
 	yield* kept.run(
-		`(()=>{window.barkKept=[];window.barkKeeps=true;addEventListener("keydown",(e)=>{if(window.barkKeeps&&e.metaKey&&["f","p","w","q"].includes(e.key)){e.preventDefault();window.barkKept.push(e.key)}},true);const d=document.createElement("div");d.style.cssText=${JSON.stringify(TARGET)};document.body.appendChild(d);return true})()`,
+		`(()=>{window.barkKept=[];window.barkKeeps=true;addEventListener("keydown",(e)=>{if(window.barkKeeps&&e.metaKey&&["f","p","w","q","z"].includes(e.key)){e.preventDefault();window.barkKept.push(e.key)}},true);const d=document.createElement("div");d.style.cssText=${JSON.stringify(TARGET)};document.body.appendChild(d);return true})()`,
 	)
 	const keptKeys = kept
 		.run(`window.barkKept.join("")`)
@@ -1746,15 +1746,21 @@ export const checkPageKeptKeys = Effect.fn("Trial.checkPageKeptKeys")(function* 
 			),
 		)
 
-	if (skip.kept !== undefined) console.log("⌘F and ⌘P a page keeps went unchecked:", skip.kept)
+	if (skip.kept !== undefined) console.log("⌘Z, ⌘F and ⌘P a page keeps went unchecked:", skip.kept)
 	else {
+		// An editor's Undo must leave the sidebar move alone.
+		browser.move(id, "Pinned", 0)
+		yield* keptUntil("⌘Z", "z", () => type("z", 6, "⌘"))
 		yield* keptUntil("⌘F", "f", () => type("f", 3, "⌘"))
 		yield* keptUntil("⌘P", "p", () => type("p", 35, "⌘"))
 		// Long enough for a key the page handed back to have reached Bark's menu.
 		yield* Effect.sleep(300)
+		if (browser.state().tabs.find((tab) => tab.id === id)?.zone !== "Pinned")
+			return yield* Effect.die("Bark undid a sidebar move for a ⌘Z the page kept")
+		browser.move(id, "Today", 0)
 		if (browser.state().overlay !== null)
 			return yield* Effect.die("Bark opened its find bar for a ⌘F the page kept")
-		console.log("The page kept ⌘F and ⌘P, and Bark's find bar stayed shut")
+		console.log("The page kept ⌘Z, ⌘F and ⌘P, and Bark's find bar stayed shut")
 	}
 
 	// Left alone, the same key is Bark's.
