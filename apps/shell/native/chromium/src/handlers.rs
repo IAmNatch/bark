@@ -646,7 +646,12 @@ wrap_jsdialog_handler! {
                 callback.cont(1, Some(&CefString::from("")));
                 return 1;
             }
-            let Some(id) = popups::dialog_owner(browser) else { return 0 };
+            // Nor is anyone asked for a browser that is no page of the shell's: CEF would ask in an app-modal
+            // alert of its own, over everything.
+            let Some(id) = popups::dialog_owner(browser) else {
+                callback.cont(1, Some(&CefString::from("")));
+                return 1;
+            };
             // The shell closes it as a person would (`tryClose`): the shell asks, and calls its close off on Stay.
             let closing = with(|state| state.pages.get(&id).is_some_and(|page| page.trying_close)).unwrap_or(false);
             if closing {

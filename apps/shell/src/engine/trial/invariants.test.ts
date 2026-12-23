@@ -8,6 +8,7 @@ import {
 	descendants,
 	faultLines,
 	helpersUnder,
+	intrudersIn,
 	leftover,
 	judge,
 	readBudgets,
@@ -29,6 +30,7 @@ const clean: Observed = {
 	crashReports: [],
 	faults: [],
 	activations: 0,
+	intruders: [],
 	stalls: { "shell's thread": { longestMs: 120, noticed: 0 } },
 	helpers: { before: helpers(6), after: helpers(6) },
 	quitMs: 1800,
@@ -90,6 +92,19 @@ describe("judge", () => {
 		])
 		expect(judge({ ...clean, activations }, DEFAULT_BUDGETS).failures).toEqual([
 			"A headless Bark was made the active app, 1 time(s): its log has the stack of each",
+		])
+	})
+
+	it("fails a headless run that put up a window a person could see, or one that waits on them", () => {
+		const intruders = intrudersIn([
+			"Headless: an app-modal window nobody can answer came up: _NSAlertPanel, made by",
+			"0   libBarkNative.dylib  BarkHost.made",
+			"Headless: a window a person could see or click came up: NSPanel, made by",
+			"Headless: not opening mailto:someone@example.com",
+		])
+		expect(judge({ ...clean, intruders }, DEFAULT_BUDGETS).failures).toEqual([
+			"In a headless run an app-modal window nobody can answer came up: _NSAlertPanel: its log has the stack that made it",
+			"In a headless run a window a person could see or click came up: NSPanel: its log has the stack that made it",
 		])
 	})
 

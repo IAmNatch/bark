@@ -1,7 +1,7 @@
 /**
  * What every trial run must still be at its end, whatever its checks did (`docs/testing.md`, "Scenario
  * invariants"): Bark alive with no new crash report, no fault or error in its log, never the active app
- * when headless, no main-thread stall past its budget, its helper processes back to where they were once
+ * nor on the screen when headless, no main-thread stall past its budget, its helper processes back to where they were once
  * its tabs close, and a clean quit in time. The launcher (`launcher.ts`) watches the process from outside;
  * the run reports its own stalls (`watchStalls`). Each decision here is a pure function of what was seen,
  * with no clock of its own.
@@ -128,6 +128,13 @@ const ACTIVATED = "Headless: Bark was made the active app"
 export const activationsIn = (lines: ReadonlyArray<string>) =>
 	lines.filter((line) => line.startsWith(ACTIVATED)).length
 
+/** What the native side says of a window a headless run must not have (`sweepWindows` in `Headless.swift`). */
+const INTRUDED = /^Headless: (an? .+ came up: .+), made by$/
+
+/** The windows of a headless run that a person could see or click, or that wait on one, by what it said. */
+export const intrudersIn = (lines: ReadonlyArray<string>) =>
+	lines.flatMap((line) => INTRUDED.exec(line)?.[1] ?? [])
+
 export interface Process {
 	readonly pid: number
 	readonly parent: number
@@ -230,6 +237,8 @@ export interface Observed {
 	readonly faults: ReadonlyArray<string>
 	/** How many times a headless run was made the active app, taking the person's keyboard for a moment. */
 	readonly activations: number
+	/** The windows of a headless run that a person could see or click, or that wait on one. */
+	readonly intruders: ReadonlyArray<string>
 	/** The stalls of each thread watched, by its name. */
 	readonly stalls: Readonly<Record<string, Stalls>>
 	/**
@@ -261,6 +270,8 @@ export const judge = (observed: Observed, budgets: Budgets) => {
 		failures.push(
 			`A headless Bark was made the active app, ${observed.activations} time(s): its log has the stack of each`,
 		)
+	for (const each of observed.intruders)
+		failures.push(`In a headless run ${each}: its log has the stack that made it`)
 	for (const [thread, stalls] of Object.entries(observed.stalls))
 		if (stalls.longestMs > budgets.longestStallMs)
 			(budgets.reportOnly ? said : failures).push(
