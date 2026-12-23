@@ -354,8 +354,9 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		browser.close(empty)
 		// A person closes several websites, then presses ⌘Z once per tab without
 		// waiting for each restored page to load: every press must restore one more.
-		const checkUndoSeveral = (quick: boolean, apart = 0) =>
+		const checkUndoSeveral = (gaps?: readonly [number, number]) =>
 			Effect.gen(function* () {
+				const quick = gaps !== undefined
 				const previous = browser.activeTabId()
 				const closed = browser.state().closedTabs
 				const before = new Set(browser.state().tabs.map((tab) => tab.id))
@@ -375,11 +376,12 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 				}
 				const restored = () => browser.state().tabs.filter((tab) => !before.has(tab.id))
 				const shownUrl = () => restored().find((tab) => tab.id === browser.activeTabId())?.url
-				if (quick) {
+				if (gaps) {
 					// Pressed before any restored page can answer: back to back, or as its page arrives.
-					for (const _ of urls) {
+					typeKey("z", 6, "⌘")
+					for (const gap of gaps) {
+						yield* Effect.sleep(gap)
 						typeKey("z", 6, "⌘")
-						yield* Effect.sleep(apart)
 					}
 					yield* until(() => restored().length === 3, "three quick ⌘Z to restore three websites")
 					yield* until(() => shownUrl() === urls[2], "the last ⌘Z to show the first closed website")
@@ -403,9 +405,19 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 				if (previous !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: previous }))
 				yield* until(() => browser.activeTabId() === previous, "the previous tab back in front")
 			})
-		yield* checkUndoSeveral(false)
+		yield* checkUndoSeveral()
 		console.log("⌘Z restored three closed websites, one per press, each shown")
-		for (const apart of [0, 40, 100]) yield* checkUndoSeveral(true, apart)
+		// One round in WebKit, with both gaps: GitHub's virtual graphics chip can start taking a second a frame
+		// once many WebKit tabs have come and gone (it does on main too), and every check after it is late.
+		const rounds =
+			launch.browserEngine.name === "WebKit"
+				? ([[0, 100]] as const)
+				: ([
+						[0, 0],
+						[40, 40],
+						[100, 100],
+					] as const)
+		for (const gaps of rounds) yield* checkUndoSeveral(gaps)
 		console.log("Three quick ⌘Z restored three closed websites")
 		// Clear Today keeps the website in front, which still has the keyboard: ⌘Z
 		// goes to that page first, then brings every cleared tab back in place.
