@@ -55,6 +55,8 @@ import { makeTabNavigation } from "./tab-navigation.ts"
 import { WindowChrome } from "./WindowChrome.ts"
 
 const SNAPSHOT_DEADLINE_MS = 1_000
+/** How long after a closed tab comes back a person can't have edited anything in it yet (`undoTarget`). */
+const BROUGHT_BACK_MS = 2_000
 const leavesPageFocused = Overlay.isAnyOf(["PermissionPrompt", "EnginePrompt", "SplitDrop"])
 
 interface OpenedBehind {
@@ -678,6 +680,8 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			return open.id
 		}
 
+		/** The tab last brought back in front, and when. */
+		let broughtBack: { readonly id: TabId; readonly at: number } | undefined
 		const reopen = (focus: boolean) => {
 			const cur = current()
 			const closed = cur.closed.at(-1)
@@ -691,8 +695,10 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 				const { folder, inFolder } = left.place
 				pinnedFolders.pinInto(cur, [open.id], folder, inFolder)
 			}
-			if (focus || cur.activeTabId === null) select(open.id)
-			else publish()
+			if (focus || cur.activeTabId === null) {
+				select(open.id)
+				broughtBack = { id: open.id, at: clock.currentTimeMillisUnsafe() }
+			} else publish()
 		}
 
 		const selectShown = (id: TabId) =>
@@ -1088,6 +1094,10 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 				const sequence = sidebarUndo.sequence()
 				return {
 					page,
+					broughtBack:
+						broughtBack !== undefined &&
+						broughtBack.id === owner.activeTabId &&
+						clock.currentTimeMillisUnsafe() - broughtBack.at < BROUGHT_BACK_MS,
 					current: () => current() === owner && sidebarUndo.sequence() === sequence,
 				}
 			},

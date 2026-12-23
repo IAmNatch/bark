@@ -584,6 +584,91 @@ it("undoes once per quick ⌘Z when a busy machine delivers the page's answers l
 		{ desktop: { platform: "darwin" } },
 	))
 
+it("runs every quick ⌘Z when a tab gets its first page between two presses", () =>
+	withBrowserPlay(
+		({ memory }, browser) =>
+			Effect.gen(function* () {
+				const win = memory.commands.find((cmd) => cmd.op === "window")!
+				const [a, b] = ["a", "b"].map((name) =>
+					browser.openTab(`https://${name}.example/`, true, "Today"),
+				)
+				for (const tab of [a, b]) browser.move(tab!, "Pinned", 0)
+				const pins = () =>
+					browser
+						.state()
+						.tabs.filter((tab) => tab.zone === "Pinned")
+						.map((tab) => tab.id)
+				const front = browser.contentsOf(browser.openTab("about:blank", true, "Today"))!
+				const press = () => memory.emit({ _tag: "ShortcutToPage", id: win.id, key: "⌘Z" })
+				yield* publish
+				expect(pins()).toEqual([b, a])
+				// No page hears the first press. The one that then arrives answers the second alone.
+				press()
+				memory.emit({ _tag: "Commit", id: front.id, url: "https://front.example/" })
+				yield* publish
+				expect(front.url()).toBe("https://front.example/")
+				press()
+				memory.emit({
+					_tag: "Message",
+					id: front.id,
+					channel: Channel.link,
+					payload: { _tag: "Undo", kept: false },
+				})
+				yield* publish
+				expect(pins()).toEqual([a])
+				yield* TestClock.adjust(USE_BOTH_ANSWER_MS + 1)
+				expect(pins()).toEqual([])
+			}),
+		"Memory",
+	))
+
+it("goes on undoing when a tab ⌘Z just brought back does not hear the next press", () =>
+	withBrowserPlay(
+		({ memory }, browser) =>
+			Effect.gen(function* () {
+				const win = memory.commands.find((cmd) => cmd.op === "window")!
+				const [a, b, c] = ["a", "b", "c"].map((name) =>
+					browser.openTab(`https://${name}.example/`, true, "Today"),
+				)
+				for (const tab of [a, b]) browser.move(tab!, "Pinned", 0)
+				const pins = () =>
+					browser
+						.state()
+						.tabs.filter((tab) => tab.zone === "Pinned")
+						.map((tab) => tab.id)
+				const press = () => memory.emit({ _tag: "ShortcutToPage", id: win.id, key: "⌘Z" })
+				memory.emit({ _tag: "Commit", id: browser.contentsOf(c!)!.id, url: "https://c.example/" })
+				browser.run({ _tag: "SelectTab", id: a! })
+				yield* publish
+				browser.run({ _tag: "CloseTab", id: c! })
+				yield* publish
+				press()
+				memory.emit({
+					_tag: "Message",
+					id: browser.contentsOf(a!)!.id,
+					channel: Channel.link,
+					payload: { _tag: "Undo", kept: false },
+				})
+				yield* publish
+				const back = browser.contentsOf(browser.activeTabId()!)!
+				expect(browser.activeTabId()).not.toBe(a)
+				memory.emit({ _tag: "Commit", id: back.id, url: "https://c.example/" })
+				memory.emit({ _tag: "Finish", id: back.id })
+				yield* publish
+				expect(back.url()).toBe("https://c.example/")
+				// Chromium drops the key: the page has yet to draw.
+				press()
+				yield* TestClock.adjust(USE_BOTH_ANSWER_MS + 1)
+				expect(pins()).toEqual([a])
+				// Later on, the page could be keeping the key for something typed in it.
+				yield* TestClock.adjust(2_000)
+				press()
+				yield* TestClock.adjust(UNDO_HEARD_MS + 1)
+				expect(pins()).toEqual([a])
+			}),
+		"Memory",
+	))
+
 it("discards a pending ⌘Z when the user switches profiles before the page answers", () =>
 	withBrowserPlay(
 		({ memory }, browser) =>

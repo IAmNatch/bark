@@ -66,7 +66,14 @@ export interface ShortcutsOptions {
 	readonly runFork: <A, E>(effect: Effect.Effect<A, E>) => Fiber.Fiber<A, E>
 	/** The main window. */
 	readonly window: () => HostWindow
-	readonly undoTarget: () => { readonly page: Page; readonly current: () => boolean } | undefined
+	readonly undoTarget: () =>
+		| {
+				readonly page: Page
+				/** A closed tab that came back a moment ago: nothing in it is the person's to undo yet. */
+				readonly broughtBack: boolean
+				readonly current: () => boolean
+		  }
+		| undefined
 	/** The Little Arcs' and the mods' windows. */
 	readonly littleWindows: () => Iterable<HostWindow>
 	readonly modWindows: () => Iterable<HostWindow>
@@ -112,6 +119,8 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 	// if a previous press has already brought a different tab to the front.
 	interface PendingUndo {
 		readonly page: Page["id"]
+		/** Pressed before the tab had a page that hears keys, or anything of the person's to undo. */
+		readonly early: boolean
 		readonly run: () => void
 	}
 	const pendingUndos: Array<PendingUndo> = []
@@ -122,27 +131,32 @@ export const makeShortcuts = (options: ShortcutsOptions) => {
 		if (undo) press.run()
 	}
 	const pageAnsweredUndo = (page: Page, kept: boolean) => {
-		const press = pendingUndos.find((each) => each.page === page.id)
+		// A page that has just arrived may not have heard the presses made before it, so its answer is for
+		// one made since, when there is one.
+		const presses = pendingUndos.filter((each) => each.page === page.id)
+		const press = presses.find((each) => !each.early) ?? presses[0]
 		if (press) settle(press, !kept)
 	}
 	const offerUndo = (run: () => void) => {
 		const target = options.undoTarget()
 		if (!target) return
+		// Only a tab with no document of its own yet, or one brought back a moment ago, gets a fallback:
+		// Chromium drops the keys a page is sent before it first draws. On any other page, loading or not,
+		// silence can mean the key was kept: by a busy editor, or in a frame without Bark's script.
+		const url = target.page.url()
+		const early = !url || url === "about:blank" || target.broughtBack
 		const press = {
 			page: target.page.id,
+			early,
 			run: () => {
 				if (target.current()) run()
 			},
 		}
 		pendingUndos.push(press)
-		// Only a tab with no document of its own yet gets a fallback. On any other page, loading or
-		// not, silence can mean the key was kept: by a busy editor, or in a frame without Bark's script.
-		const url = target.page.url()
-		const fallback = !url || url === "about:blank"
-		// Such a page's answer may still be on its way after the page's own time to answer is up.
+		// A loaded page's answer may still be on its way after the page's own time to answer is up.
 		options.runFork(
-			Effect.sleep(fallback ? USE_BOTH_ANSWER_MS : UNDO_HEARD_MS).pipe(
-				Effect.andThen(Effect.sync(() => settle(press, fallback))),
+			Effect.sleep(early ? USE_BOTH_ANSWER_MS : UNDO_HEARD_MS).pipe(
+				Effect.andThen(Effect.sync(() => settle(press, early))),
 			),
 		)
 	}

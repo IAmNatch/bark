@@ -354,7 +354,7 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		browser.close(empty)
 		// A person closes several websites, then presses ⌘Z once per tab without
 		// waiting for each restored page to load: every press must restore one more.
-		const checkUndoSeveral = (quick: boolean) =>
+		const checkUndoSeveral = (quick: boolean, apart = 0) =>
 			Effect.gen(function* () {
 				const previous = browser.activeTabId()
 				const closed = browser.state().closedTabs
@@ -376,8 +376,11 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 				const restored = () => browser.state().tabs.filter((tab) => !before.has(tab.id))
 				const shownUrl = () => restored().find((tab) => tab.id === browser.activeTabId())?.url
 				if (quick) {
-					// Pressed back to back, before any restored page has loaded.
-					for (const _ of urls) typeKey("z", 6, "⌘")
+					// Pressed before any restored page can answer: back to back, or as its page arrives.
+					for (const _ of urls) {
+						typeKey("z", 6, "⌘")
+						yield* Effect.sleep(apart)
+					}
 					yield* until(() => restored().length === 3, "three quick ⌘Z to restore three websites")
 					yield* until(() => shownUrl() === urls[2], "the last ⌘Z to show the first closed website")
 				} else
@@ -402,7 +405,7 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			})
 		yield* checkUndoSeveral(false)
 		console.log("⌘Z restored three closed websites, one per press, each shown")
-		yield* checkUndoSeveral(true)
+		for (const apart of [0, 40, 100]) yield* checkUndoSeveral(true, apart)
 		console.log("Three quick ⌘Z restored three closed websites")
 		// Clear Today keeps the website in front, which still has the keyboard: ⌘Z
 		// goes to that page first, then brings every cleared tab back in place.
