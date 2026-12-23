@@ -111,6 +111,7 @@ const chromiumHooks = (state: ChromiumState): EngineHooks => ({
 	inspectStorage: true,
 	sessionStorage: true,
 	privateExtensions: true,
+	storesUnderRoot: true,
 	extensionRuntime: ({ options, handlers, root, request, createView, runFork }) => {
 		state.openers.set(options.profile, (url) => {
 			handlers.createTab(url, true)

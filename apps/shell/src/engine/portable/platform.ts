@@ -64,6 +64,8 @@ export interface EngineHooks {
 	/** Runs packages supplied by the profile catalog on this adapter’s pages. */
 	readonly extensionRuntime?: (context: ExtensionsContext) => ExtensionRuntime
 	readonly privateExtensions?: boolean
+	/** Whether every store on disk of the engine's is under the browser's folder, and goes when it does. */
+	readonly storesUnderRoot?: boolean
 	readonly extensionTab?: boolean
 	/**
 	 * Whether the engine plays Widevine's protected media; `Unsupported` otherwise. Read each time it is
@@ -146,7 +148,10 @@ const portableEngine = (name: string, hooks: EngineHooks = {}) =>
 		Effect.gen(function* () {
 			const transport = yield* PageTransport
 			const views = yield* PortableViews
-			const { root, persistent } = yield* PortableHost
+			const host = yield* PortableHost
+			const { root } = host
+			const persistent =
+				host.persistent || (host.persistentUnderRoot === true && hooks.storesUnderRoot === true)
 			const runFork = yield* FiberSet.makeRuntime()
 			const owners = new Map<string, Set<View>>()
 			/** Each session's store on disk, or `null` for one in memory. */

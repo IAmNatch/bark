@@ -427,9 +427,16 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			Layer.provideMerge(
 				nativeLayers({
 					chrome,
-					host: { root: profile.directory, persistent: !smoke, idStep: 1 },
+					// A smoke run leaves nothing outside its own folder, where WebKit's stores are. Chromium's are in
+					// it, and on disk they run extensions: in memory Chromium turns them off, as in Incognito.
+					host: {
+						root: profile.directory,
+						persistent: !smoke,
+						persistentUnderRoot: smoke,
+						idStep: 1,
+					},
 					engines: [browserPages, ...otherPages],
-					// The platform's secret store's; a smoke run keeps nothing on disk and never asks it, and a
+					// The platform's secret store's; a smoke run keeps nothing past its end and never asks it, and a
 					// headless one never asks it either, since its prompt would be the person's to answer.
 					...(!smoke &&
 						!headless &&
