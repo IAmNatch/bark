@@ -1,4 +1,5 @@
 /** What search engines read of the site without running its script. */
+import { SOURCE_URL } from "@bark/protocol"
 import { HtmlServer } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
@@ -45,7 +46,7 @@ describe("What search engines read", () => {
 			applicationCategory: "BrowserApplication",
 			softwareVersion: stable,
 			downloadUrl: macDownloads(ASSET_NAMES).primary.href,
-			sameAs: "https://github.com/Makisuo/bark",
+			sameAs: SOURCE_URL,
 			offers: { price: "0" },
 		})
 	})

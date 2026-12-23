@@ -373,15 +373,26 @@ it("opens Bark's website and its GitHub repository in new tabs from Help and the
 				expect(opened()).toEqual({ count: before + 2, url: "https://github.com/Makisuo/bark" })
 
 				// Someone who never opens the menus finds them by typing.
-				browser.runUserAction("NewTab", "Ui")
-				yield* publish
-				yield* play.type(
-					HtmlLocator.role("combobox", { name: "Search or enter URL" }),
-					"bark website",
-				)
-				yield* play.click(HtmlLocator.role("option", { name: /Bark Website/ }))
-				yield* publish
+				const pick = (text: string, name: RegExp) =>
+					Effect.gen(function* () {
+						browser.runUserAction("NewTab", "Ui")
+						yield* publish
+						yield* play.type(HtmlLocator.role("combobox", { name: "Search or enter URL" }), text)
+						yield* play.click(HtmlLocator.role("option", { name }))
+						yield* publish
+						yield* TestClock.adjust(PALETTE_EXIT_MS)
+					})
+				yield* pick("website", /Bark Website/)
 				expect(opened()).toEqual({ count: before + 3, url: "https://barkbrowser.com" })
+				yield* pick("github", /Bark on GitHub/)
+				expect(opened()).toEqual({ count: before + 4, url: "https://github.com/Makisuo/bark" })
+
+				// A report being written is kept.
+				browser.runUserAction("SendFeedback", "Ui")
+				yield* publish
+				yield* choose("Bark on GitHub")
+				expect(browser.state().overlay?._tag).toBe("Feedback")
+				expect(opened()).toEqual({ count: before + 5, url: "https://github.com/Makisuo/bark" })
 			}),
 		"Memory",
 		{ desktop: { drawsMenus: true } },

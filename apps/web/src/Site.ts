@@ -1,6 +1,6 @@
 /**
- * What every page of the site has: the icons in its head and the footer at its foot. Links are
- * relative to the site root, including on nested pages where the template sets a base URL.
+ * What every page of the site has: its head, with its icons and what search engines read, and the footer.
+ * Links are relative to the site root, including on nested pages where the template sets a base URL.
  */
 import { Head } from "@effect/ui"
 import { HtmlHead } from "@effect/ui/html"
@@ -51,7 +51,7 @@ export const pageHead = (page: {
 	...siteIcons(),
 ]
 
-/** Bark's source code. */
+/** Bark's source code, as `@bark/protocol`'s `SOURCE_URL` names it for the app. */
 export const SOURCE_URL = "https://github.com/Makisuo/bark"
 
 /** The maker of Bark on X. */
