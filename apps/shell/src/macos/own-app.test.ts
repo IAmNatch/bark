@@ -33,6 +33,7 @@ describe.runIf(process.platform === "darwin")("Bark's window as its own app", { 
 		return {
 			heard: lines.at(-1),
 			pids: lines.slice(0, -1).map((line) => line.split(" ", 1)[0]),
+			first: lines[0],
 			last: lines.at(-2),
 		}
 	}
@@ -48,7 +49,9 @@ describe.runIf(process.platform === "darwin")("Bark's window as its own app", { 
 	// macOS charges a process to the launcher that started it, and refuses it the local network once that has
 	// gone, though it then names the process itself as the one responsible.
 	it("becomes its own app after the launcher that started it has gone", () => {
-		const { heard, pids } = starts("launcher")
+		const { heard, pids, first } = starts("launcher")
+		// So asking macOS whether the step is needed would skip it here, where it is.
+		expect(first).toContain("answers to itself")
 		expect(pids).toHaveLength(2)
 		expect(new Set(pids).size).toBe(1)
 		expect(heard).toBe("heard a line")
