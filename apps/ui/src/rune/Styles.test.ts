@@ -1,9 +1,11 @@
 import { expect, it } from "vitest"
-import { backdropOf, PRESET_THEMES } from "@bark/protocol"
+import { backdropOf, type BrowserState, PRESET_THEMES } from "@bark/protocol"
+import { emptyBrowser } from "../empty-browser.ts"
 import {
 	backdropPaint,
 	compileStyles,
 	nativeStyle,
+	paintEnvironment,
 	sidebarGeometry,
 	styleEnvironment,
 	themePaint,
@@ -52,9 +54,59 @@ it("paints each onboarding swatch with the same stops as the full theme", () => 
 				end: full.end,
 				scheme: full.scheme,
 				middle: full.middle,
+				// A texture brings its grain, which its shader draws.
+				...(full.texture !== undefined && { texture: full.texture, grain: full.grain }),
 			})
 		}
 	}
+})
+
+const captioned = (addressBar: BrowserState["addressBar"], windowButtons: BrowserState["windowButtons"]) => ({
+	...emptyBrowser,
+	addressBar,
+	windowButtons,
+})
+
+it("leaves Windows' caption buttons their room in every layout, and the page starts under them", () => {
+	const styled = (state: BrowserState, ...path: Array<string>) => {
+		const compute = compileStyles(styleEnvironment(state))
+		return path.reduce<ReturnType<typeof compute> | undefined>(
+			(parent, name) => compute({ tag: "div", attrs: new Map([["class", name]]) }, parent),
+			undefined,
+		)?.attrs
+	}
+	const padding = (attrs: Record<string, string> | undefined, side: string) =>
+		Number(attrs?.["padding-" + side] ?? 0)
+
+	// Over the page, three buttons of 46 from the window's edge, which the bar is 8 in from.
+	const bar = styled(captioned("TopBar", "Caption"), "app", "top-bar")
+	expect(padding(bar, "right") + 8).toBeGreaterThanOrEqual(138)
+	expect(padding(styled(captioned("TopBar", "Hidden"), "app", "top-bar"), "right")).toBe(4)
+
+	// Across the window, both ends give the same, so the address stays in the middle.
+	const [start, end] = ["unified-start", "unified-end"].map((part) =>
+		styled(captioned("Unified", "Caption"), "app", "unified-bar", part),
+	)
+	expect(padding(end, "right") + 8).toBeGreaterThanOrEqual(138)
+	expect(padding(start, "right")).toBe(padding(end, "right"))
+
+	// With no bar the page starts under them, and what is left of their strip moves the window.
+	const content = styled(captioned("Sidebar", "Caption"), "app", "content")
+	expect(padding(content, "top")).toBe(32)
+	expect(content?.drag).toBe("drag")
+	expect(styled(captioned("Sidebar", "System"), "app", "content")).toMatchObject({ "padding-top": "8" })
+	expect(styled(captioned("Sidebar", "System"), "app", "content")?.drag).toBeUndefined()
+})
+
+it("draws Windows' caption buttons in the ink of what is under them, and says nothing of them elsewhere", () => {
+	const paint = (state: BrowserState) => themePaint(paintEnvironment(state))
+	const unified = paint(captioned("Unified", "Caption"))
+	expect(unified).toMatchObject({ "caption-height": "42", "caption-ink": unified["ink-text"] })
+	const top = paint(captioned("TopBar", "Caption"))
+	expect(top["caption-ink"]).toBe(top["bar-text"])
+	// Their middle is the bar's: 8 down, and half its 34.
+	expect(Number(top["caption-height"]) / 2).toBe(8 + 34 / 2)
+	expect(paint(captioned("Unified", "Hidden"))["caption-height"]).toBeUndefined()
 })
 
 it("keeps the address foreground on the page palette and the empty start actions in one row", () => {

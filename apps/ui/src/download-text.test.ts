@@ -42,5 +42,11 @@ describe("detailOf", () => {
 			startedAt: now,
 		}
 		expect(detailOf(download, now)).toBe("1.5 MB of 4.0 MB")
+		const leaves = (secondsLeft: number) => detailOf({ ...download, secondsLeft }, now)
+		expect(leaves(20)).toBe("1 min left · 4.0 MB")
+		expect(leaves(60)).toBe("1 min left · 4.0 MB")
+		expect(leaves(61)).toBe("2 min left · 4.0 MB")
+		expect(leaves(3600)).toBe("1 hr left · 4.0 MB")
+		expect(leaves(3 * 3600)).toBe("3 hr left · 4.0 MB")
 	})
 })

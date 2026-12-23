@@ -2,7 +2,14 @@ import { Deferred, Effect, Fiber, Option } from "effect"
 import { TestClock } from "effect/testing"
 import { describe, expect, it } from "vitest"
 import type { HostWindow } from "@bark/engine"
-import { memorySampler, NATIVE_REQUEST_TIMEOUT, nativeDesktop, nativeSync, webPicture } from "./Desktop.ts"
+import {
+	memorySampler,
+	NATIVE_REQUEST_TIMEOUT,
+	nativeDesktop,
+	nativeSync,
+	nativeTexture,
+	webPicture,
+} from "./Desktop.ts"
 
 // SAFETY: the native desktop never reads the window it is asked about: there is one, and AppKit has it.
 const window = {} as HostWindow
@@ -29,6 +36,50 @@ const box = {
 	defaultButton: 0,
 	cancelButton: 1,
 } as const
+
+describe("nativeTexture", () => {
+	const shader = "fn shade(p: vec2f, t: f32, aspect: f32) -> vec2f { return p; }"
+	const backdrop = {
+		colors: ["#f2a0c0", "#a0c8f2"],
+		intensity: 1,
+		grain: 0.4,
+		scheme: "Light",
+		texture: "Custom",
+		shader,
+	} as const
+
+	it("asks for a shader's check, and for a picture with what the window is told of the theme", async () => {
+		const requests: Array<unknown> = []
+		const texture = nativeTexture((request) => {
+			requests.push(request)
+			return Effect.succeed({ problem: null, png: "look" in request ? "AQI=" : null })
+		})
+		expect(await Effect.runPromise(texture(backdrop, false))).toEqual({
+			problem: null,
+			picture: Option.none(),
+		})
+		const { picture } = await Effect.runPromise(texture(backdrop, true))
+		expect([...Option.getOrThrow(picture)]).toEqual([1, 2])
+		expect(requests).toEqual([
+			{ op: "texture", id: 0, shader },
+			{
+				op: "texture",
+				id: 0,
+				shader,
+				look: expect.objectContaining({ texture: "custom", shader, scheme: "light" }),
+			},
+		])
+	})
+
+	it("passes a problem on, and fails on an answer it cannot read", async () => {
+		const problem = { line: 2, message: "no definition: `b`" }
+		const answers = (answer: unknown) => nativeTexture(() => Effect.succeed(answer))(backdrop, false)
+		expect(await Effect.runPromise(answers({ problem, png: null }))).toMatchObject({ problem })
+		expect(await Effect.runPromise(Effect.flip(answers({ problem: "no" })))).toMatchObject({
+			_tag: "DesktopFailed",
+		})
+	})
+})
 
 describe("nativeDesktop", () => {
 	it("asks AppKit and answers with the button pressed", async () => {

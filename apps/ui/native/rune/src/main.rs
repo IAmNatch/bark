@@ -1,5 +1,8 @@
 mod a11y;
 mod backdrop;
+#[cfg(any(target_os = "windows", test))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod captions;
 mod cards;
 mod contract;
 #[cfg(not(target_os = "macos"))]
@@ -18,7 +21,13 @@ mod layout;
 mod material;
 mod metal;
 mod motion;
+#[cfg(target_os = "macos")]
+mod orb;
 mod paint;
+// Windows' alone so far; its tests run everywhere.
+#[cfg(any(target_os = "windows", test))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod place;
 mod pseudo;
 mod rate;
 #[cfg(target_os = "macos")]
@@ -28,9 +37,12 @@ mod rows;
 mod select;
 #[cfg(feature = "settings-player")]
 mod settings_player;
+mod shader;
 mod shell;
 #[cfg(target_os = "macos")]
 mod surface;
+mod texture;
+mod theme_pictures;
 mod tree;
 mod widget;
 mod wire;
@@ -90,6 +102,8 @@ unsafe extern "C" {
     fn bark_command(json: *const c_char);
     fn bark_ask_now(json: *const c_char) -> i32;
     fn bark_handoff_drawn();
+    fn bark_start_behind();
+    fn bark_window_drew();
     fn bark_hold(dir: *const c_char) -> i32;
     fn bark_listen_links();
     fn bark_headless();
@@ -132,6 +146,13 @@ fn main() {
     #[cfg(feature = "chromium")]
     if let Some(code) = bark_chromium::child() {
         std::process::exit(code);
+    }
+    // `--update-preflight`: a downloaded update's first run, from the shell's own (`macos/main.ts`).
+    if std::env::args().nth(1).as_deref() == Some("--update-preflight") {
+        #[cfg(all(feature = "chromium", target_os = "macos"))]
+        std::process::exit(bark_chromium::preflight());
+        #[cfg(not(all(feature = "chromium", target_os = "macos")))]
+        std::process::exit(0);
     }
     // A smoke run's Bark, started again as its own app (`OwnApp.swift`): this process only waits for it.
     #[cfg(target_os = "macos")]
@@ -198,6 +219,12 @@ fn main() {
         // SAFETY: on the main thread before AppKit starts; never returns.
         unsafe { bark_launch() };
     }
+    // An update's new Bark starts beside the old one, and stays behind it until it takes over.
+    // SAFETY: on the main thread, before AppKit starts.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        bark_start_behind()
+    };
     // Rune ends the process without unwinding (`fast_exit`): Chromium closes its pages and shuts down
     // last, when it was started.
     #[cfg(feature = "chromium")]
@@ -307,7 +334,11 @@ fn main() {
         .window_options(WindowOptions {
             transparent: cfg!(target_os = "macos"),
             ..WindowOptions::default()
-        })
+        });
+    // Where it was last time, in place of the size above.
+    #[cfg(target_os = "windows")]
+    let app = desktop::reopen(app);
+    let app = app
         .font_smoothing(SMOOTHING)
         .compositor({
             #[cfg(target_os = "macos")]
@@ -324,6 +355,10 @@ fn main() {
             traffic_lights: Some((18., 18.)),
             drag_regions: true,
         });
+    // No title bar of the system's: Bark draws to the window's top, and Rune the caption buttons over it as
+    // Windows' own, with its Snap Layouts, resize edges and window menu. `view` says how tall they are.
+    #[cfg(target_os = "windows")]
+    let app = app.titlebar(rune::Titlebar::new(42.));
     // No Dock icon, no menu bar and no activation at launch (`Headless.swift` keeps it so after).
     let app = if headless() { app.accessory() } else { app };
     // A link another app opens while Bark is the default browser, the one that launched it among
@@ -337,6 +372,10 @@ fn main() {
         .on_focus(|_, active, _| {
             if active {
                 desktop::activate_main()
+            } else {
+                // As the person goes elsewhere, for a Bark that ends without being asked to.
+                #[cfg(target_os = "windows")]
+                desktop::keep_place()
             }
         })
         .on_close(|_, _| {
@@ -427,10 +466,20 @@ fn main() {
             handing_off = false;
             // SAFETY: this hook runs on the main thread with the window still alive.
             unsafe { bark_handoff_drawn() };
+            // A frame or two later, so that this one is on screen before Chromium keeps the thread.
+            #[cfg(feature = "chromium")]
+            bark_chromium::release_after(30);
         }
         rate::window();
         #[cfg(target_os = "macos")]
+        // SAFETY: this hook runs on the main thread with the window still alive.
+        unsafe {
+            bark_window_drew()
+        };
+        #[cfg(target_os = "macos")]
         surface::present_glass(rt);
+        #[cfg(target_os = "macos")]
+        orb::present(rt);
         #[cfg(not(target_os = "macos"))]
         desktop::frame(rt);
         let focused = rt
@@ -489,7 +538,12 @@ fn main() {
             })
             .unwrap();
         #[cfg(all(feature = "chromium", target_os = "macos"))]
-        bark_chromium::install();
+        {
+            bark_chromium::install();
+            if std::env::var_os("BARK_HANDOFF").is_some() {
+                bark_chromium::hold_back();
+            }
+        }
         #[cfg(not(target_os = "macos"))]
         desktop::attach(window, handle.clone());
         let handle = handle.clone();
@@ -538,6 +592,7 @@ fn main() {
                         bark_chromium::run_direct(cmd);
                         false
                     }),
+                    Line::Texture(cmd) => theme_pictures::handle(cmd),
                     Line::Command(cmd) => handle.update_if(move |_, _tx| {
                         // SAFETY: AppHandle runs on the main thread. Swift reads this string synchronously.
                         #[cfg(target_os = "macos")]
@@ -570,10 +625,22 @@ mod tests {
         fn bark_fullscreen_check() -> i32;
     }
 
+    // The native checks take turns. Core Animation's state is the process's: a check's layers in no window
+    // lost their animations when another check's views committed on a thread beside it, and the handoff
+    // check failed (16 or 15) in most parallel runs.
+    #[cfg(target_os = "macos")]
+    static APPKIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(target_os = "macos")]
+    fn appkit_turn() -> std::sync::MutexGuard<'static, ()> {
+        APPKIT.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     #[cfg(target_os = "macos")]
     fn handoff_composites_window_frame_without_screen_recording_permission() {
         // SAFETY: builds an offscreen window and temporary folder without touching shared state.
+        let _turn = appkit_turn();
         assert_eq!(unsafe { bark_handoff_check() }, 0);
     }
 
@@ -581,6 +648,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn fullscreenable_windows_declare_full_screen_primary_and_little_arcs_opt_out() {
         // SAFETY: constructs unshown NSWindow instances without touching shared state.
+        let _turn = appkit_turn();
         assert_eq!(unsafe { bark_fullscreen_check() }, 0);
     }
 
@@ -591,6 +659,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn a_press_over_the_floating_sidebar_goes_past_the_pages_to_it() {
         // SAFETY: the check builds its own views and puts back the shared cover and page test it changes.
+        let _turn = appkit_turn();
         assert_eq!(unsafe { bark_floating_check() }, 0);
     }
 
@@ -613,6 +682,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn rune_hears_the_pointer_while_a_page_or_a_surface_has_the_keyboard() {
         // SAFETY: the check builds its own views and touches no window or shared state.
+        let _turn = appkit_turn();
         assert_eq!(unsafe { bark_pointer_check() }, 0);
     }
 
@@ -730,6 +800,7 @@ mod tests {
                 Line::Lost(report) => format!("lost {report}"),
                 #[cfg(all(feature = "chromium", target_os = "macos"))]
                 Line::Chromium(_) => "chromium".into(),
+                Line::Texture(_) => "texture".into(),
                 Line::Command(_) => "command".into(),
                 Line::Skip => "skip".into(),
             };

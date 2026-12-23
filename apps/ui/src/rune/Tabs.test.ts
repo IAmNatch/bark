@@ -184,7 +184,7 @@ it("gives the theme the roles its Favorites and the agent's orb are painted in",
 	}
 	const compute = compileStyles(environment)
 	const orb = compute(part("agent-orb", "span")).attrs
-	expect(orb).toMatchObject({ width: "16", height: "16", radius: "8", breathe: "0.72 2.4" })
+	expect(orb).toMatchObject({ width: "16", height: "16", radius: "8", breathe: "0.72 2.4", orb: "1" })
 	expect(orb.shadows).toContain("orb-core")
 })
 

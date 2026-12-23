@@ -10,10 +10,20 @@ use std::cell::RefCell;
 #[derive(Default)]
 pub(crate) struct Tree {
     pub(crate) surface: i32,
+    /// Windows' caption buttons, on an overlay over the main window's (`captions.rs`).
+    #[cfg(target_os = "windows")]
+    pub(crate) captions: Option<crate::captions::Captions>,
+    /// The press on its title strip moved the window, so its release is no click.
+    #[cfg(target_os = "windows")]
+    pub(crate) window_moved: bool,
     // Opted in by AppKit only on a host able to put a material behind this frame.
     pub(crate) glass_enabled: bool,
     #[cfg(target_os = "macos")]
     pub(crate) glass: RefCell<Vec<crate::surface::Glass>>,
+    /// AppKit, or the web page, plays the agents' orbs on this document (`orb.rs`).
+    pub(crate) plays_orbs: bool,
+    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+    pub(crate) orbs: RefCell<Vec<crate::orb::Orb>>,
     pub(crate) intro: Option<intro::Scene>,
     pub(crate) probe: Option<(String, bool)>,
     pub(crate) nodes: HashMap<Id, Item>,
@@ -79,6 +89,8 @@ pub(crate) struct Tree {
     // Whether the sidebar is hidden, and whether a row it was to bring into view came while it was:
     // shown again, it brings that one in, and moves for nothing else.
     pub(crate) sidebar_hidden: bool,
+    // Whether this frame starts a profile's slide, which moves the strip of panes alone.
+    pub(crate) sliding: bool,
     pub(crate) missed: bool,
     // When the person last scrolled the list with the wheel or trackpad, on the window's clock
     // (`Tx::clock`): a row opened as they do, or just after, waits for them to stop.
@@ -120,6 +132,12 @@ pub(crate) struct Tree {
     pub(crate) bobs: Vec<Id>,
     // `bob` parts playing their once, and when it is over.
     pub(crate) bobbing: HashMap<Id, f64>,
+    // `metal` rings that turn, and when each began: `None` until the next frame starts it. One that
+    // has turned its rounds leaves, and is drawn at rest (`metal.rs`).
+    pub(crate) rings: HashMap<Id, Option<f64>>,
+    // The theme's texture flows (`texture.rs`), and since when: `None` within until the next frame
+    // starts it. At rest it is `None`.
+    pub(crate) flow: Option<Option<f64>>,
     // Where the keyboard is, and the row or hidden part drawn open for it.
     pub(crate) keyed: pseudo::Keyed,
     // What a part draws over the whole window while it is open: a select's menu.
@@ -172,6 +190,7 @@ impl Tree {
             self.echoes.remove(&id);
             self.lengths.remove(&id);
             self.anchors.remove(&id);
+            self.rings.remove(&id);
             // A dropped row is no longer the open one: if it comes back, it is a new one to show.
             if self.follow == Some(id) {
                 self.follow = None;
@@ -215,6 +234,15 @@ impl Tree {
                         .any(|(k, v)| k != "grain" && self.palette.get(k) != Some(v))
                 {
                     self.ink_version = self.revision;
+                }
+                // Another theme comes on flowing. One that flows already, under a drag on the colour
+                // pad, flows on to its rest.
+                let looks = ["texture", "fill", "middle", "end"];
+                if item.attrs.contains_key("texture")
+                    && self.flow.is_none()
+                    && looks.iter().any(|key| self.palette.get(*key) != item.attrs.get(*key))
+                {
+                    self.flow = Some(None);
                 }
                 self.palette.clone_from(&item.attrs);
                 self.palette_colors.clear();
@@ -308,6 +336,15 @@ impl Tree {
                     );
                 }
                 images::forget(&mut item);
+            }
+            if !item.attrs.contains_key("metal") {
+                self.rings.remove(&item.id);
+            } else if self
+                .nodes
+                .get(&item.id)
+                .is_none_or(|was| !was.attrs.contains_key("metal"))
+            {
+                self.rings.insert(item.id, None);
             }
             if item.attrs.get("tabindex").is_some_and(|order| order == "0")
                 && self

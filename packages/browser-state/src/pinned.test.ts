@@ -137,6 +137,18 @@ describe("saving", () => {
 		expect(outline(read)).toEqual(["a"])
 	})
 
+	it("reads a folder saved twice once, where it first was, with what either held", () => {
+		const folder = (name: string) => ({ kind: "Folder" as const, id: "one", name, collapsed: false })
+		const tab = (id: string) => ({
+			kind: "Tab" as const,
+			tab: t(id),
+			zone: "Pinned" as const,
+			folder: "one",
+		})
+		const read = treeOfSaved([folder("First"), tab("a"), folder("Second"), tab("b")])
+		expect(outline(read)).toEqual([{ First: ["a", "b"] }])
+	})
+
 	it("leaves Favorites out of the tree", () => {
 		const read = treeOfSaved([{ kind: "Tab", tab: t("a"), zone: "Favorite", folder: undefined }])
 		expect(read).toEqual([])

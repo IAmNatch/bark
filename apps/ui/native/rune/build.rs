@@ -73,7 +73,7 @@ fn main() {
     let host = "../../../shell/native/macos";
     println!("cargo:rerun-if-changed={host}");
     for file in [
-        "Window", "Intro", "GlassPill", "Toast", "LinkPreview", "Surface", "Frames", "Reader", "Pointer",
+        "Window", "Intro", "GlassPill", "Toast", "LinkPreview", "Surface", "Frames", "Orb", "Reader", "Pointer",
     ] {
         println!("cargo:rerun-if-changed={file}.swift");
     }

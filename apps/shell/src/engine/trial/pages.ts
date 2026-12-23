@@ -1,6 +1,6 @@
 import { inflateSync } from "node:zlib"
-import { type Duration, Effect, Option, Schedule } from "effect"
-import { Engine, type Page } from "@bark/engine"
+import { Clock, type Duration, Effect, Option, Schedule } from "effect"
+import { Engine, forEachEvent, type Page } from "@bark/engine"
 import {
 	type AddressBarPlace,
 	CONTENT_INSET,
@@ -564,7 +564,49 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 	// WebKit makes its active match the page's selection; Chromium marks it without selecting it.
 	if (heading === "WebKit" && (yield* page.run("getSelection().toString().toLowerCase()")) !== "engine")
 		return yield* Effect.die("Find did not select its match in the page")
+	// Matches far below the fold: stepping to each must bring it into view, as WebKit does itself and
+	// Chromium, which finds a match without scrolling to it, is told to.
+	const far = 4
+	yield* page.run(
+		`(()=>{const d=document.createElement("div");d.id="bark-find-far";d.style.cssText="position:absolute;top:2000px;left:0";` +
+			`for(let i=0;i<${far};i++){const p=document.createElement("p");p.className="bark-find-far";p.textContent="zebrafind "+i;p.style.cssText="margin:0;height:3000px";d.append(p)}` +
+			`document.body.append(d);scrollTo(0,0);return true})()`,
+	)
+	const inView = `[...document.querySelectorAll(".bark-find-far")].findIndex((p)=>{const top=p.getBoundingClientRect().top;return top>=0&&top<innerHeight-20})`
+	const farFind = ShellCommand.cases.FindInPage.make({ text: "zebrafind", forward: true })
+	// Zoomed too: Chromium says where a match is in pixels its zoom enlarged.
+	const unzoomed = page.zoom()
+	for (const zoom of [unzoomed, unzoomed * 2]) {
+		page.setZoom(zoom)
+		yield* page.run("scrollTo(0,0),true")
+		const seen: Array<number> = []
+		for (let step = 0; step <= far; step++) {
+			browser.run(farFind)
+			const last = seen.at(-1)
+			const index = yield* page.run(inView).pipe(
+				Effect.repeat({
+					schedule: Schedule.spaced(100),
+					until: (now) => typeof now === "number" && now >= 0 && now !== last,
+				}),
+				Effect.timeout("5 seconds"),
+				Effect.orElseSucceed(() => -1),
+			)
+			if (typeof index !== "number" || index < 0)
+				return yield* Effect.die(
+					`Find at zoom ${zoom} did not scroll to match ${step + 1} of ${far}; it showed ` +
+						JSON.stringify(seen),
+				)
+			seen.push(index)
+		}
+		if (new Set(seen).size !== far)
+			return yield* Effect.die(
+				`Find at zoom ${zoom} did not scroll through its matches: ` + JSON.stringify(seen),
+			)
+		console.log("Find scrolled to each of", far, "matches below the fold at zoom", zoom, seen.join(", "))
+	}
+	page.setZoom(unzoomed)
 	browser.run(ShellCommand.cases.FindInPage.make({ text: "", forward: true }))
+	yield* page.run(`document.getElementById("bark-find-far")?.remove();scrollTo(0,0);true`)
 	// What clearing undoes differs by engine. WebKit's match was the page's selection, checked above: it
 	// is collapsed again. Chromium marks its match without selecting it, and no script can see the mark:
 	// what is checked is that Chromium ended its search, so the same words searched again start a new one
@@ -1087,6 +1129,59 @@ export const checkRendererGone = Effect.fn("Trial.checkRendererGone")(function* 
 	)
 	console.log("A tab whose renderer went said so, and Reload brought its page back")
 })
+
+/**
+ * Stop Loading (⌘.) on a page whose next one is late (`CHECK_SLOW`): the load ends at once, the page it was
+ * on stays with nothing said over it, and the late one never comes. WebKit said nothing of a load stopped
+ * before it had started, and the tab loaded for good.
+ */
+export const checkStopLoading = Effect.fn("Trial.checkStopLoading")(function* (site: string) {
+	const browser = yield* Browser
+	const home = browser.activeTabId()
+	const until = (what: string, ready: () => boolean) =>
+		Effect.sync(ready).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(20), until: Boolean }),
+			Effect.timeout("10 seconds"),
+			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+		)
+	const url = new URL("/", site).href
+	const id = browser.openTab(url, true, "Today")
+	yield* until("the tab to stop", () => browser.contentsOf(id) !== undefined)
+	const page = browser.contentsOf(id)
+	if (page === undefined) return yield* Effect.die("The tab to stop has no page")
+	const tab = () => browser.state().tabs.find((each) => each.id === id)
+	yield* until("the tab to stop to load", () => page.url() === url && tab()?.loading === false)
+	let started = 0
+	yield* forEachEvent(
+		page.events,
+		(event) => Effect.sync(() => void (event._tag === "StartedLoading" && started++)),
+		"The page to stop's event",
+	).pipe(Effect.forkScoped({ startImmediately: true }))
+	// Stopped as it is asked for, before the engine has said a word of it, and once it is on its way.
+	for (const when of ["AsAsked", "Started"] as const) {
+		const before = started
+		page.load(new URL(CHECK_SLOW.path, site).href)
+		yield* until(`the late page to load (${when})`, () =>
+			when === "AsAsked" ? tab()?.loading === true : started > before,
+		)
+		const asked = yield* Clock.currentTimeMillis
+		browser.runUserAction("StopLoading", "Menu")
+		yield* until(`the load to stop (${when})`, () => tab()?.loading === false)
+		const took = (yield* Clock.currentTimeMillis) - asked
+		if (took >= CHECK_SLOW.delay)
+			return yield* Effect.die(`The load ran on for ${took}ms after Stop (${when})`)
+		if (page.url() !== url || tab()?.problem !== null)
+			return yield* Effect.die(`Stopped, the tab is at ${page.url()} with ${tab()?.problem?._tag}`)
+	}
+	if ((yield* page.run("document.querySelector('h1')?.textContent")) === CHECK_SLOW.heading)
+		return yield* Effect.die("The late page came though its load was stopped")
+	browser.run(ShellCommand.cases.CloseTab.make({ id }))
+	yield* until(
+		"the stopped tab to be gone",
+		() => browser.contentsOf(id) === undefined && browser.activeTabId() === home,
+	)
+	console.log("Stop Loading ended a late page's load and left the page before it")
+}, Effect.scoped)
 
 /** How many new tabs `checkEarlyPopup` opens a window from before their first page comes. */
 const EARLY_POPUP_TRIES = 12

@@ -229,6 +229,8 @@ plist "Add :CFBundleShortVersionString string $VERSION"
 # Version 1 installers start the shell directly on a match. Give them a nonmatching
 # version so even the update from those builds opens Bark.app through Launch Services.
 plist "Add :BarkUpdatePreflight integer 2"
+# This Bark can be opened before the one it replaces has quit: it waits for the profile (`ProfileLock`).
+plist "Add :BarkUpdateOverlap integer 1"
 plist "Add :CFBundleVersion string $VERSION"
 plist "Add :CFBundleIconFile string Bark"
 plist "Add :CFBundleIconName string Bark"
@@ -323,14 +325,8 @@ if [[ -f $PROFILE ]]; then
 	if [[ $IDENTITY == *"($TEAM)"* ]]; then
 		cp $PROFILE $C/embedded.provisionprofile
 		EMBEDDED_PROFILE=1
-		eplist() { /usr/libexec/PlistBuddy -c "$1" $ENTITLEMENTS >/dev/null }
-		eplist "Add :com.apple.application-identifier string $TEAM.dev.bark.browser"
-		eplist "Add :com.apple.developer.team-identifier string $TEAM"
-		eplist "Add :keychain-access-groups array"
-		eplist "Add :keychain-access-groups:0 string $TEAM.dev.bark.browser.webauthn"
-		if [[ $(plutil -extract 'Entitlements.com\.apple\.developer\.web-browser\.public-key-credential' raw -o - $WORK/profile.plist 2>/dev/null || true) == true ]]; then
-			eplist "Add :com.apple.developer.web-browser.public-key-credential bool true"
-		fi
+		CLAIMED=$(scripts/profile-entitlements.sh $WORK/profile.plist $ENTITLEMENTS)
+		step $CLAIMED
 		plutil -lint -s $ENTITLEMENTS
 	else
 		step "Signing identity ($IDENTITY) does not match $PROFILE's team ($TEAM): packing without passkey entitlements"

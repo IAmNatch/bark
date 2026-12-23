@@ -2,6 +2,7 @@ import { type BrowserState, ProfileId, ShellCommand, TabId } from "@bark/protoco
 import { Renderer } from "@effect/ui"
 import { attachWidget, type Launch, type WidgetNode } from "./Widgets.ts"
 import type { SplitPointer } from "./SplitDrag.ts"
+import { type Strip, stripTo } from "../space-switch.ts"
 import { panelStyle, type Surface } from "./Panels.ts"
 import { isImportPart } from "./Imports.ts"
 import { Html, HtmlSubscription } from "@effect/ui/html"
@@ -15,6 +16,7 @@ import { grainOpacity } from "../theme.ts"
 import {
 	backdropPaint,
 	compileStyles,
+	drawsAlike,
 	INHERITED,
 	styleEnvironment,
 	sidebarGeometry,
@@ -289,8 +291,34 @@ export const runeHost = (
 	let splitPointer: SplitPointer = null
 	let track: Node | undefined
 	let slide: { origin: number; position: number; settle: boolean } | undefined
+	/** The panes of a slide a switch started, rather than the fingers: `slide` is then unset. */
+	let strip: Strip<ProfileId> | undefined
+	let shownProfile: ProfileId | undefined
+	let onSwitch = () => {}
+	// A profile put on screen other than by a swipe that already landed on it (its icon, a shortcut, a menu, a
+	// wheel, an agent) slides in, in the same patch that shows it.
+	const slideTo = ({ profiles, activeProfileId: to }: BrowserState) => {
+		const from = shownProfile
+		shownProfile = to
+		if (!track || from === undefined || from === to) return
+		const [was, index] = [from, to].map((id) => profiles.findIndex((each) => each.id === id))
+		if (was === undefined || index === undefined || was < 0 || index < 0) return
+		if (slide?.settle && slide.position === index) return
+		const at = slide ? was : 0
+		strip = stripTo(
+			strip ?? { places: new Map([[from, at]]), position: at },
+			from,
+			to,
+			index > was ? 1 : -1,
+		)
+		slide = undefined
+		dirty.add(track)
+		onSwitch()
+	}
 	const widgets = new Map<Node, ReturnType<typeof attachWidget>>()
 	const dirty = new Set<Node>()
+	/** The dirty parts that only their parent's style made so. */
+	const restyled = new Set<Node>()
 	const detached = new Set<Node>()
 	const geometry = new Set<Node>()
 	const tabLists = new Set<Node>()
@@ -461,6 +489,7 @@ export const runeHost = (
 			}
 			environment = next
 		}
+		if (fresh && state) slideTo(state)
 		const drop: number[] = []
 		const forget = (node: Node) => {
 			dirty.delete(node)
@@ -475,6 +504,7 @@ export const runeHost = (
 			if (node === track) {
 				track = undefined
 				slide = undefined
+				strip = undefined
 			}
 			widgets.get(node)?.close()
 			widgets.delete(node)
@@ -492,10 +522,14 @@ export const runeHost = (
 		const update = (node: Node) => {
 			if (!dirty.has(node)) return
 			if (node.parent && dirty.has(node.parent)) update(node.parent)
+			const onlyRestyled = restyled.delete(node)
 			if (!dirty.delete(node) || parked(node)) return
 			if (
 				surface &&
-				(node.has(NativeClass.obPart) || node.has(NativeClass.obDots) || node.has("ob-tick"))
+				(node.has(NativeClass.obPart) ||
+					node.has(NativeClass.obDots) ||
+					node.has("ob-tick") ||
+					node.has("ob-part-swatch"))
 			)
 				node.children.forEach((c) => dirty.add(c))
 			// What is in a card is drawn by whether the card is ticked, which no class says.
@@ -506,16 +540,33 @@ export const runeHost = (
 				const all = (each: Node): void =>
 					each.children.forEach((child) => {
 						dirty.add(child)
+						restyled.delete(child)
 						all(child)
 					})
 				all(node)
 			}
 			const style = compute(node, node.parent?.style, environment.light)
 			if (style !== node.style) {
+				const before = node.style
 				node.style = style
 				if (style.light !== undefined) schemeDependent.add(node)
 				else schemeDependent.delete(node)
-				node.children.forEach((child) => dirty.add(child))
+				for (const child of node.children)
+					if (!dirty.has(child)) {
+						dirty.add(child)
+						if (!surface) restyled.add(child)
+					}
+				// A profile coming on screen restyles all its rows, for the open one among them. What
+				// the change above leaves drawn as it was is not worked out again. A favicon pulses by
+				// a class of the row it is in.
+				if (
+					onlyRestyled &&
+					before &&
+					node.item &&
+					!node.has(NativeClass.favicon) &&
+					drawsAlike(before, style)
+				)
+					return
 			}
 			live.set(node.id, node)
 			const item = project(node, width, geometry, findId)
@@ -538,7 +589,20 @@ export const runeHost = (
 			}
 			if (node.has(NativeClass.profileTrack)) {
 				track = node
-				if (slide && width) {
+				if (strip && width) {
+					const { places, position } = strip
+					const panes = (state?.profiles ?? []).flatMap(({ id }, index) => {
+						const place = places.get(id)
+						const pane = node.children[index]
+						return place === undefined || !pane ? [] : [`${pane.id}:${place}`]
+					})
+					Object.assign(item.attrs, {
+						span: String(width),
+						panes: panes.join(" "),
+						position: String(position),
+						settle: "1",
+					})
+				} else if (slide && width) {
 					Object.assign(item.attrs, {
 						span: String(width),
 						origin: String(slide.origin),
@@ -1026,8 +1090,13 @@ export const runeHost = (
 		slide(next?: typeof slide) {
 			if (!track) return
 			slide = next
+			strip = undefined
 			dirty.add(track)
 			commit()
+		},
+		/** Hears each slide a switch starts, to let its panes go (`slide()`) once it is over. */
+		onSwitch(listener: () => void) {
+			onSwitch = listener
 		},
 		dispose: () => {
 			for (const session of widgets.values()) session?.close()

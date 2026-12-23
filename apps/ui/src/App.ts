@@ -966,7 +966,11 @@ const Sidebar = (h: H, model: AppModel) => {
 	const dragsTab = model.dragging?._tag === "Tab"
 	const addressInSidebar = browser?.addressBar === "Sidebar"
 	const narrow = addressInSidebar && browser !== null && browser.sidebarWidth < SIDEBAR_NARROW_BELOW
-	const unified = browser?.addressBar === "Unified"
+	// Its top row holds the window's buttons and navigation. The unified bar carries both; with the bar on the
+	// page and Windows drawing the buttons, there is nothing to put in it.
+	const topRow =
+		browser?.addressBar !== "Unified" &&
+		!(browser?.addressBar === "TopBar" && browser.windowButtons === "Caption")
 	const floating = browser?.sidebarFloating === true
 	const edgeDrops = dragsTab
 		? (["Previous", "Next"] as const).flatMap((edge) =>
@@ -992,7 +996,7 @@ const Sidebar = (h: H, model: AppModel) => {
 		.on("enterFloating", () => AppMessage.EnteredFloatingSidebar())
 		.on("leaveFloating", ({ x, y }) => AppMessage.LeftFloatingSidebar({ x, y }))
 		.children(
-			!unified &&
+			topRow &&
 				h
 					.extension(SidebarTitlebar, {
 						narrow,

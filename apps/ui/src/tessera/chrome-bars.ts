@@ -224,6 +224,12 @@ export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								"class",
 								v.open === true ? "address-actions open" : "address-actions",
 							)
+						else if (v.kind === "menus") kit.attr(node, "class", "app-menus")
+						else if (v.kind === "start") kit.attr(node, "class", "unified-start")
+						else if (v.kind === "center") kit.attr(node, "class", "unified-center")
+						else if (v.kind === "end") kit.attr(node, "class", "unified-end")
+						else if (v.kind === "addressLeading") kit.attr(node, "class", "unified-leading")
+						else if (v.kind === "addressTrailing") kit.attr(node, "class", "unified-trailing")
 						else kit.attr(node, "class", undefined)
 					},
 				}
@@ -398,7 +404,7 @@ export const chromeBarExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 						lastKey = key
 						if (content !== undefined) kit.remove(content)
 						if (menu === null) {
-							kit.attr(node, "class", "icon-button")
+							kit.attr(node, "class", "icon-button all-menus")
 							kit.attr(node, "aria-label", "Menu")
 							kit.attr(node, "title", "Menu")
 							content = kit.el("span", { class: "icon icon-more", "aria-hidden": "true" })

@@ -5,6 +5,7 @@ import { RuneHandoff } from "./Handoff.ts"
 import { webAddress } from "../web-address.ts"
 import { capsuleMaterial } from "@bark/ui/rune/BarkDesign"
 import { runeDocument } from "@bark/ui/rune/Document"
+import { nativeTexture } from "./Desktop.ts"
 import { pictureResources } from "@bark/ui/rune/Pictures"
 import {
 	type ActionId,
@@ -443,6 +444,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 						}),
 						// Headless, as a smoke run, nobody is there to answer the host's own questions.
 						...platform.desktop(native, () => attached, smoke || headless),
+						texture: nativeTexture(native.ask),
 						...(!smoke &&
 							platform.capabilities.holdsQuit && {
 								quits: { asked: () => !unasked, answered: answerQuit },
@@ -547,7 +549,9 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			}),
 		)
 		yield* Effect.addFinalizer(() => Effect.sync(chrome.quit))
-		return yield* mainLoop.pipe(
+		// After an update's restart the old Bark may still have the profile: the window opens meanwhile.
+		return yield* profile.ready.pipe(
+			Effect.flatMap((ours) => (ours ? mainLoop : Effect.void)),
 			Effect.map((): Outcome => ({ _tag: "Quit" })),
 			Effect.raceFirst(
 				exit.pipe(
@@ -615,8 +619,7 @@ export const runRune = (layer: Layer.Layer<RunePlatform | RuneEngines>, checks?:
 					Effect.provide(
 						Layer.mergeAll(
 							RuneSupervisor.layer,
-							ProfileLock.layer(smoke),
-							RuneHandoff.layer,
+							ProfileLock.layer(smoke).pipe(Layer.provideMerge(RuneHandoff.layer)),
 							checks ?? Layer.empty,
 						).pipe(Layer.provideMerge(CrashReports.layer(smoke))),
 					),

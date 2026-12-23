@@ -726,10 +726,14 @@ public func command(_ json: UnsafePointer<CChar>) {
   }
   switch op {
   case "show":
-    // As every other window of Bark's is shown (`windowCommand`): in front of the other apps too.
+    // As every other window of Bark's is shown (`windowCommand`): in front of the other apps too, but for
+    // one an update opened, which has not taken over yet (`Handoff`).
+    if Handoff.staysBehind { return window.orderFront(nil) }
     window.makeKeyAndOrderFront(nil)
     activateApp()
-  case "focusWindow": window.makeKeyAndOrderFront(nil)
+  case "focusWindow":
+    if Handoff.staysBehind { return window.orderFront(nil) }
+    window.makeKeyAndOrderFront(nil)
   case "hide": window.orderOut(nil)
   case "translucent":
     if let shell = content.superview { Vibrancy.show(cmd["value"] as? Bool == true, in: shell) }

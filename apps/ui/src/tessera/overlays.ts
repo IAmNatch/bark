@@ -15,7 +15,11 @@ interface Drawing<N> {
 	readonly set: (args: unknown) => void
 }
 
-type Fire = (event: string, payload?: unknown, onMessage?: (options: View.EventOptions) => void) => boolean
+export type Fire = (
+	event: string,
+	payload?: unknown,
+	onMessage?: (options: View.EventOptions) => void,
+) => boolean
 
 export interface Drawn {
 	readonly create: <N>(kit: Kit<N>, fire: Fire) => Drawing<N>

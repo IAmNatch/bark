@@ -60,11 +60,29 @@ h2 {
 	position: relative;
 	height: 100%;
 	isolation: isolate;
-	border-radius: 12px;
+	border-radius: inherit;
+	corner-shape: inherit;
 	overflow: hidden;
 }
 ::slotted(canvas) {
 	height: 100% !important;
+}
+/* The agents' orbs, over Rune's canvas and under the page. */
+.orbs {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+}
+.orb,
+.orb > div {
+	position: absolute;
+	overflow: hidden;
+}
+.orb > div > div {
+	width: 1500%;
+	height: 1200%;
+	background-size: 100% 100%;
 }
 /* The page occupies the native engine's slot. */
 .page {
@@ -76,6 +94,7 @@ h2 {
 	--accent: #805734;
 	color-scheme: light;
 	border-radius: 10px;
+	corner-shape: squircle;
 	box-shadow:
 		0 1px 3px #0001,
 		0 3px 14px #0001;
@@ -138,6 +157,7 @@ h2 {
 	pointer-events: none;
 	background: var(--card);
 	border-radius: 8px;
+	corner-shape: squircle;
 	box-shadow: 0 2px 8px #0002;
 }
 .notice:empty {
@@ -164,6 +184,7 @@ h2 {
 	display: flex;
 	align-items: center;
 	border-radius: 12px;
+	corner-shape: squircle;
 	color: var(--ink-text);
 	background: linear-gradient(var(--sheet), var(--sheet-end));
 	box-shadow:
@@ -247,7 +268,8 @@ h2 {
 		opacity: 1;
 	}
 }
-.page.palette {
+.palette > .page,
+.palette > .orbs {
 	filter: brightness(0.78);
 }
 .document ::highlight(bark-match) {

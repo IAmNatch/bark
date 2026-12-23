@@ -1,10 +1,10 @@
 /**
- * Bark, photographed. Every picture of the browser on the page is the browser itself: `scripts/shots`
- * starts this workspace's Bark on made-up sites, has an agent open three tabs in it, and takes the
- * window's picture with macOS's own `screencapture`, in each theme the page offers and in light and dark.
- * The pictures are in `public/shots`, at two image pixels a point.
+ * Bark, photographed. The pictures of the window and of the sidebar are frames of the demo on the page, the
+ * browser's own UI: `scripts/shots.ts` takes them in each theme the page offers, in light and dark. The
+ * question an agent's request asks is macOS's own alert. The pictures are in `public/shots`, at two image
+ * pixels a point.
  *
- * `shots.json` holds the size of each picture that is a piece of the window, as `scripts/shots` cut it.
+ * `shots.json` holds the size of each picture that is a piece of the window.
  */
 import type { Html } from "@effect/ui/html"
 import { Schema } from "effect"
@@ -39,6 +39,7 @@ const Picture = <M>(
 	name: string,
 	size: { readonly width: number; readonly height: number },
 	alt: string,
+	loading: "eager" | "lazy" = "lazy",
 ) =>
 	h.picture.children(
 		h.source.attrs({ media: "(prefers-color-scheme: dark)", srcset: shotUrl(name, "dark") }),
@@ -47,6 +48,7 @@ const Picture = <M>(
 			width: String(size.width),
 			height: String(size.height),
 			alt,
+			loading,
 		}),
 	)
 
@@ -56,6 +58,7 @@ export const WindowShot = <M>(h: Html.H<M>, theme: ThemeName) =>
 		`window-${theme}`,
 		WINDOW,
 		"Bark's window. The sidebar holds Favorites, pinned tabs with a folder, and today's tabs: a group of three an agent is working in, each marked, then the notes that are on screen. At the sidebar's foot a bar reads Agent connected, 3 tabs, with a Stop button.",
+		"eager",
 	).class("win")
 
 /** The agent's group in the sidebar, over the tab that is on screen. */

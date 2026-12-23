@@ -255,22 +255,17 @@ export type SavedEntry =
  * goes at the top.
  */
 export const treeOfSaved = (entries: ReadonlyArray<SavedEntry>): PinnedTree => {
-	let tree: PinnedTree = []
-	const known = new Set<string>()
+	const tree: Array<PinnedNode> = []
+	/** What each folder read so far holds, which the entries after it are added to. */
+	const held = new Map<string, Array<PinnedNode>>()
 	for (const entry of entries) {
-		const parent =
-			entry.folder !== undefined && known.has(entry.folder) ? FolderId.make(entry.folder) : null
-		const siblings = childrenOf(tree, parent)?.length ?? 0
+		const siblings = (entry.folder === undefined ? undefined : held.get(entry.folder)) ?? tree
 		if (entry.kind === "Folder") {
-			if (known.has(entry.id)) continue
-			known.add(entry.id)
-			tree = insertNode(
-				tree,
-				parent,
-				siblings,
-				folderNode(FolderId.make(entry.id), entry.name, [], entry.collapsed),
-			)
-		} else if (entry.zone === "Pinned") tree = insertNode(tree, parent, siblings, tabNode(entry.tab))
+			if (held.has(entry.id)) continue
+			const children: Array<PinnedNode> = []
+			held.set(entry.id, children)
+			siblings.push(folderNode(FolderId.make(entry.id), entry.name, children, entry.collapsed))
+		} else if (entry.zone === "Pinned") siblings.push(tabNode(entry.tab))
 	}
 	return tree
 }

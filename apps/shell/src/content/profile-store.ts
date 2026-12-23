@@ -35,6 +35,16 @@ interface ProfileDatabase {
 /** How long a tombstone is kept: long enough for every engine's copy to have gone. */
 const TOMBSTONE_DAYS = 30
 
+/** Whether a jar is as it was last seen, which nearly every sync finds. */
+const samePrints = (before: ReadonlyMap<string, string>, now: ReadonlyMap<string, string>) => {
+	if (before.size !== now.size) return false
+	for (const [key, print] of now) if (before.get(key) !== print) return false
+	return true
+}
+
+/** Past this many fingerprints the ones kept start over, so values long replaced are let go. */
+const PRINTS_KEPT = 16_384
+
 /** Separate encryption and fingerprint keys derived from the OS-protected profile key. */
 const keysOf = (key: Uint8Array) => ({
 	sites: Buffer.from(hkdfSync("sha256", key, Buffer.alloc(0), "bark site storage", 32)),
@@ -96,14 +106,29 @@ export const openStore = (file: string | undefined, key: Uint8Array, now: number
 			)
 			.digest("base64url")
 			.slice(0, 22)
-	const fingerprint: Fingerprint = (cookie) =>
-		"v2:" +
-		createHmac("sha256", keys.print)
-			.update(
-				`${cookie.value}\0${cookie.expirationDate === undefined ? "" : Math.floor(cookie.expirationDate)}\0${cookie.sameSite}\0${cookie.secure ? 1 : 0}\0${cookie.httpOnly ? 1 : 0}`,
-			)
-			.digest("base64url")
-			.slice(0, 22)
+	/**
+	 * The fingerprints worked out, by what each is of: a sync asks for every cookie's in every jar, and nearly
+	 * all are as they were. In memory alone, as the cookies are.
+	 */
+	const prints = new Map<string, string>()
+	/** And by cookie, for a jar that gives the same ones at each read (`replicaReader`). */
+	const printOf = new WeakMap<Parameters<Fingerprint>[0], string>()
+	const fingerprint: Fingerprint = (cookie) => {
+		const kept = printOf.get(cookie)
+		if (kept !== undefined) return kept
+		const print = printOfText(cookie)
+		printOf.set(cookie, print)
+		return print
+	}
+	const printOfText: Fingerprint = (cookie) => {
+		const text = `${cookie.value}\0${cookie.expirationDate === undefined ? "" : Math.floor(cookie.expirationDate)}\0${cookie.sameSite}\0${cookie.secure ? 1 : 0}\0${cookie.httpOnly ? 1 : 0}`
+		const known = prints.get(text)
+		if (known !== undefined) return known
+		const print = "v2:" + createHmac("sha256", keys.print).update(text).digest("base64url").slice(0, 22)
+		if (prints.size >= PRINTS_KEPT) prints.clear()
+		prints.set(text, print)
+		return print
+	}
 	const matchesSeen = (cookie: Parameters<Fingerprint>[0], seenPrint: string) =>
 		seenPrint.startsWith("v2:")
 			? fingerprint(cookie) === seenPrint
@@ -260,7 +285,9 @@ export const openStore = (file: string | undefined, key: Uint8Array, now: number
 						for (const [engine, now] of Object.entries(seenNow)) {
 							if (now === undefined) continue
 							// Only what changed is written: most of a jar is as it was.
-							const before = seen.get(engine) ?? new Map<string, string>()
+							const known = seen.get(engine)
+							if (known !== undefined && samePrints(known, now)) continue
+							const before = known ?? new Map<string, string>()
 							const beforeRevs = seenRevisions.get(engine) ?? new Map<string, number>()
 							const revs = new Map<string, number>()
 							for (const rowKey of before.keys())
@@ -286,7 +313,7 @@ export const openStore = (file: string | undefined, key: Uint8Array, now: number
 					for (const [key, record] of writes) records.set(key, record)
 					for (const [key, rev] of nextRecordRevisions) recordRevisions.set(key, rev)
 					for (const [engine, now] of Object.entries(seenNow))
-						if (now) seen.set(engine, new Map(now))
+						if (now && nextSeenRevisions.has(engine)) seen.set(engine, new Map(now))
 					for (const [engine, revs] of nextSeenRevisions) seenRevisions.set(engine, revs)
 					if (seededNow) seeded = true
 				}).pipe(Effect.catchDefect((cause) => Effect.fail(new SessionFailed({ cause })))),

@@ -250,12 +250,16 @@ it("takes ⌃⇧1–4 and ⌃⇧− from the page only while a split is on scree
 			yield* publish
 			expect(taken()).not.toContain("⌃⇧1")
 			expect(taken()).not.toContain("⌃⇧-")
+			// Nor does it take the keys given to what only a split can do.
+			browser.run({ _tag: "SetShortcut", id: "FlipSplit", keys: "⌃⌥F" })
+			yield* publish
+			expect(taken()).not.toContain("⌃⌥F")
 			// Bark's other shortcuts stay Bark's.
 			expect(taken()).toContain("⌘T")
 
 			browser.run({ _tag: "SplitWithTab", id: right, side: "Right" })
 			yield* publish
-			expect(taken()).toEqual(expect.arrayContaining(["⌃⇧1", "⌃⇧2", "⌃⇧3", "⌃⇧4", "⌃⇧-", "⌘T"]))
+			expect(taken()).toEqual(expect.arrayContaining(["⌃⇧1", "⌃⇧2", "⌃⇧3", "⌃⇧4", "⌃⇧-", "⌃⌥F", "⌘T"]))
 
 			browser.runUserAction("SeparateSplit", "Ui")
 			yield* publish

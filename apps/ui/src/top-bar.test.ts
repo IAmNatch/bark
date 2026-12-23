@@ -69,6 +69,10 @@ describe("addressAnchor", () => {
 			8 + 4 + 126 + 32,
 		)
 		expect(addressAnchor({ ...layout, windowButtons: "Hidden" })).toEqual(addressAnchor(layout))
+		// Nor for Windows' own, which are at its other end.
+		expect(addressAnchor({ ...layout, sidebarVisible: false, windowButtons: "Caption" })).toEqual(
+			addressAnchor({ ...layout, sidebarVisible: false, windowButtons: "Hidden" }),
+		)
 	})
 
 	it("hangs from the sidebar's address there, and sits detached with the sidebar hidden", () => {

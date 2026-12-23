@@ -69,6 +69,10 @@ describe("asksSuggestionsFor", () => {
 		["http://localhost:3000/admin", false],
 		["localhost:3000", false],
 		["192.168.1.1/login", false],
+		// An IP address on its way to being whole.
+		["192.168", false],
+		["192.168.1.", false],
+		["10.0.0", false],
 		["example.com/private", false],
 		["javascript:alert(1)", false],
 		["data:text/html,<b>hi</b>", false],
@@ -128,6 +132,7 @@ describe("asksSuggestionsFor", () => {
 		["meeting at 10:30", true],
 		["supercalifragilisticexpialidocious", true],
 		["iphone 15 pro", true],
+		["python 3.14 release", true],
 	])("%s is sent: %s", (text, sent) => {
 		expect(asksSuggestionsFor(text, google, [mail])).toBe(sent)
 	})

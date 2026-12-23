@@ -15,12 +15,13 @@ import {
 	ShellCommand,
 	type TabId,
 	type TabZone,
+	type Theme,
 	type ToastKind,
 	WidevineFailure,
 } from "@bark/protocol"
 import { Context, Effect, Layer, Option, Predicate, Schedule, Schema, Stream } from "effect"
 import { ContentBlocking } from "./blocking/content-blocking.ts"
-import { live } from "./browser-model.ts"
+import { live, type Profile } from "./browser-model.ts"
 import { AgentControl } from "./browser/AgentControl.ts"
 import { ApplicationCommands } from "./browser/ApplicationCommands.ts"
 import { BrowserHistory } from "./browser/BrowserHistory.ts"
@@ -39,6 +40,7 @@ import { TabMaintenance } from "./browser/TabMaintenance.ts"
 import { TabStore } from "./browser/TabStore.ts"
 import { WindowChrome } from "./browser/WindowChrome.ts"
 import { WorkspaceProjection } from "./browser/WorkspaceProjection.ts"
+import { profileNamed } from "./control/profiles.ts"
 import { ElectronSignIns } from "./electron-sign-ins.ts"
 import { IncomingLinks } from "./links.ts"
 import { LIVE_FOLDER_REFRESH } from "./live-folders.ts"
@@ -50,6 +52,7 @@ import { Storage } from "./storage.ts"
 import { Telemetry } from "./telemetry.ts"
 import { Updater } from "./updater.ts"
 import { type ActionSource, commandUsage, launchUsage, processGoneUsage } from "./usage.ts"
+import { putTheme } from "./themes.ts"
 
 export const StartUrl = Context.Reference<string>("bark/StartUrl", {
 	defaultValue: () => "https://www.google.com",
@@ -506,7 +509,7 @@ const recordLaunch = Effect.fn("Browser.recordLaunch")(function* () {
 const makeAgentAccess = Effect.fn("Browser.makeAgentAccess")(function* () {
 	const agentControl = yield* AgentControl
 	const { publish } = yield* BrowserRuntime
-	const { current, publicProfile } = yield* ProfileRegistry
+	const { profiles, current, publicProfile } = yield* ProfileRegistry
 	const tabStore = yield* TabStore
 	const { tabs, groups, layout, contentsOf } = tabStore
 	const telemetry = yield* Telemetry
@@ -532,12 +535,18 @@ const makeAgentAccess = Effect.fn("Browser.makeAgentAccess")(function* () {
 		onDownload: downloadBucket.admitWith,
 		runAgentAction: (id: ActionId) => runUserAction(id, "Ui", false),
 		agentState,
+		agentProfile: (named: string) => profileNamed(profiles, named),
 		privateOnScreen: () => current().private,
 		isPrivateTab: (id: TabId) => tabs.get(id)?.profile.private === true,
 		hasAgentGroup: (id: GroupId) => {
 			const group = groups.all().find((each) => each.id === id)
 			return group !== undefined && !group.tabs.some((tab) => tabs.get(tab)?.profile.private === true)
 		},
+		/** Whether a tab of `profile` can join the group: it is empty, or its tabs are that profile's. */
+		groupTakes: (id: GroupId, profile: (typeof profiles)[number]) =>
+			(groups.all().find((each) => each.id === id)?.tabs ?? []).every(
+				(tab) => tabs.get(tab)?.profile === profile,
+			),
 		sessionOf: (id: TabId | undefined) => {
 			const owner = (id === undefined ? undefined : tabs.get(id)?.profile) ?? current()
 			return (owner.private ? publicProfile() : owner).session
@@ -576,6 +585,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const { window, toasts } = yield* WindowChrome
 		const profileRegistry = yield* ProfileRegistry
 		const { profiles, current, publicProfile, themeStore } = profileRegistry
+		const { newThemeId } = yield* BrowserPrefs
 		const { groups, tabPersistence, tabs, openTab, select, selectTabAt, selectProfileAt, close, move } =
 			yield* TabStore
 		const { extensionPopups } = yield* SecondaryWindows
@@ -615,8 +625,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			onPopup: extensionPopups.onPopup,
 			session: () => current().session,
 			hasTabs: () => tabs.size > 0,
-			openTab: (url: string, activate: boolean, zone: TabZone) =>
-				openTab(current(), url, activate, zone).id,
+			openTab: (url: string, activate: boolean, zone: TabZone, owner: Profile = current()) =>
+				openTab(owner, url, activate, zone).id,
 			select,
 			selectTabAt,
 			selectProfileAt,
@@ -630,6 +640,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			saveBoost: (boost: Boost) => boostPages.saveBoost(boost, current()),
 			boostForHost: (host: string) => boostPages.boostForHost(host, current()),
 			deleteBoost: (id: BoostId) => boostPages.deleteBoost(id, current()),
+			themes: () => themeStore.current(),
+			newThemeId,
+			saveTheme: (theme: Theme, wear: boolean) =>
+				wear
+					? themeStore.change(putTheme(themeStore.current(), theme, true))
+					: themeStore.add([theme]),
 			clearSiteData,
 			setExtensionPinned,
 			installExtension: (id: string) => publicProfile().session.extensions.install(id),

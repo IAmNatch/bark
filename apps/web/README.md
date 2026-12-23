@@ -9,8 +9,8 @@ bun run dev
 ```
 
 Open [localhost:5198](http://localhost:5198) in a browser with WebGPU. The site loads the demo when
-the window scrolls into view. The prerendered picture stays in place until Rune presents its first
-frame. WebGPU requires a secure context, so use HTTPS when testing on another device.
+the window nears the screen. The prerendered picture stays in place until Rune presents its first
+frame. It is a frame of the demo too: run `bun run build && bun run shots` after changing how the demo looks. WebGPU requires a secure context, so use HTTPS when testing on another device.
 
 Both `bun run dev` and `bun run build` build Bark's Rust renderer for WebAssembly. The first build
 installs the matching `wasm-bindgen` CLI under Cargo's target directory if it is missing from your PATH.
@@ -21,6 +21,10 @@ the same Effect UI components, compiles the same styles, and routes Rune events 
 [web.rs](../ui/native/rune/src/web.rs) replaces the desktop process transport with WebAssembly calls.
 The [demo shell](src/demo/shell.ts) keeps state in memory and supplies local documents and a simulated
 agent. It has no access to the visitor's Bark profile or desktop commands.
+
+The orb of an agent at work is not Rune's: as on the Mac, a shader draws its film once and a layer over
+the canvas plays it. [orb.ts](src/demo/orb.ts) is the web's copy of
+[Orb.swift](../ui/native/rune/Orb.swift), so change their shaders together.
 
 ### Explore the demo
 

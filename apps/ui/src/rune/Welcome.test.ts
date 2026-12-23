@@ -241,6 +241,130 @@ it("recolours setup in place without replaying the entrance when picking a theme
 	}
 })
 
+/** Rune plays a step's entrance whenever its part is a new one, so what changes on a step keeps its part. */
+const setup = async (initial: Parameters<typeof documentFixture>[1]) => {
+	const fixture = documentFixture("view=overlay", initial)
+	const { doc, patches } = fixture
+	const items = () => projected(patches)
+	const find = (name: string) =>
+		[...items().values()].find((item) => item.attrs.class?.split(" ").includes(name))!
+	await waitFor(() => expect(doc.introPhase()).toBe("Covering"))
+	doc.input({ kind: "keydown", value: "Escape", id: 0 })
+	await waitFor(() => expect(doc.find("Get Started")).toBeDefined())
+	const click = (name: string) => doc.input({ kind: "click", id: doc.find(name)! })
+	return { ...fixture, items, find, click }
+}
+
+it("turns the usage switch in place without replaying the welcome's entrance", async () => {
+	const { doc, items, find, click } = await setup(onboarding)
+	try {
+		const step = find("ob-step").id
+		const row = doc.find("Share anonymous usage")!
+		const drawn = () => ({ row: items().get(row)?.attrs.checked, tick: find("ob-tick").attrs.checked })
+		const first = drawn().row
+		const other = first === "1" ? "0" : "1"
+		for (const checked of [other, first]) {
+			click("Share anonymous usage")
+			await waitFor(() => expect(drawn()).toEqual({ row: checked, tick: checked }))
+			expect(find("ob-step").id).toBe(step)
+			expect(doc.find("Share anonymous usage")).toBe(row)
+		}
+		// Nor does the step come in again as it goes.
+		click("Get Started")
+		await waitFor(() => expect(find("ob").attrs.class).toContain("leaving"))
+		expect(find("ob-step").id).toBe(step)
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("ticks rows and picks profiles in place without replaying the step's entrance", async () => {
+	const profile = { name: "Work", bookmarksProblem: null, history: true }
+	const { doc, items, find, click } = await setup({
+		...onboarding,
+		chromiumImport: {
+			_tag: "Ready",
+			profiles: [
+				{ ...profile, id: "chrome", browser: "Chrome", bookmarks: 3 },
+				{ ...profile, id: "edge", browser: "Edge", bookmarks: 5 },
+				{ ...profile, id: "brave", browser: "Brave", bookmarks: 0 },
+			],
+		},
+	})
+	const row = (name: string) => {
+		const id = doc.find(name)!
+		const at = (part_: string) => part(items(), id, part_)?.attrs
+		return {
+			checked: items().get(id)?.attrs.checked,
+			tick: at("ob-tick")?.checked,
+			letter: at("ob-tile-letter")?.color,
+		}
+	}
+	try {
+		click("Get Started")
+		await waitFor(() => expect(doc.find("History")).toBeDefined())
+		const step = find("ob-step").id
+		const history = doc.find("History")!
+		const action = find("primary").id
+		const label = () => items().get(action)?.attrs.label
+		const everything = label()
+
+		click("History")
+		await waitFor(() => expect(row("History")).toMatchObject({ checked: "0", tick: "0" }))
+		expect(doc.find("History")).toBe(history)
+		expect(label()).not.toBe(everything)
+		// With nothing left to bring, the main button is off, and on again with the next tick.
+		click("Bookmarks")
+		await waitFor(() => expect(items().get(action)?.attrs.disabled).toBe("1"))
+		click("Bookmarks")
+		click("History")
+		await waitFor(() => expect(label()).toBe(everything))
+		expect(items().get(action)?.attrs.disabled).toBeUndefined()
+
+		// The profile left behind drains, its letter too, as the picked one fills.
+		const [chrome, edge] = [row("Chrome"), row("Edge")]
+		expect(chrome.letter).not.toBe(edge.letter)
+		const picked = doc.find("Edge")
+		click("Edge")
+		await waitFor(() => expect(row("Edge")).toEqual(chrome))
+		expect(doc.find("Edge")).toBe(picked)
+		expect(row("Chrome")).toEqual(edge)
+		expect(find("ob-step").id).toBe(step)
+
+		// One with no bookmarks has a row fewer, and the step is still the one that came in.
+		click("Brave")
+		await waitFor(() => expect(doc.find("Bookmarks")).toBeUndefined())
+		expect(row("Brave")).toEqual(chrome)
+		expect(find("ob-step").id).toBe(step)
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("moves the import's bar along without replaying the step's entrance", async () => {
+	const importing = (step: "Tabs" | "Cookies", finished: number) => ({
+		...onboarding,
+		arcImport: { _tag: "Importing" as const, step, finished, total: 10 },
+	})
+	const { doc, items, find, click, state } = await setup(importing("Tabs", 1))
+	try {
+		click("Get Started")
+		await waitFor(() => expect(find("ob-bar-fill")).toBeDefined())
+		const step = find("ob-step").id
+		const bar = find("ob-bar-fill").id
+		state(importing("Tabs", 5))
+		await waitFor(() => expect(items().get(bar)?.attrs.fraction).toBe("0.5"))
+		expect(find("ob-step").id).toBe(step)
+		// The Keychain's note comes in under the bar, which carries on from where it was.
+		state(importing("Cookies", 7))
+		await waitFor(() => expect(find("ob-note")).toBeDefined())
+		expect(items().get(bar)?.attrs.fraction).toBe("0.7")
+		expect(find("ob-step").id).toBe(step)
+	} finally {
+		doc.dispose()
+	}
+})
+
 it("hides the preview on narrow screens while preserving the privacy note and theme name", async () => {
 	const { doc, patches } = documentFixture("view=overlay", {
 		...onboarding,

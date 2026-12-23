@@ -12,7 +12,7 @@ const rulesOf = (json: string) => JSON.parse(json) as ReadonlyArray<Rule>
 describe("WebKit content-blocker lists", () => {
 	it("blocks third-party loads of a domain and its subdomains, and no other host", () => {
 		const [list] = webKitLists(parseFilterList("ads.tracker.test"))
-		const [rule] = rulesOf(list?.json ?? "[]")
+		const [rule] = rulesOf(list?.json() ?? "[]")
 		expect(rule?.action.type).toBe("block")
 		expect(rule?.trigger["load-type"]).toEqual(["third-party"])
 		const filter = new RegExp(rule?.trigger["url-filter"] ?? "")
@@ -28,14 +28,14 @@ describe("WebKit content-blocker lists", () => {
 		const lists = webKitLists(parseFilterList(`${blocked}\n@@||ok.t1.test^\n@@||ok.t2.test^`), 6)
 		expect(lists.map(({ rules }) => rules)).toEqual([6, 6, 4])
 		for (const list of lists) {
-			const rules = rulesOf(list.json)
+			const rules = rulesOf(list.json())
 			expect(rules.slice(-2).map(({ action }) => action.type)).toEqual([
 				"ignore-previous-rules",
 				"ignore-previous-rules",
 			])
 		}
 		const blocks = lists
-			.flatMap(({ json }) => rulesOf(json))
+			.flatMap(({ json }) => rulesOf(json()))
 			.filter(({ action }) => action.type === "block")
 		expect(blocks).toHaveLength(10)
 	})

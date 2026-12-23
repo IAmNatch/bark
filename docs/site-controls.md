@@ -85,8 +85,6 @@ its toolbar, while its window is open: its requests are refused when it navigate
 and **Open in Bark** takes any it still waits on to the tab it becomes, which asks them there. A page that
 is neither a tab nor a Little Arc's (a popup window) or has no origin (`file:`) is refused what is still
 Ask.
-Electron can only answer a site's permission _check_ yes or no, so until it is allowed a permission at Ask
-reads as not granted (`Notification.permission` is `"denied"`), and a site has to request it to be asked.
 
 A site that follows a link for another app (`zoommtg:`, `vscode:`, `mailto:`) asks the same way, and the
 card names the app the system would open it in (or the kind of link, when it names none). Allow and Block
@@ -127,12 +125,12 @@ certificate visited anyway is trusted for its host until Bark quits, which shows
 certificate gets the one chosen, or none.
 
 A page that could not load (offline, a name that does not resolve, a refused connection) or whose renderer
-crashed is blank in Electron; Bark takes it off the screen and draws why in its place, in a split's pane
-too, with Try Again or Reload. A page on screen that stops responding asks, as Chrome does, whether to
-wait for it or reload it (which ends its stuck renderer first), and the question goes by itself if the page
-answers again. Closing a tab lets its page ask "Leave this site?" first (a page that does not
-answer within a second closes anyway), and leaving or reloading a page asks the same. Right-clicking a
-misspelled word offers Chromium's guesses and Learn Spelling.
+crashed is taken off the screen, and Bark draws why in its place, in a split's pane too, with Try Again or
+Reload. A page on screen that stops responding asks, as Chrome does, whether to wait for it or reload it
+(which ends its stuck renderer first), and the question goes by itself if the page answers again. Closing a
+tab lets its page ask "Leave this site?" first (a page that does not answer within a second closes anyway),
+and leaving or reloading a page asks the same. Right-clicking a misspelled word offers Chromium's guesses and
+Learn Spelling.
 
 Both overlays animate in and out. Closing one gives the page the keyboard at once, and the overlay's view
 stays over the page while the UI plays the exit (about 150ms); the UI then sends `FinishedOverlayExit` and
@@ -148,7 +146,7 @@ while it is open puts the keyboard back in its field. The field keeps its text, 
 for it again. The bar closes when another tab is shown or the page navigates away. Hovering the
 downloads button does not peek while the bar is open, since the peek would take the bar's place.
 
-It is Chromium's own find (`webContents.findInPage`, with the counts from `found-in-page`), drawn in the
-overlay view (`FindBar.ts`). Unlike the other overlays it is not modal: while it is open the shell shrinks
+It is the engine's own find (`apps/shell/src/browser/find.ts`), with the bar drawn in the overlay view
+(`FindBar.ts`). Unlike the other overlays it is not modal: while it is open the shell shrinks
 the overlay's view to the bar and its shadow (`findBounds` in `apps/shell/src/layout.ts`), so the page
 keeps taking clicks and scrolls around it. The view covers the window again once the bar's exit is over.

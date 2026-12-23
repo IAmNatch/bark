@@ -35,6 +35,7 @@ import {
 import { makeFloatingSidebar } from "../floating-sidebar.ts"
 import { peekBounds, squarePage } from "../layout.ts"
 import { exitPageFullScreen } from "../media.ts"
+import { tabAfterClosing } from "../pinned-page.ts"
 import { recentTabs, TAB_SWITCHER_SHOW_MS } from "../recent-tabs.ts"
 import { makeTabPersistence } from "../tab-persistence.ts"
 import { makeTimer } from "../timers.ts"
@@ -318,8 +319,9 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			return page
 		}
 
+		/** The tabs that could be shown next, without those that are closing. */
 		const candidatesOf = (owner: Profile) =>
-			owner.order.flatMap(({ id, zone }) => {
+			shownOrder(owner).flatMap(({ id, zone }) => {
 				const open = tabs.get(id)
 				return open === undefined
 					? []
@@ -503,6 +505,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 					cornerToast: toasts.inCorner(),
 					left: sidebar.left(),
 					addressBar: prefs().addressBar,
+					caption: desktop.drawsCaption && !window.isFullScreen(),
 					square: squarePage(window.isFullScreen(), prefs().sidebarVisible),
 				}
 			},
@@ -826,7 +829,13 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 						}
 					: undefined
 			if (closed) sidebarUndo.closed(owner, closed, id, batch)
-			owner.dispatch({ _tag: "Close", id, keep: false, closed })
+			owner.dispatch({
+				_tag: "Close",
+				id,
+				keep: false,
+				next: wasActive ? tabAfterClosing(candidatesOf(owner), id) : undefined,
+				closed,
+			})
 			tabs.delete(id)
 			sessionTabs.delete(id)
 			groups.forget(id)

@@ -15,13 +15,16 @@ mod intro;
 mod layout;
 mod metal;
 mod motion;
+mod orb;
 mod paint;
 mod pseudo;
 mod rate;
 mod reveal;
 mod rows;
 mod select;
+mod shader;
 mod shell;
+mod texture;
 mod tree;
 mod widget;
 mod wire;
@@ -61,8 +64,9 @@ pub struct Browser {
 
 #[wasm_bindgen]
 impl Browser {
+    /// `orbs`: the page plays the agents' orbs, from the `orb` lines (`orb.rs`).
     #[wasm_bindgen(constructor)]
-    pub fn new(canvas: &str, height: f32, output: js_sys::Function) -> Result<Browser, JsValue> {
+    pub fn new(canvas: &str, height: f32, orbs: bool, output: js_sys::Function) -> Result<Browser, JsValue> {
         rune::text::set_pretty_wrap(true);
         let mut spec = AppSpec::new("Bark", (1120., height), Tree::default, layout::view);
         spec.families = layout::FAMILIES;
@@ -80,6 +84,7 @@ impl Browser {
         let handle = app.handle();
         OUTPUT.set(Some(output));
         app.try_run()?;
+        handle.update(move |tree, _| tree.plays_orbs = orbs);
         Ok(Self {
             handle,
             gradients: Gradients::default(),

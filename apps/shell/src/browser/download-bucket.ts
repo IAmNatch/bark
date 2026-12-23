@@ -5,7 +5,7 @@
  */
 import type { HostWindow, Page, Session } from "@bark/engine"
 import type { MenuItem } from "@bark/engine/desktop"
-import { Overlay, type ProfileId, type Rect } from "@bark/protocol"
+import { Overlay, type ProfileId, type Rect, type ToastKind } from "@bark/protocol"
 import { Effect, Option } from "effect"
 import { makeDownloads } from "../downloads.ts"
 import type { CommandHandlers } from "./commands.ts"
@@ -23,6 +23,7 @@ export interface DownloadBucketOptions {
 	readonly driven: (contents: Page) => boolean
 	/** The session a retry downloads in: the one with the partition, or the profile on screen's. */
 	readonly sessionOf: (profile: ProfileId | undefined) => Session | undefined
+	readonly showToast: (kind: ToastKind) => void
 	readonly publish: () => void
 }
 
@@ -35,6 +36,7 @@ export const makeDownloadBucket = Effect.fn("Browser.makeDownloadBucket")(functi
 	popupMenu,
 	driven,
 	sessionOf,
+	showToast,
 	publish,
 }: DownloadBucketOptions) {
 	/**
@@ -49,6 +51,7 @@ export const makeDownloadBucket = Effect.fn("Browser.makeDownloadBucket")(functi
 		// Opening or showing a file takes the user to another app; the bucket has done its job.
 		beforeMenuAction: closeOverlay,
 		popupMenu: (items, x, y) => popupMenu("Download", items, x, y),
+		onMissing: () => showToast("DownloadMissing"),
 		// A download the session started has no page.
 		admission: (contents) =>
 			admit === null || contents === undefined || !driven(contents)
@@ -81,6 +84,7 @@ export const makeDownloadBucket = Effect.fn("Browser.makeDownloadBucket")(functi
 		| "DragDownload"
 		| "ShowDownloadMenu"
 		| "OpenDownloadsFolder"
+		| "ClearDownloads"
 	> = {
 		OpenDownloads: ({ anchor, expanded }) => open(anchor, expanded),
 		OpenDownload: ({ id }) => {
@@ -96,6 +100,7 @@ export const makeDownloadBucket = Effect.fn("Browser.makeDownloadBucket")(functi
 			closeOverlay()
 			downloads.openFolder()
 		},
+		ClearDownloads: () => downloads.forgetSince(0),
 	}
 
 	return {

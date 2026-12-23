@@ -10,6 +10,7 @@ import {
 	LiveFolder,
 	ModView,
 	PinnedFolder,
+	PinnedPage,
 	Profile,
 	Split,
 	Tab,
@@ -21,10 +22,60 @@ import type { Page } from "@bark/engine"
 import { Equal, Schema, Struct } from "effect"
 
 const fields = Struct.keys(Struct.omit(BrowserState.fields, ["tabs", ...KEYED_FIELDS]))
-const sameTab = Schema.toEquivalence(Tab)
+const wholeTab = Schema.toEquivalence(Tab)
+const wholeProfile = Schema.toEquivalence(Profile)
+const profileKeys = Struct.keys(Struct.omit(Profile.fields, ["tabs"]))
+
+const samePin = (a: PinnedPage | null, b: PinnedPage | null) =>
+	a === b || (a !== null && b !== null && a.url === b.url && a.title === b.title && a.favicon === b.favicon)
+
+/**
+ * Whether two tabs hold the very same values. Every publication builds every tab again, nearly all as they
+ * were, so each field is read by name, many times faster than through the schema. A field missing here would
+ * go unsent: the test changes each of the schema's in turn.
+ */
+const holdsSame = (a: Tab, b: Tab) =>
+	a.id === b.id &&
+	a.url === b.url &&
+	a.title === b.title &&
+	a.zone === b.zone &&
+	a.folder === b.folder &&
+	a.favicon === b.favicon &&
+	a.tint === b.tint &&
+	a.color === b.color &&
+	a.loading === b.loading &&
+	a.canGoBack === b.canGoBack &&
+	a.canGoForward === b.canGoForward &&
+	a.audible === b.audible &&
+	a.muted === b.muted &&
+	a.problem === b.problem &&
+	a.waking === b.waking &&
+	a.asleep === b.asleep &&
+	a.snapshot === b.snapshot &&
+	a.certificateError === b.certificateError &&
+	a.name === b.name &&
+	a.away === b.away &&
+	a.lastShown === b.lastShown &&
+	a.favoriteKey === b.favoriteKey &&
+	a.sharedFrom === b.sharedFrom &&
+	samePin(a.pin, b.pin)
+
+/** The schema has the last word on tabs that hold other values, or the same ones in other objects. */
+const sameTab = (a: Tab, b: Tab): boolean => a === b || holdsSame(a, b) || wholeTab(a, b)
+
+const sameProfile = (a: Profile, b: Profile): boolean =>
+	a === b ||
+	(profileKeys.every((key) => a[key] === b[key]) &&
+		a.tabs.length === b.tabs.length &&
+		a.tabs.every((tab, index) => {
+			const other = b.tabs[index]
+			return other !== undefined && sameTab(tab, other)
+		})) ||
+	wholeProfile(a, b)
+
 /** Each keyed list's rows compared alike, as `Equal` compares a field. */
 const sameRow = {
-	profiles: Schema.toEquivalence(Profile),
+	profiles: sameProfile,
 	mods: Schema.toEquivalence(ModView),
 	extensions: Schema.toEquivalence(Extension),
 	themes: Schema.toEquivalence(Theme),
