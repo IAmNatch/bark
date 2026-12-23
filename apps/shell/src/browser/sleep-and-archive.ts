@@ -305,6 +305,7 @@ export const makeSleepAndArchive = Effect.fn("Browser.makeSleepAndArchive")(func
 		const shown = new Set(profiles.flatMap(shownIdsOf))
 		for (const owner of profiles) {
 			const { after } = archiveStore.of(owner.id)
+			if (after === "Never") continue
 			const idle = owner.order.flatMap(({ id, zone }) => {
 				const open = tabs.get(id)
 				if (open === undefined) return []
@@ -321,8 +322,15 @@ export const makeSleepAndArchive = Effect.fn("Browser.makeSleepAndArchive")(func
 			for (const id of idle) {
 				const open = tabs.get(id)
 				if (open === undefined) continue
-				// Still a Today tab of this profile once its page answered: it may have been pinned meanwhile.
-				const stillIdle = () => owner.order.some((place) => place.id === id && place.zone === "Today")
+				// Still an archivable Today tab of this profile once its page answered: it may have been
+				// pinned or the profile's auto-archive setting changed meanwhile.
+				const stillIdle = () =>
+					owner.order.some((place) => place.id === id && place.zone === "Today") &&
+					archivable(
+						{ zone: "Today", current: false, busy: false, lastShown: open.lastShown },
+						archiveStore.of(owner.id).after,
+						now(),
+					)
 				if (live(open) === undefined) archive(owner, [id], "Archived", false)
 				else
 					askToLetGo(

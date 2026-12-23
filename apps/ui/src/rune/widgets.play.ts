@@ -1,4 +1,5 @@
 /** Run a real Tessera mod through the isolated JSCore helper and Rune hit testing. */
+import { helperProcess } from "./HelperProcess.ts"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { join } from "node:path"
@@ -39,7 +40,7 @@ const run = Effect.gen(function* () {
 	const input = yield* mountShell((p) => {
 		replay.update(p)
 		Queue.offerUnsafe(patches, p)
-	}, dir)
+	}, helperProcess(dir))
 	const until = (f: () => boolean) =>
 		Effect.gen(function* () {
 			while (!f()) {

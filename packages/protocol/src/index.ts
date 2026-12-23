@@ -13,8 +13,11 @@ export * from "./commands.ts"
 export { BlockingSubscription, ContentBlocking, SiteBlocking } from "./content-blocking.ts"
 
 export {
+	cleanUrl,
 	DEFAULT_SEARCH_ENGINE,
 	isSearchTemplate,
+	linksIn,
+	MAX_PASTED_LINKS,
 	resolveInput,
 	SEARCH_ENGINES,
 	SearchEngine,
@@ -119,7 +122,7 @@ export {
 } from "./chromium.ts"
 export { Channel } from "./channels.ts"
 export { MenuEntry, MenuId, OpenMenu } from "./menu.ts"
-export { Toast, ToastKind, ScreenshotResult } from "./toast.ts"
+export { Toast, ToastKind, ScreenshotResult, TOAST_MS } from "./toast.ts"
 export {
 	actionOnKeys,
 	boundShortcuts,
@@ -255,6 +258,7 @@ export {
 	linkDropTarget,
 	paneBoxes,
 	proposeSplitDrop,
+	tabDropScene,
 	SIDEBAR_DROP_BAND,
 	sizesWithPane,
 	SPLIT_LINKS_OFF,
@@ -303,6 +307,7 @@ export {
 	clampWindowOpacity,
 	DEFAULT_THEME,
 	DEFAULT_THEME_ID,
+	mapLook,
 	MAX_THEME_COLORS,
 	MIN_WINDOW_OPACITY,
 	pickableThemes,
@@ -310,13 +315,31 @@ export {
 	PRIVATE_THEME,
 	PRIVATE_THEME_ID,
 	Scheme,
+	textureOf,
 	Theme,
 	ThemeColor,
 	ThemeId,
 	ThemeLook,
 	ThemeOrigin,
+	ThemeTexture,
+	versionsOf,
 	WindowTranslucency,
+	withShader,
+	withTexture,
 } from "./theme.ts"
+export {
+	MAX_SHADER_LENGTH,
+	MAX_SHADER_SLIDERS,
+	SHADER_GUIDE,
+	SHADER_HELPERS,
+	SHADER_STARTERS,
+	ShaderProblem,
+	shaderProblemText,
+	type ShaderSlider,
+	shaderSliders,
+	ThemeShader,
+	withShaderSlider,
+} from "./shader.ts"
 export {
 	DEFAULT_PROFILE_ID,
 	nextProfileIcon,
@@ -352,6 +375,7 @@ export {
 	SignInPrompt,
 	Site,
 	SiteDarkMode,
+	nextSiteDarkMode,
 	SITE_PERMISSIONS,
 	SitePermission,
 	SitePermissions,
@@ -365,6 +389,7 @@ export {
 	CONTENT_INSET,
 	TOP_BAR_HEIGHT,
 	UNIFIED_BAR_HEIGHT,
+	CAPTION_WIDTH,
 	AddressBarPlace,
 	nextAddressBar,
 	normalizeAddressBar,

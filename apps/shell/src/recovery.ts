@@ -34,11 +34,36 @@ const decodeList = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array
  * A file that is a JSON list, read entry by entry with `decodeEntry`: an entry this build cannot read (one
  * a later Bark wrote, say) costs that entry, not the list. A missing or unreadable file is no entries.
  */
-export const listOf = <A>(decodeEntry: (entry: unknown) => Option.Option<A>) => ({
-	read: (text: string | undefined): Array<A> =>
-		Option.getOrElse(decodeList(text), () => []).flatMap((each) => Option.toArray(decodeEntry(each))),
-	readable: entryWise(decodeList, (each) => Option.isSome(decodeEntry(each))),
-})
+export const listOf = <A>(decodeEntry: (entry: unknown) => Option.Option<A>) => {
+	/** The text last checked, with the entries it held: a load checks a file and then reads the same text. */
+	let checked: { readonly text: string; readonly entries: ReadonlyArray<A> } | undefined
+	const entriesOf = (list: ReadonlyArray<unknown>) => {
+		const entries: Array<A> = []
+		for (const each of list) {
+			const entry = decodeEntry(each)
+			if (Option.isSome(entry)) entries.push(entry.value)
+		}
+		return entries
+	}
+	return {
+		read: (text: string | undefined): Array<A> => {
+			const kept = checked
+			checked = undefined
+			return kept !== undefined && kept.text === text
+				? [...kept.entries]
+				: entriesOf(Option.getOrElse(decodeList(text), () => []))
+		},
+		readable: (text: string): Readable =>
+			Option.match(decodeList(text), {
+				onNone: (): Readable => "Unreadable",
+				onSome: (list) => {
+					const entries = entriesOf(list)
+					checked = { text, entries }
+					return entries.length === list.length ? "Whole" : "Partial"
+				},
+			}),
+	}
+}
 
 /** The version of `file` before its last write, which a write keeps. */
 export const backupOf = (file: string) => `${file}.bak`

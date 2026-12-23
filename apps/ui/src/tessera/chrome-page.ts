@@ -152,24 +152,40 @@ export const chromePageExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 				const buildContent = (
 					slot: PaneSlot,
 					content: Schema.Schema.Type<typeof PaneContent>,
+					isSplit: boolean,
 				): typeof node | undefined => {
 					if (content._tag === "Problem") {
 						const prob = kit.el("div", { class: "page-problem", role: "alert" })
+						const message = kit.el("div", { class: "page-problem-message" })
+						kit.append(prob, message)
+						const art = kit.el("div", {
+							class: isSplit ? "page-problem-art compact" : "page-problem-art",
+							"aria-hidden": "true",
+						})
+						for (const layer of ["sky", "hills", "cable"]) {
+							kit.append(art, kit.el("span", { class: `icon icon-unplugged-${layer}` }))
+						}
+						kit.append(art, kit.el("span", { class: "mark" }))
+						kit.append(message, art)
 						const h2 = kit.el("h2", { class: "page-problem-title" })
 						kit.append(h2, kit.text(content.title))
 						const detail = kit.el("p", { class: "page-problem-detail" })
 						kit.append(detail, kit.text(content.detail))
-						kit.append(prob, h2)
-						kit.append(prob, detail)
+						kit.append(message, h2)
+						kit.append(message, detail)
+						const btn = kit.el("button", {
+							type: "button",
+							class: "page-problem-button reload-button",
+						})
+						kit.append(btn, kit.el("span", { class: "icon icon-reload", "aria-hidden": "true" }))
+						kit.append(btn, kit.text(content.action))
+						kit.on(btn, { click: (_p, on) => fire("reloadTab", { id: slot.id }, on) })
+						kit.append(message, btn)
 						if (content.code !== null) {
 							const code = kit.el("p", { class: "page-problem-code" })
 							kit.append(code, kit.text(content.code))
-							kit.append(prob, code)
+							kit.append(message, code)
 						}
-						const btn = kit.el("button", { type: "button", class: "page-problem-button" })
-						kit.append(btn, kit.text(content.action))
-						kit.on(btn, { click: (_p, on) => fire("reloadTab", { id: slot.id }, on) })
-						kit.append(prob, btn)
 						return prob
 					}
 					if (content._tag === "Waking") {
@@ -255,7 +271,7 @@ export const chromePageExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 									kit.remove(slot.contentEl)
 									slot.contentEl = undefined
 								}
-								const next = buildContent(slot, pane.content)
+								const next = buildContent(slot, pane.content, v.isSplit)
 								if (next !== undefined) {
 									slot.contentEl = next
 									kit.append(slot.el, next)

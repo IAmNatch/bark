@@ -51,36 +51,70 @@ export const installLinks = () => (post: Post) => {
 		return ""
 	}
 	const editable = (target: EventTarget) => target instanceof HTMLElement && target.isContentEditable
-	let said = ""
 	let url = ""
 	let keys: Keys = { shift: false, alt: false, meta: false, ctrl: false }
-	const say = () => {
-		const next = `${url}\n${keys.shift}${keys.alt}${keys.meta}${keys.ctrl}`
-		if (next === said) return
-		said = next
-		post("link", { _tag: "Hover", url, keys, top })
+	let sent = ""
+	let pending: number | undefined
+	const say = (address = url) => {
+		if (pending !== undefined) {
+			window.clearTimeout(pending)
+			pending = undefined
+		}
+		if (!address && !sent) return
+		sent = address
+		post("link", { _tag: "Hover", url: address, keys, top })
 	}
-	const pointed = (event: MouseEvent) => {
-		url = addressOf(event)
-		keys = keysOf(event)
-		say()
-	}
-	window.addEventListener("mouseover", pointed, true)
-	// The keys held change between moves.
+	// A stationary pointer can cross a new link every frame as a list scrolls. Clear the old
+	// preview once and send the last link when scrolling settles. A press needs it immediately
+	// (Little Arc uses the pointed address to route ordinary clicks).
+	const SETTLE_MS = 80
+	let lastScroll = -Infinity
 	window.addEventListener(
-		"mousemove",
+		"scroll",
+		() => {
+			lastScroll = performance.now()
+		},
+		{ capture: true, passive: true },
+	)
+	// Only a change of link extends the wait. An unrelated scrolling pane must not
+	// suppress a stationary link indefinitely.
+	let showAt = 0
+	const settle = () => {
+		pending = undefined
+		const left = showAt - performance.now()
+		if (left > 0) pending = window.setTimeout(settle, left)
+		else say()
+	}
+	const updateKeys = (event: MouseEvent | KeyboardEvent) => {
+		if (
+			event.shiftKey === keys.shift &&
+			event.altKey === keys.alt &&
+			event.metaKey === keys.meta &&
+			event.ctrlKey === keys.ctrl
+		)
+			return false
+		keys = keysOf(event)
+		return true
+	}
+	window.addEventListener(
+		"mouseover",
 		(event) => {
-			if (url === "") return
-			keys = keysOf(event)
-			say()
+			const next = addressOf(event)
+			const changed = updateKeys(event)
+			if (url === next && !changed) return
+			url = next
+			const now = performance.now()
+			if (!url || changed || now - lastScroll >= SETTLE_MS) return say()
+			if (sent) say("")
+			showAt = now + SETTLE_MS
+			if (pending === undefined) pending = window.setTimeout(settle, SETTLE_MS)
 		},
 		true,
 	)
-	const pressed = (event: KeyboardEvent) => {
-		if (url === "") return
-		keys = keysOf(event)
-		say()
+	const pressed = (event: MouseEvent | KeyboardEvent) => {
+		if (url && updateKeys(event)) say()
 	}
+	window.addEventListener("mousemove", pressed, true)
 	window.addEventListener("keydown", pressed, true)
 	window.addEventListener("keyup", pressed, true)
 	// A person's key (not a modifier held for a click) or a form sent, once a document: what the tab does
@@ -95,31 +129,38 @@ export const installLinks = () => (post: Post) => {
 		"keydown",
 		(event) => {
 			// A key held down from the palette (Enter) repeats into the page it opened: not the person's.
-			if (event.isTrusted && !event.repeat && !/^(Shift|Alt|Meta|Control)$/.test(event.key)) gesture()
+			if (
+				!gestured &&
+				event.isTrusted &&
+				!event.repeat &&
+				!/^(Shift|Alt|Meta|Control)$/.test(event.key)
+			)
+				gesture()
 		},
 		true,
 	)
 	window.addEventListener("submit", gesture, true)
 	// The pointer left the frame, or the frame the window.
-	document.addEventListener(
-		"mouseout",
-		(event) => {
-			if (event.relatedTarget !== null || url === "") return
-			url = ""
-			say()
-		},
-		true,
-	)
-	window.addEventListener("blur", () => {
+	const clear = () => {
 		if (url === "") return
 		url = ""
 		say()
-	})
+	}
+	document.addEventListener(
+		"mouseout",
+		(event) => {
+			if (event.relatedTarget === null) clear()
+		},
+		true,
+	)
+	window.addEventListener("blur", clear)
+	window.addEventListener("pagehide", clear)
 	// The press a click ends: where it was, the keys held, and when.
 	let down: { readonly href: string; readonly keys: Keys; readonly at: number } | null = null
 	window.addEventListener(
 		"mousedown",
 		(event) => {
+			if (pending !== undefined && event.isTrusted) say()
 			down =
 				event.isTrusted && event.button === 0
 					? { href: addressOf(event), keys: keysOf(event), at: event.timeStamp }
@@ -157,7 +198,6 @@ export const installLinks = () => (post: Post) => {
 		post("link", { _tag: "Click", url: href, keys: held, top })
 		// Bark forgot the link with the click; the pointer is still over it.
 		if (url === "") return
-		said = ""
 		say()
 	})
 }

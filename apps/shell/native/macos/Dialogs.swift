@@ -9,7 +9,7 @@ import AppKit
 /// another app stays apart from the main window, as Arc's does. `NSApp.activate` would raise them all.
 public func activateApp() {
   // Without `.activateAllWindows`, activation brings forward only the key and main windows.
-  if !headless { NSRunningApplication.current.activate(options: .activateIgnoringOtherApps) }
+  if !headless && !Handoff.staysBehind { NSRunningApplication.current.activate(options: .activateIgnoringOtherApps) }
 }
 
 /// A site as a certificate, a sign-in or a dialog names it: the port only when it is not the scheme's own.

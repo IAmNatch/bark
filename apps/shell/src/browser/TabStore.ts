@@ -506,6 +506,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 					cornerToast: toasts.inCorner(),
 					left: sidebar.left(),
 					addressBar: prefs().addressBar,
+					caption: desktop.drawsCaption && !window.isFullScreen(),
 					square: squarePage(window.isFullScreen(), prefs().sidebarVisible),
 				}
 			},
@@ -574,6 +575,7 @@ export class TabStore extends Context.Service<TabStore>()("bark/browser/TabStore
 			isShown,
 			placeOf,
 			splitWith,
+			sidebarVisible: () => prefs().sidebarVisible,
 			pageBounds: () => {
 				const { width, height } = window.contentSize()
 				return views.geometry(width, height).page

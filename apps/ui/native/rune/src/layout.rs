@@ -9,7 +9,6 @@ use rune::{
     Cursor, Cx, El, GrowthSpec, Key, Live, Phase, Pixels, ScrollSpec, TextStyle, col, row, text,
 };
 use serde_json::json;
-use std::cell::RefCell;
 
 // The web renderer sets `system-ui` with `-webkit-font-smoothing: antialiased`. Draw the same
 // face without the smoothing dilation, keeping Inter where the system font is missing.
@@ -63,6 +62,15 @@ impl Tree {
                 panels.push(panel);
             }
         }
+        #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+        if self.plays_orbs && attr("orb").is_some() {
+            let size = number("width").unwrap_or_default();
+            let mut orbs = self.orbs.borrow_mut();
+            match orbs.iter_mut().find(|orb| orb.id == id) {
+                Some(orb) => orb.size = size,
+                None => orbs.push(super::orb::Orb::new(id, size)),
+            }
+        }
         let ink = |k: &str| attr(k).map(|name| self.glyph_ink(name));
         let color = |k: &str| attr(k).and_then(|value| self.tint(value));
         // The grain over the theme, where this part draws it.
@@ -73,19 +81,29 @@ impl Tree {
                 .get("ink-text")
                 .map_or("#222222", String::as_str)
         };
-        let track = |targets: &RefCell<Vec<(Id, crate::Rect)>>| {
-            let bounds = self
-                .anchors
+        let bounds = || {
+            self.anchors
                 .get(&id)
                 .cloned()
-                .unwrap_or_else(|| Live::new([0.; 4]));
-            targets.borrow_mut().push((id, bounds.clone()));
-            bounds
+                .unwrap_or_else(|| Live::new([0.; 4]))
         };
-        let target = (self.dragging && item.drop_value().is_some()).then(|| track(&self.targets));
+        // The first move and release can precede the drag's first layout. The page already
+        // tracks its drawn bounds for the dividers, so keep that target ready at rest too.
+        let target = if (self.dragging || class(cls::SPLIT_PANES)) && item.drop_value().is_some() {
+            let bounds = bounds();
+            let inset = number("dropInset").unwrap_or(0.);
+            self.targets.borrow_mut().push((id, bounds.clone(), inset));
+            Some(bounds)
+        } else {
+            None
+        };
         #[cfg(target_os = "linux")]
         let target = target.or_else(|| {
-            (self.surface != 0 && fields::backdrop(item)).then(|| track(&self.backdrops))
+            (self.surface != 0 && fields::backdrop(item)).then(|| {
+                let bounds = bounds();
+                self.backdrops.borrow_mut().push((id, bounds.clone()));
+                bounds
+            })
         });
         if class(cls::INTRO)
             && let Some(scene) = &self.intro
@@ -210,16 +228,31 @@ impl Tree {
         } else if attr("line").is_some() {
             self.line(item, env)
         } else if let Some(image) = &item.gradient
-            && (class(cls::OB_WINDOW) || class(cls::OB_SWATCH))
+            && class(cls::OB_WINDOW)
         {
-            col().pixels(image.at(1.))
+            col().child(
+                col()
+                    .absolute(0., 0.)
+                    .w_full()
+                    .h_full()
+                    .clip_rounded(number("radius").unwrap_or(0.))
+                    .pixels(image.at(1.))
+                    .inert(),
+            )
+        } else if let Some(look) = item.texture().filter(|_| class(cls::OB_WINDOW)) {
+            col().child(
+                col()
+                    .absolute(0., 0.)
+                    .w_full()
+                    .h_full()
+                    .clip_rounded(number("radius").unwrap_or(0.))
+                    .child(look.layer(self.flow.is_some() && !env.reduced_motion))
+                    .inert(),
+            )
         } else if attr("select").is_some() {
             self.select(id, item, env)
-        } else if class(cls::PROFILE_TRACK)
-            && !env.reduced_motion
-            && let Some(span) = number("span")
-        {
-            self.sliding_track(item, env, span)
+        } else if class(cls::PROFILE_TRACK) {
+            self.sliding_track(item, env)
         } else if attr("virtual").is_some()
             && item.children.len()
                 > number("virtualAfter").map_or(VIRTUAL_AFTER, |after| after as usize)
@@ -312,7 +345,17 @@ impl Tree {
                 film.map(|film| film.tile()),
                 film.map_or(0., |film| film.layer()),
             );
-            if !glass && let Some(image) = item.wash(env.grain_scale) {
+            if !glass && let Some(look) = item.texture().filter(|_| !class(cls::OB_SWATCH)) {
+                // Cut to the part's own corners, as its fill would be.
+                let corner = item.corner().unwrap_or(paint::Corner::of(0., None, false));
+                wrap = wrap.child(
+                    corner
+                        .clip(col().key("texture-clip").pin(Some(0.), Some(0.), Some(0.), Some(0.)))
+                        .inert()
+                        .a11y_hidden()
+                        .child(look.layer(self.flow.is_some() && !env.reduced_motion)),
+                );
+            } else if !glass && let Some(image) = item.wash(env.grain_scale) {
                 // `backdrop` under 1: the theme washed over what is behind the part, then its
                 // grain, both cut to the part's own box. The web keeps such a part apart from
                 // what is behind it (`isolation: isolate`), so its noise is overlaid on the wash
@@ -369,6 +412,28 @@ impl Tree {
         if let Some(bounds) = target.as_ref().or_else(|| self.anchors.get(&id)) {
             el = el.drawn_rect_into(bounds);
         }
+        // The web host layers its HTML page above the canvas. Let it expose
+        // these panels at their measured size, including a changing Boost editor.
+        #[cfg(target_arch = "wasm32")]
+        if let Some(kind) = if class(cls::SITE_POPOVER) {
+            Some("SiteControls")
+        } else if class(cls::BARK_MENU) {
+            Some("Menu")
+        } else if class(cls::NEW_MENU) {
+            Some("NewMenu")
+        } else if class(cls::FIND_BAR) {
+            Some("Find")
+        } else if attr("surfaceMotion") == Some("palette") {
+            Some("Palette")
+        } else {
+            None
+        } {
+            let radius = number("radius").unwrap_or_default();
+            el = el.on_layout_tx(move |_: &mut Tree, [x, y, w, h], tx| {
+                super::write_line(&format!("panel {kind} {id} {x} {y} {w} {h} {radius}"));
+                tx.live_only();
+            });
+        }
         // The open row and the list that shows it say where they are laid out (`reveal.rs`).
         if attr("follow").is_some() || attr("followBehind").is_some() {
             el = el.on_layout_tx(move |s: &mut Tree, rect, tx| {
@@ -395,6 +460,7 @@ impl Tree {
                 el = el.pixels(image.at(env.grain_scale))
             }
         } else if let Some(fill) = fill()
+            && !item.texture().is_some_and(|look| look.strength < 1. || class(cls::OB_SWATCH))
             && !(picture.is_some() && class(cls::FAVICON))
         {
             // Under grain a flat colour is drawn as the theme's picture is.
@@ -412,6 +478,9 @@ impl Tree {
             el = el.pixels(pad)
         }
         el = item.with_motion(el, env.reduced_motion);
+        if self.sliding && item.tag == "root" {
+            el = el.instant_changes();
+        }
         // A tab's row, tile or carried card: when it goes and another of the same tab comes in one
         // change, the new one flies from where it was (`matched`), keeping its contents their size
         // as it changes shape.
@@ -642,6 +711,13 @@ impl Tree {
         if attr("glyph").is_some() {
             el = el.a11y_hidden()
         }
+        #[cfg(target_os = "windows")]
+        if fields::backdrop(item) {
+            let down = handles("pointerdown");
+            el = el.children(crate::desktop::title_strip(self, move |tree| {
+                if down { tree.event(id, "pointerdown") } else { tree.activate(id) }
+            }))
+        }
         if let Some(title) = attr("title") {
             el = el.help(title)
         }
@@ -812,10 +888,10 @@ impl Tree {
                     tx.live_only();
                 })
         } else if handles("pointerenter") || handles("pointerleave") {
-            // `.edge-window`: the app, while the hidden sidebar can come out at the window's edge. It
-            // follows the pointer everywhere in the window, which the main window hears nowhere else, so
-            // each enter and leave says where the pointer was (`EdgeZones`).
-            if class(cls::EDGE_WINDOW) {
+            // The sidebar edge needs the exit point. Listbox options need the entry
+            // point so Tessera can distinguish a moving pointer from a row scrolling
+            // under it. An inline Rune canvas has no AppKit surface tracking the pointer.
+            if class(cls::EDGE_WINDOW) || attr("role") == Some("option") {
                 el = el.on_pointer_move_local(|s: &mut Tree, p, tx| {
                     s.pointer = [p.window_x, p.window_y];
                     tx.live_only();
@@ -891,7 +967,7 @@ impl Tree {
             // as a range input does: scrolling past one must not change it.
             if class(cls::TE_DIAL) {
                 el = el.on_wheel(move |s: &mut Tree, w, tx| {
-                    let now = std::time::Instant::now();
+                    let now = rune::time::Instant::now();
                     if let Some(next) = s.turn.wheel(value, w.dy, minimum, now) {
                         s.event_value(id, "input", &next.to_string());
                     }
@@ -1010,7 +1086,7 @@ impl Tree {
                     s.resizing = !matches!(d.phase, Phase::Up);
                     // When the pointer was read, for the drag's speed: a slow one snaps to 228
                     // (`sidebar-resize.ts`). Moves a frame takes together keep their own times.
-                    let read = tx.input_time().unwrap_or_else(std::time::Instant::now);
+                    let read = tx.input_time().unwrap_or_else(rune::time::Instant::now);
                     // The first reading starts the clock, so none comes before it.
                     let epoch = *EPOCH.get_or_init(|| read);
                     let at = read.saturating_duration_since(epoch).as_secs_f64() * 1000.;
@@ -1051,6 +1127,7 @@ impl Tree {
                         s.dragging = true;
                         s.carry.take_up([d.start_x, d.start_y]);
                         s.event(source, "dragstart");
+                        s.drop_at("dragover", d.window_point());
                         tx.instant()
                     } else {
                         s.drop_at("dragover", d.window_point());
@@ -1144,7 +1221,7 @@ impl Tree {
             el = el.inert().a11y_hidden();
         }
         let control = !(handles("pointerdown") && !class(cls::TE_PAD)) && fields::pressable(item);
-        let painted = item.gradient.is_some() || class(cls::TE_PAD);
+        let painted = item.gradient.is_some() || item.texture().is_some() || class(cls::TE_PAD);
         let kind = a11y::Kind {
             plain: boxed.get() && !control,
             container: control || painted,
@@ -1216,6 +1293,14 @@ pub(crate) fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
             .and_then(|s| hex(s))
         {
             cx.focus_ring(2., -2., color)
+        }
+        // Windows' caption buttons, over whichever bar is under them (`themePaint` in `Styles.ts`). A window
+        // without them (`App::titlebar`) takes neither.
+        if let Some(height) = tree.palette.get("caption-height").and_then(|v| v.parse().ok()) {
+            cx.titlebar_height(height)
+        }
+        if let Some(ink) = tree.palette_color("caption-ink") {
+            cx.caption_color(ink)
         }
         let tiles = if tree.palette.get("grain").is_some_and(|v| v != "0") {
             cx.layout_with("0", |[_, _, w, h]| {

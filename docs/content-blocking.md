@@ -93,8 +93,11 @@ launch and again on every change. When only the paused sites changed, it sends t
 - **WebKit.** The shell compiles the rules into `WKContentRuleList` JSON (`engine/webkit/content-rules.ts`). Each
   list has at most 70,000 rules, and every split list ends with all the exceptions
   (`ignore-previous-rules`). Each list is named by a hash of its rules and kept compiled in WebKit's own
-  store, so Bark compiles a list once and looks it up at each launch after. Lists no longer used are
-  removed. Exceptions with a pattern become `ignore-previous-rules` with `if-domain` or `unless-domain`.
+  store, so Bark compiles a list once and looks it up at each launch after. The bundled list is compiled
+  ahead. The downloaded ones, which take a core for many seconds after each update, wait until a WebKit
+  page is open (`pageOpened` in [`Blocking.swift`](../apps/shell/native/webkit/Blocking.swift)); that page
+  has the bundled list's rules until they are ready. Lists no longer used are removed. Exceptions with a
+  pattern become `ignore-previous-rules` with `if-domain` or `unless-domain`.
   A page whose site is paused in its tab's profile gets no lists and no scripts. WebKit does not say what
   a content blocker stopped, so a WebKit site's controls say blocking is on without a count.
 
@@ -107,7 +110,9 @@ from the start of the document (`blocking/page-script.ts`):
   `worldName` on Chromium), so the page's scripts cannot read its rules. The rules for every site are one
   stylesheet, made once per document. Each selector has its own rule so the engine can index it by class,
   ID or tag. A site’s own rules come from an index looked up by host, so a frame reads
-  only its own.
+  only its own. Procedural rules run once when the document is ready. Bark groups later text and
+  element changes into 50 ms intervals and checks again after at most three intervals, even when the
+  page keeps changing.
 
 Neither script carries the sites paused: an engine gives a paused site's pages no scripts. On WebKit Bark
 takes out only its own scripts when they change, so a browser extension's content scripts stay

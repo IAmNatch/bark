@@ -1,29 +1,31 @@
-import { backdropOf, type BrowserState } from "@bark/protocol"
+import {
+	type Backdrop,
+	backdropOf,
+	type BrowserState,
+	DEFAULT_THEME_ID,
+	hexOfHsl,
+	hslOfHex,
+} from "@bark/protocol"
 import { INTRO_BEATS } from "../introBeats.ts"
-import { shownTheme } from "../theme.ts"
+import { shownTheme, themeTokens } from "../theme.ts"
 import type { Node } from "./Host.ts"
 import { backdropPaint, themePaint } from "./Styles.ts"
 
 const beats = Object.fromEntries(Object.entries(INTRO_BEATS).map(([k, v]) => [k, String(v)]))
 
-/** The mark's size, and the two window heights the steps tighten at. */
-const MARK = 144
 const SHORT = 720
 const TIGHT = 560
-/** Room around the step for what its rows draw outside themselves, as `.ob-parts` keeps. */
 const OUTSET = 2
 
-/** Where the mark steps up to and where the step hangs under it (`.intro` and `.ob`). */
+/** At narrow widths give the form the entire window before the preview can crowd it. */
 export const welcomeGeometry = (w: number, h: number) => {
-	const scale = h <= TIGHT ? 0.36 : 0.5
-	const lift = Math.min(196, h / 2 - 64)
-	const top = h / 2 - lift + (MARK * scale) / 2 + 22
+	const panel = w < 720 ? w : Math.max(414, Math.round(w / 2))
+	const logo = h <= TIGHT ? 36 : 56
 	return {
-		content: Math.max(1, Math.min(480, w - 48)),
-		lift,
-		top,
-		/** Down to the dots at the window's foot, and no further. */
-		room: Math.max(0, h - top - 60),
+		panel,
+		logo,
+		content: Math.max(1, Math.min(416, panel - (panel < 460 ? 48 : 72))),
+		room: Math.max(0, h - logo - (h <= TIGHT ? 64 : 104)),
 	}
 }
 
@@ -46,18 +48,45 @@ const over = (base: string, top: string, a: number) =>
 		)
 		.join("")
 
-/** The paper's ink and its veils, in each scheme. */
-const paints = (dark: boolean) => {
-	const ink = dark ? "#fbf7f2" : "#1c1c1e"
+/** Use the same readable stops as the browser and lift their hue into the illuminated ribbon. */
+const ribbonColor = (color: string) => {
+	const hsl = hslOfHex(color)
+	return hexOfHsl({ ...hsl, s: Math.min(0.88, hsl.s * 1.35), l: 0.61 })
+}
+
+const paints = (backdrop: Backdrop, original: boolean) => {
+	const { colors, light, text, accent } = themeTokens(backdrop)
+	const dark = !light
+	const base = dark ? "#161413" : "#f6eee4"
+	const start = colors[0] ?? base
+	const end = colors.at(-1) ?? start
+	const neutral = dark ? "#101014" : "#fffcfa"
+	const ink = original ? (dark ? "#fbf7f2" : "#1c1c1e") : hexOfHsl(text)
+	const action = original ? ink : over(ink, hexOfHsl(accent), 0.36)
 	return {
 		ink,
-		paper: dark ? "#161413" : "#f6eee4",
+		dark,
+		action,
+		paper: original ? base : over(neutral, start, dark ? 0.66 : 0.46),
+		paperEnd: original ? base : over(neutral, end, dark ? 0.82 : 0.61),
+		ribbon: original ? undefined : ([ribbonColor(start), ribbonColor(end)] as const),
 		muted: alpha(ink, 0.76),
 		veil: alpha(ink, 0.08),
 		veilStrong: alpha(ink, 0.13),
 		card: dark ? "#ffffff17" : "#ffffffb3",
 		cardEdge: dark ? "#ffffff1f" : "#1c1c1e17",
 	}
+}
+
+// All parts in a commit share one palette, including the contrast calculation.
+const palettes = new WeakMap<Backdrop, ReturnType<typeof paints>>()
+const paletteFor = (state: BrowserState | null) => {
+	const { theme, backdrop } = shownTheme(state)
+	const cached = palettes.get(backdrop)
+	if (cached) return cached
+	const palette = paints(backdrop, theme.id === DEFAULT_THEME_ID)
+	palettes.set(backdrop, palette)
+	return palette
 }
 
 /** What each kind of row is coloured by, `--ob-from` and `--ob-to`. */
@@ -75,14 +104,14 @@ const PART_COLORS: ReadonlyArray<readonly [part: string, from: string, to: strin
 const ABOVE: ReadonlyMap<string, readonly [roomy: number, short: number]> = new Map([
 	["ob-parts", [24, 18]],
 	["ob-note", [14, 14]],
+	["ob-privacy", [24, 16]],
 	["ob-progress", [28, 28]],
 	["ob-problems", [18, 18]],
-	["ob-window", [26, 26]],
-	["ob-theme-name", [14, 14]],
-	["ob-swatches", [12, 24]],
+	["ob-theme-name", [12, 10]],
+	["ob-swatches", [24, 16]],
 	["ob-footer", [28, 22]],
 ])
-const BUTTON = 40
+const BUTTON = 46
 
 /** What text takes from the part it is in. */
 const INHERITED = [
@@ -108,7 +137,7 @@ export function welcomeStyle(
 ) {
 	const parent = n.parent
 	const has = (name: string) => n.has(name)
-	const { content, lift, top, room } = welcomeGeometry(w, h)
+	const { content, panel, logo, room } = welcomeGeometry(w, h)
 	if (has("intro")) {
 		// The intro may still be mounted during its exit. A replacement overlay
 		// owns the entire surface, including its pointer targets.
@@ -118,19 +147,24 @@ export function welcomeStyle(
 			(phase === "Opening" && n.item?.attrs.hidden)
 		)
 			a.hidden = "1"
+		if (phase === "Onboarding" || phase === "Returning") {
+			const { ribbon, ink } = paletteFor(state)
+			a.markInk = ink
+			if (ribbon) [a.ribbonStart, a.ribbonEnd] = ribbon
+		}
 		Object.assign(a, beats, {
 			phase,
 			width: String(Math.round(w)),
 			height: String(Math.round(h)),
-			lift: String(Math.round(lift)),
+			tour: has("tour") ? "1" : "0",
 		})
 		return true
 	}
 	const kind = n.style?.classes.find((c) => c === "ob" || c.startsWith("ob-"))
 	if (!kind && !parent?.item?.attrs.welcome) return false
-	const dark = parent?.has("dark") || parent?.item?.attrs.welcome === "dark"
+	const { dark, ink, action, paper, paperEnd, muted, veil, veilStrong, card, cardEdge } = paletteFor(state)
 	a.welcome = dark ? "dark" : "1"
-	const { ink, paper, muted, veil, veilStrong, card, cardEdge } = paints(Boolean(dark))
+
 	const short = h <= SHORT
 	const tight = h <= TIGHT
 	const set = (attrs: Record<string, string | number>) => {
@@ -141,7 +175,7 @@ export function welcomeStyle(
 	const box = (size: number, radius: number) => set({ width: size, height: size, radius })
 	const edge = (color: string, width = 0.5) => set({ ring: color, ringWidth: width })
 	const pressed = () => n.attrs.get("aria-pressed") === "true" || n.attrs.get("aria-checked") === "true"
-	// Nothing here takes the window's theme: every colour is the paper's ink or a veil of it.
+	// Nested labels inherit the selected theme’s ink.
 	a.color = ink
 
 	const step = parent?.has("ob-step") ? parent : undefined
@@ -150,20 +184,57 @@ export function welcomeStyle(
 		a.stagger = String(Math.min(4, step.children.indexOf(n)))
 		const gap = ABOVE.get(kind)
 		if (gap) a["margin-top"] = String(gap[short ? 1 : 0])
-		if (kind === "ob-parts" && has("ob-usage") && !short) a["margin-top"] = "22"
-		// What a short window has no room for: the picture of the browser, and a step's small print
-		// except the welcome's, which says what is never shared.
-		if (short && (kind === "ob-window" || kind === "ob-theme-name")) a.hidden = "1"
+
 		if (tight && kind === "ob-note" && !step.parent?.has("ob-welcome")) a.hidden = "1"
 	}
 
-	if (kind === "ob-layer") set({ absolute: 1, left: 0, top: 0, width: "100%", height: "100%" })
-	if (kind === "ob")
+	if (kind === "ob-invitation")
 		set({
 			absolute: 1,
-			left: Math.round((w - content) / 2) - OUTSET,
-			top: Math.round(top),
+			left: 0,
+			top: 0,
+			width: w,
+			height: h,
+			align: "center",
+			justify: "center",
+			gap: 32,
+		})
+	if (kind === "ob-headline") {
+		const size = Math.max(32, Math.min(84, w * 0.049))
+		type(size, 750, "#ffffff")
+		set({ tracking: -size * 0.04 })
+	}
+	if (kind === "ob-next") {
+		type(30, 600, "#19171b")
+		set({
+			width: 82,
+			height: 52,
+			fill: "#ffffff",
+			radius: 26,
+			hover: "#00000015",
+			label: "Continue to setup",
+		})
+		center()
+	}
+	if (kind === "ob-layer")
+		set({
+			absolute: 1,
+			left: 0,
+			top: 0,
+			width: panel,
+			height: h,
+			fill: paper,
+			fillEnd: paperEnd,
+			align: "center",
+			justify: "center",
+		})
+	if (kind === "ob-logo") box(logo, 0)
+	if (kind === "ob")
+		set({
 			width: content + 2 * OUTSET,
+			align: "center",
+			gap: tight ? 8 : 20,
+			"padding-bottom": tight ? 12 : 18,
 		})
 	if (kind === "ob-step") {
 		// What a step lists gives way in a short window: it scrolls, and the buttons stay put.
@@ -171,18 +242,40 @@ export function welcomeStyle(
 		if (parent?.has("ob-welcome")) a.welcomeDelay = "1"
 	}
 	if (kind === "ob-title") {
-		const size = tight ? 24 : 30
-		type(size, 700, ink)
-		set({ tracking: -0.02 * size, leading: 1.1, centerText: 1, wrap: 1, width: content, align: "center" })
-		a.family = "rounded"
+		const size = tight ? 24 : short ? 29 : 34
+		type(size, 740, ink)
+		set({
+			tracking: -0.035 * size,
+			leading: 1.1,
+			centerText: 1,
+			wrap: 1,
+			width: content,
+			align: "center",
+		})
 	}
 	if (kind === "ob-detail") {
 		const skipped = has("ob-skipped")
 		type(skipped ? 13 : tight ? 14 : 15, 450, muted)
-		set({ leading: 1.45, centerText: 1, wrap: 1, width: Math.min(420, content), align: "center" })
+		// Keep the two sentences above the picker on separate, balanced lines.
+		const measure = step?.parent?.has("ob-theme") ? 240 : 328
+		set({ leading: 1.45, centerText: 1, wrap: 1, width: Math.min(measure, content), align: "center" })
 		a["margin-top"] = String(skipped ? 4 : tight ? 6 : 10)
 	}
-	if (kind === "ob-parts") {
+	if (kind === "ob-privacy") {
+		set({
+			width: content,
+			radius: 14,
+			fill: card,
+			align: "center",
+			"padding-bottom": tight ? 12 : 18,
+			scroll: 1,
+			shrink: 1,
+		})
+		edge(cardEdge)
+	}
+	if (kind === "ob-divider") set({ width: content - 40, height: 1, fill: veilStrong })
+	if (kind === "ob-parts" && has("ob-usage")) set({ width: content })
+	else if (kind === "ob-parts") {
 		// Room for the rows' hairline and shadow, which the scrolling would clip.
 		set({ gap: 8, width: content + 2 * OUTSET, scroll: 1, shrink: 1 })
 		for (const side of ["top", "right", "bottom", "left"]) a[`padding-${side}`] = String(OUTSET)
@@ -197,12 +290,21 @@ export function welcomeStyle(
 			"padding-left": 12,
 		})
 		set({ fill: card, checked: on ? 1 : 0, opacity: on ? 1 : 0.9 })
-		edge(cardEdge)
+		if (has("ob-part-usage"))
+			set({
+				fill: "#00000000",
+				"padding-left": 20,
+				"padding-right": 20,
+				"padding-top": tight ? 12 : 18,
+				"padding-bottom": tight ? 12 : 16,
+			})
+		else edge(cardEdge)
 		a.label = n.children.find((c) => c.has("ob-part-text"))?.children[0]?.label() ?? n.label()
 		// While its things are brought over, a row is only a line of the list.
 		if (parent?.has("importing")) a.still = "1"
 	}
 	if (kind === "ob-part-swatch") {
+		if (parent?.has("ob-part-usage")) a.hidden = "1"
 		const [, from, to] = PART_COLORS.find(([part]) => parent?.has(part)) ?? PART_COLORS[0] ?? []
 		box(36, 11)
 		center()
@@ -214,16 +316,17 @@ export function welcomeStyle(
 		}
 		if (from && to) a.wash = shade(to) + " " + shade(from)
 	}
-	if (kind === "ob-part-text") set({ grow: 1, gap: 2 })
+	if (kind === "ob-part-text") set({ grow: 1, shrink: 1, gap: parent?.has("ob-part-usage") ? 7 : 2 })
 	if (kind === "ob-part-title") {
 		// A long name takes a second line. Only the line under it is cut short.
 		type(14, 650, ink)
 		a.wrap = "1"
+		if (parent?.parent?.has("ob-part-usage")) a["padding-right"] = "44"
 	}
 	if (kind === "ob-part-meta") {
 		type(12.5, 500, muted)
 		// The welcome says what is shared in full. A count that does not fit is cut short.
-		if (parent?.parent?.has("ob-part-usage")) set({ wrap: 1 })
+		if (parent?.parent?.has("ob-part-usage")) set({ wrap: 1, leading: 1.46, size: 13 })
 	}
 	if (kind === "ob-tiles") set({ axis: "row", align: "center", gap: 4 })
 	if (kind === "ob-tile") {
@@ -253,10 +356,23 @@ export function welcomeStyle(
 	}
 	if (kind === "ob-tick") {
 		const on = parent?.item?.attrs.checked === "1"
-		box(22, 11)
+		const profile = parent?.has("ob-part-profile")
+		box(21, profile ? 11 : 6)
 		center()
 		set({ fill: on ? ink : "#00000000", color: paper, checked: on ? 1 : 0 })
 		if (!on) edge(alpha(ink, 0.3), 1.5)
+		if (parent?.has("ob-part-usage"))
+			set({
+				width: 34,
+				height: 20,
+				radius: 10,
+				fill: on ? "#bd502c" : alpha(ink, 0.3),
+				usageSwitch: 1,
+				absolute: 1,
+				top: tight ? 11 : 17,
+				left: content - 54,
+			})
+		if (profile) a.radio = "1"
 	}
 	if (kind === "ob-bone") {
 		set({ height: tight ? 52 : 60, radius: 16, fill: veil, width: content, shimmer: veilStrong })
@@ -267,6 +383,8 @@ export function welcomeStyle(
 		set({ axis: "row", align: "flex-start", justify: "center", gap: 7, leading: 1.45, wrap: 1 })
 		a.width = String(Math.min(420, content))
 		if (!step) a["margin-top"] = "14"
+		if (parent?.has("ob-privacy"))
+			set({ width: content - 40, "margin-top": tight ? 10 : 14, leading: 1.5, size: 13 })
 	}
 	if (parent?.has("ob-note") && n.tag === "span" && !has("icon")) {
 		// Words of ink among its words, and a link in them, wrap with them as one paragraph: each run
@@ -294,38 +412,73 @@ export function welcomeStyle(
 	if (kind === "ob-window") {
 		// The browser in small, in the theme: its colours are the window's own roles for that backdrop.
 		if (state) Object.assign(a, themePaint({ backdrop: shownTheme(state).backdrop, page: null }))
-		set({ width: 272, height: 156, radius: 14 })
+		const height = Math.round(h * 0.8)
+		set({
+			absolute: 1,
+			left: panel + Math.round((w - panel) * 0.15),
+			top: Math.round((h - height) / 2),
+			width: Math.round(height * 1.52),
+			height,
+			radius: 12,
+		})
+		if (panel === w) a.hidden = "1"
 	}
-	// Rune draws the picture's parts itself, from those roles (`preview` in `intro.rs`).
-	if (kind?.startsWith("ob-window-")) a.hidden = "1"
-	if (kind === "ob-theme-name") type(12.5, 600, muted)
-	if (kind === "ob-swatches") {
-		// Nine to a row. What is over goes on, centred under it, as the web's rows wrap.
-		set({ axis: "row", align: "center", justify: "center", gap: 10, flexWrap: 1 })
-		a.maxWidth = String(Math.min(370, content))
+
+	if (kind === "ob-theme-name") type(14, 600, muted)
+	if (kind === "ob-swatches" || kind === "ob-swatch") {
+		const swatchGap = tight ? 4 : 6
+		const columns = 6
+		const rows = 3
+		// Each target includes the selection ring and its gutter.
+		const width = Math.floor((content - (columns - 1) * swatchGap) / columns)
+		const height = Math.min(tight ? 44 : 60, Math.round(width * 0.82))
+		if (kind === "ob-swatches") {
+			set({
+				axis: "row",
+				align: "center",
+				justify: "center",
+				gap: swatchGap,
+				flexWrap: 1,
+				width: content,
+			})
+			// Imported spaces and saved colours can extend the grid beyond its three preset rows.
+			if (n.children.length > columns * rows)
+				set({ scroll: 1, shrink: 1, maxHeight: rows * height + (rows - 1) * swatchGap })
+		} else {
+			const theme = state?.themes.find((t) => t.id === n.attrs.get("data-theme"))
+			if (state && theme) Object.assign(a, backdropPaint(backdropOf(theme, state.appearance)))
+			set({
+				width,
+				height,
+				radius: tight ? 12 : 14,
+				corners: "round",
+				swatchEdge: dark ? "#ffffff2b" : "#1c1c1e20",
+			})
+			// `.ob-swatch:hover`.
+			a.hoverScale = "1.03"
+			if (pressed()) a.picked = action
+		}
 	}
-	if (kind === "ob-swatch") {
-		const theme = state?.themes.find((t) => t.id === n.attrs.get("data-theme"))
-		if (state && theme) Object.assign(a, backdropPaint(backdropOf(theme, state.appearance)))
-		box(32, 16)
-		edge(dark ? "#ffffff38" : "#00000029")
-		// `.ob-swatch:hover`.
-		a.hoverScale = "1.1"
-		if (pressed()) a.picked = ink
-	}
-	if (kind === "ob-footer") set({ axis: "row", align: "center", justify: "center", gap: 8, width: content })
+	if (kind === "ob-footer") set({ align: "center", justify: "center", gap: 4, width: content })
 	if (kind === "ob-aside") {
 		type(12.5, 500, muted)
 		set({ "margin-right": 6, shrink: 1 })
 	}
 	if (kind === "ob-button") {
 		const primary = has("primary")
-		set({ axis: "row", align: "center", justify: "center", height: BUTTON, radius: 12, gap: 9 })
-		set({ "padding-left": primary ? 18 : 16, "padding-right": primary ? 8 : 16 })
-		type(14, 600, primary ? paper : ink)
+		set({
+			axis: "row",
+			align: "center",
+			justify: "center",
+			width: content,
+			height: primary ? (tight ? 40 : BUTTON) : 32,
+			radius: 10,
+		})
+
+		type(14, 600, primary ? paper : muted)
 		// A tint over the button, as `.ob-button:hover` deepens its veil and the main one pales. Pressing
 		// it adds none: it only makes it smaller (`.ob-button:active`).
-		set({ fill: primary ? ink : veil, hover: primary ? alpha(paper, 0.12) : alpha(ink, 0.055) })
+		set({ fill: primary ? action : "#00000000", hover: primary ? alpha(paper, 0.12) : alpha(ink, 0.055) })
 		a.label = n.children[0]?.label() ?? n.label()
 		if (primary) {
 			a.numeric = "tabular"
@@ -336,14 +489,15 @@ export function welcomeStyle(
 	}
 	if (parent?.has("ob-button") && n.tag === "span") a.shrink = "1"
 	if (parent?.has("ob-button") && n.tag === "kbd") {
-		box(24, 8)
+		box(24, 6)
+		set({ absolute: 1, left: content - 35, top: ((tight ? 40 : BUTTON) - 24) / 2 })
 		center()
 		set({ fill: alpha(paper, 0.18), size: 12, weight: 600, color: paper })
 	}
 	if (kind === "ob-dots") {
 		const count = n.children.length - 1
-		set({ axis: "row", align: "center", gap: 6, absolute: 1, top: h - 34 })
-		a.left = String(Math.round((w - count * 12 - 6) / 2))
+		set({ axis: "row", align: "center", gap: 6, absolute: 1, top: h - (tight ? 20 : 34) })
+		a.left = String(Math.round((panel - count * 12 - 6) / 2))
 		a.index = n.attrs.get("data-index") ?? "0"
 	}
 	if (kind === "ob-dot") {
@@ -352,7 +506,7 @@ export function welcomeStyle(
 		set({ fill: alpha(ink, 0.22), slide: has("after") ? 12 : 0 })
 	}
 	if (kind === "ob-dot-here") {
-		set({ absolute: 1, left: 0, top: 0, width: 18, height: 6, radius: 3, fill: ink })
+		set({ absolute: 1, left: 0, top: 0, width: 18, height: 6, radius: 3, fill: action })
 		a.slide = String(Number(parent?.item?.attrs.index ?? 0) * 12)
 	}
 	if (has("icon")) {
@@ -360,7 +514,7 @@ export function welcomeStyle(
 		a.color = inside?.color ?? ink
 		if (parent?.has("ob-tick")) {
 			a.width = a.height = "13"
-			if (inside?.checked !== "1") a.hidden = "1"
+			if (inside?.checked !== "1" || inside.usageSwitch || inside.radio) a.hidden = "1"
 		}
 		if (parent?.has("ob-note")) {
 			a.width = a.height = "13"

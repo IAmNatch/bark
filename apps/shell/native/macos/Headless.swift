@@ -122,14 +122,14 @@ private struct SwizzleKey: Hashable {
 /// The implementations replaced, by class and selector, which the replacements call.
 private var originals = [SwizzleKey: IMP]()
 
-private func original(_ type: AnyClass, _ selector: Selector) -> IMP {
+func original(_ type: AnyClass, _ selector: Selector) -> IMP {
   let key = SwizzleKey(type: ObjectIdentifier(type), selector: selector)
   guard let found = originals[key] else { fatalError("No original for \(type).\(selector)") }
   return found
 }
 
 /// Puts `block` in place of `selector` on `type`, keeping what it replaced in `originals`.
-private func swap<Block>(_ type: AnyClass, _ selector: Selector, to block: Block) {
+func swap<Block>(_ type: AnyClass, _ selector: Selector, to block: Block) {
   guard let method = class_getInstanceMethod(type, selector) else { return }
   let replacement = imp_implementationWithBlock(block)
   let key = SwizzleKey(type: ObjectIdentifier(type), selector: selector)

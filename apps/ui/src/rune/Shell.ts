@@ -2,18 +2,25 @@ import { type BrowserState, splitOf, SPLIT_GAP } from "@bark/protocol"
 import { Renderer } from "@effect/ui"
 import { Effect, FiberHandle } from "effect"
 import { IDLE, quiet, shownOffset, wheel, SWIPE_QUIET_MS, type SwipeState, type SwipeStep } from "../swipe.ts"
-import { steppedIndex, WHEEL_IDLE, WHEEL_LINE_POINTS, wheelStep, type WheelSpaces } from "../space-switch.ts"
+import {
+	SLIDE_MS,
+	steppedIndex,
+	WHEEL_IDLE,
+	WHEEL_LINE_POINTS,
+	wheelStep,
+	type WheelSpaces,
+} from "../space-switch.ts"
 import { App } from "../App.ts"
 import { AppMessage } from "../app/def.ts"
 import { ShellBridge } from "../ShellBridge.ts"
 import { runeHost, type Input, type Patch } from "./Host.ts"
 import type { Launch } from "./Widgets.ts"
 
-export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | Launch) =>
+export const mountShell = (write: (patch: Patch) => void, launchWidget?: Launch) =>
 	Effect.gen(function* () {
 		const bridge = yield* ShellBridge
 		let browser: () => BrowserState | null = () => null
-		const host = runeHost(() => browser(), write, bridge.sendNow, undefined, widgetDir)
+		const host = runeHost(() => browser(), write, bridge.sendNow, undefined, launchWidget)
 		yield* Effect.addFinalizer(() => Effect.sync(host.dispose))
 		const root = yield* Renderer.mount(App, {}, host.root).pipe(Effect.provide(host.layer))
 		browser = () => root.model()?.browser ?? null
@@ -22,6 +29,7 @@ export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | L
 		const quietly = yield* FiberHandle.makeRuntime<never, never, void>()
 		const releasing = yield* FiberHandle.makeRuntime<never, never, void>()
 		const after = (ms: number, then: () => void) => Effect.delay(Effect.sync(then), ms)
+		host.onSwitch(() => releasing(after(SLIDE_MS, () => host.slide())))
 		const swipe = (state: BrowserState, dx: number, dy: number) => {
 			const index = state.profiles.findIndex((p) => p.id === state.activeProfileId)
 			if (index < 0 || state.profiles.length < 2) return
@@ -39,7 +47,7 @@ export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | L
 				}
 				if (outcome._tag !== "Land") return
 				host.slide({ origin: index, position: outcome.index, settle: true })
-				releasing(after(380, () => host.slide()))
+				releasing(after(SLIDE_MS, () => host.slide()))
 				if (outcome.index === index) return
 				const target = state.profiles[outcome.index]
 				if (target && browser()?.activeProfileId === state.activeProfileId)
@@ -65,6 +73,14 @@ export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | L
 			if (event.kind === "swipe" && state) {
 				if (event.precise === false) wheelToProfile(state, event.x ?? 0)
 				else swipe(state, event.x ?? 0, event.y ?? 0)
+				return true
+			}
+			// Queue the release with StartedDraggingTab and EndedDragging. A whole gesture can arrive
+			// in one native read, before the browser has even restored the page behind the pressed tab.
+			if (event.kind === "drop" && event.value === "split-panes") {
+				const { x, y, rect } = event
+				if (x === undefined || y === undefined || !rect) return false
+				root.send(AppMessage.DroppedOnPage({ point: { x, y, width: rect[2], height: rect[3] } }))
 				return true
 			}
 			// The page handles split drops separately. Clear any sidebar insertion gap or held profile edge.

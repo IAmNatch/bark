@@ -5,7 +5,7 @@ import type { CookieDetails } from "@bark/engine"
  * keeps its files in one folder on macOS and in its package's folder on Windows (`arcDirectoriesOf`).
  * Its cookies come over on macOS alone, where the Keychain has their key.
  */
-import { type ArcCookies, ArcImport } from "@bark/protocol"
+import { type ArcCookies, ArcImport, type ArcSpace } from "@bark/protocol"
 import { Clock, Context, Data, Effect, FileSystem, Layer, Option, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as NodeServices from "@effect/platform-node/NodeServices"
@@ -14,7 +14,13 @@ import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { type ArcArchived, parseArcArchive, parseArcSidebar } from "./arc.ts"
+import {
+	ARC_DEFAULT_PROFILE,
+	type ArcArchived,
+	arcProfileFolders,
+	parseArcArchive,
+	parseArcSidebar,
+} from "./arc.ts"
 import { arcDirectoriesOf, placesFrom } from "./places.ts"
 import {
 	arcExtensions,
@@ -30,7 +36,7 @@ import {
 const sidebarFileIn = (arcDir: string) => join(arcDir, "StorableSidebar.json")
 /** Arc's Archive, beside its sidebar, with its tabs' icons in `ArchiveItemsFaviconCache`. */
 const archiveFileIn = (arcDir: string) => join(arcDir, "StorableArchiveItems.json")
-const profileDirIn = (arcDir: string) => join(arcDir, "User Data", "Default")
+const profileDirIn = (arcDir: string, folder = ARC_DEFAULT_PROFILE) => join(arcDir, "User Data", folder)
 
 /**
  * BOUNDARY: a file that may be missing reads as `null`. Read synchronously: the parsers of Arc's sidebar
@@ -88,6 +94,117 @@ class ArcImportProblem extends Data.TaggedError("ArcImportProblem")<{ readonly m
 const cookiesProblem = (error: { readonly message: string }) =>
 	new ArcImportProblem({ message: `Couldn't read Arc's cookies (${error.message}).` })
 
+/**
+ * The cookies of the Arc profile in `folder` (not partitioned ones, which Bark cannot set) and the database's
+ * version, read from a copy since Arc keeps the file locked while it runs. The copy goes once it is read.
+ */
+const readCookieRows = Effect.fn("Arc.readCookieRows")(
+	function* (arcDir: string, folder: string) {
+		const fs = yield* FileSystem.FileSystem
+		const temporary = yield* fs.makeTempDirectoryScoped({ prefix: "bark-arc-" })
+		const source = join(profileDirIn(arcDir, folder), "Cookies")
+		const copy = join(temporary, "Cookies")
+		yield* fs.copyFile(source, copy)
+		for (const suffix of ["-wal", "-shm", "-journal"])
+			yield* fs.copyFile(`${source}${suffix}`, `${copy}${suffix}`).pipe(Effect.ignore)
+		const database = yield* Effect.acquireRelease(
+			Effect.try(() => new DatabaseSync(copy, { readOnly: true })),
+			(opened) => Effect.sync(() => opened.close()),
+		)
+		return yield* Effect.try(() => cookieRowsIn(database))
+	},
+	Effect.scoped,
+	Effect.mapError(cookiesProblem),
+)
+
+/** A profile of Bark's that takes Arc's cookies: those of `space`'s Arc profile, or Arc's own for `null`. */
+export interface CookieHome {
+	readonly space: Pick<ArcSpace, "id" | "title"> | null
+	readonly setCookie: (details: CookieDetails) => Effect.Effect<void, unknown>
+}
+
+/**
+ * Copies Arc's cookies in `arcDir` into each of `homes`, from the Arc profile its space browses in
+ * (`arcProfileFolders`), so a Work space's sign-ins go to its profile alone and never another space's. Says how
+ * many were set, those of one Arc profile counted once however many homes take them, and what could not be
+ * brought: each Arc profile that fails is a problem, and the others still come.
+ */
+export const bringCookies = Effect.fn("Arc.bringCookies")(function* (
+	arcDir: string,
+	sidebar: string,
+	key: Buffer,
+	homes: ReadonlyArray<CookieHome>,
+) {
+	const fs = yield* FileSystem.FileSystem
+	const folders = arcProfileFolders(sidebar)
+	const problems: Array<string> = []
+	const takers = new Map<string, Set<CookieHome["setCookie"]>>()
+	for (const { space, setCookie } of homes) {
+		// A space Arc's sidebar no longer has, or a sidebar that cannot be read, says nothing of its profile.
+		const folder = space === null ? ARC_DEFAULT_PROFILE : (folders.get(space.id) ?? null)
+		const here =
+			folder !== null &&
+			(folder === ARC_DEFAULT_PROFILE ||
+				(yield* fs
+					.exists(join(profileDirIn(arcDir, folder), "Cookies"))
+					.pipe(Effect.orElseSucceed(() => false))))
+		if (folder === null || !here) {
+			problems.push(
+				`${space?.title ?? "Arc"}'s sign-ins weren't imported: its Arc profile wasn't found on this Mac.`,
+			)
+			continue
+		}
+		takers.set(folder, (takers.get(folder) ?? new Set()).add(setCookie))
+	}
+	let cookies = 0
+	for (const [folder, setCookies] of takers)
+		cookies += yield* bringCookiesOf(arcDir, folder, key, [...setCookies]).pipe(
+			Effect.catchTag("ArcImportProblem", ({ message }) => {
+				if (!problems.includes(message)) problems.push(message)
+				return Effect.succeed(0)
+			}),
+		)
+	return { cookies, problems }
+})
+
+/** Copies the cookies of the Arc profile in `folder`, and says how many were set where the most were. */
+const bringCookiesOf = Effect.fn("Arc.bringCookiesOf")(function* (
+	arcDir: string,
+	folder: string,
+	key: Buffer,
+	setCookies: ReadonlyArray<CookieHome["setCookie"]>,
+) {
+	const { rows, version } = yield* readCookieRows(arcDir, folder)
+	const now = Date.now() / 1000
+	let encrypted = 0
+	let decrypted = 0
+	const cookies = rows.flatMap((row) => {
+		if (row.encrypted_value.length > 0) encrypted += 1
+		const value =
+			row.encrypted_value.length > 0 ? decryptCookie(row.encrypted_value, key, version) : row.value
+		if (value === null) return []
+		if (row.encrypted_value.length > 0) decrypted += 1
+		const details = cookieDetails(row, value, now)
+		return details === null ? [] : [details]
+	})
+	if (encrypted > 0 && decrypted === 0)
+		return yield* new ArcImportProblem({
+			message: "Sign-ins weren't imported: Arc's cookies couldn't be decrypted.",
+		})
+	const counts = yield* Effect.forEach(setCookies, (setCookie) =>
+		Effect.forEach(
+			cookies,
+			(details) =>
+				setCookie(details).pipe(
+					Effect.as(1),
+					Effect.orElseSucceed(() => 0),
+				),
+			{ concurrency: 32 },
+		).pipe(Effect.map((set) => set.reduce((sum: number, each) => sum + each, 0))),
+	)
+	return Math.max(0, ...counts)
+})
+
 export class Arc extends Context.Service<Arc>()("bark/Arc", {
 	make: Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem
@@ -119,48 +236,34 @@ export class Arc extends Context.Service<Arc>()("bark/Arc", {
 		const sidebarFile = directory.pipe(Effect.map(Option.map(sidebarFileIn)))
 
 		/**
-		 * Arc's cookies (not partitioned ones, which Bark cannot set) and the database's version, read from
-		 * a copy since Arc keeps the file locked while it runs. The copy goes once it is read.
+		 * How many of Arc's cookies are still good, in the profiles of all its spaces, and for how many sites;
+		 * `null` when there are none, or off macOS, where Bark has no way to their key.
 		 */
-		const readCookieRows = Effect.gen(function* () {
-			const arcDir = yield* directory.pipe(
-				Effect.flatMap(Effect.fromOption),
-				Effect.mapError(() => new ArcImportProblem({ message: "Arc isn't on this computer." })),
-			)
-			const temporary = yield* fs.makeTempDirectoryScoped({ prefix: "bark-arc-" })
-			const source = join(profileDirIn(arcDir), "Cookies")
-			const copy = join(temporary, "Cookies")
-			yield* fs.copyFile(source, copy)
-			for (const suffix of ["-wal", "-shm", "-journal"])
-				yield* fs.copyFile(`${source}${suffix}`, `${copy}${suffix}`).pipe(Effect.ignore)
-			const database = yield* Effect.acquireRelease(
-				Effect.try(() => new DatabaseSync(copy, { readOnly: true })),
-				(opened) => Effect.sync(() => opened.close()),
-			)
-			return yield* Effect.try(() => cookieRowsIn(database))
-		}).pipe(Effect.scoped, Effect.mapError(cookiesProblem), Effect.withSpan("Arc.readCookieRows"))
-
-		/**
-		 * How many of Arc's cookies are still good, and for how many sites; `null` when there are none, or
-		 * off macOS, where Bark has no way to their key.
-		 */
-		const countCookies: Effect.Effect<ArcCookies | null> = readCookieRows.pipe(
-			Effect.filterOrFail(() => process.platform === "darwin"),
-			Effect.map(({ rows }): ArcCookies | null => {
-				const now = Date.now() / 1000
-				const live = rows.filter((row) => {
-					const expires = expiresAt(row)
-					return expires === null || expires > now
-				})
-				return live.length === 0
-					? null
-					: {
-							count: live.length,
-							sites: new Set(live.map(({ host_key }) => siteOf(host_key))).size,
-						}
-			}),
-			Effect.orElseSucceed(() => null),
-		)
+		const countCookies = Effect.fn("Arc.countCookies")(function* (arcDir: string, sidebar: string) {
+			if (process.platform !== "darwin") return null
+			const folders = new Set([ARC_DEFAULT_PROFILE, ...arcProfileFolders(sidebar).values()])
+			const now = Date.now() / 1000
+			const live = yield* Effect.forEach(folders, (folder) =>
+				folder === null
+					? Effect.succeed([])
+					: readCookieRows(arcDir, folder).pipe(
+							Effect.map(({ rows }) =>
+								rows.filter((row) => {
+									const expires = expiresAt(row)
+									return expires === null || expires > now
+								}),
+							),
+							Effect.orElseSucceed(() => []),
+						),
+			).pipe(Effect.provideService(FileSystem.FileSystem, fs))
+			const rows = live.flat()
+			return rows.length === 0
+				? null
+				: {
+						count: rows.length,
+						sites: new Set(rows.map(({ host_key }) => siteOf(host_key))).size,
+					}
+		})
 
 		const readSidebar = (arcDir: string) =>
 			fs.readFileString(sidebarFileIn(arcDir)).pipe(
@@ -197,15 +300,13 @@ export class Arc extends Context.Service<Arc>()("bark/Arc", {
 			function* (installedExtensions: ReadonlySet<string>) {
 				const arcDir = yield* directory
 				if (Option.isNone(arcDir)) return ArcImport.cases.NotFound.make({})
-				const sidebar = parseArcSidebar(
-					yield* readSidebar(arcDir.value),
-					sidebarFavicon(arcDir.value),
-				)
+				const text = yield* readSidebar(arcDir.value)
+				const sidebar = parseArcSidebar(text, sidebarFavicon(arcDir.value))
 				if (sidebar === null)
 					return ArcImport.cases.Failed.make({
 						reason: "Arc's sidebar is in a format Bark doesn't know.",
 					})
-				const cookies = yield* countCookies
+				const cookies: ArcCookies | null = yield* countCookies(arcDir.value, text)
 				const profileDir = profileDirIn(arcDir.value)
 				const preferences = readBytes(join(profileDir, "Secure Preferences"))
 				const extensions =
@@ -259,46 +360,17 @@ export class Arc extends Context.Service<Arc>()("bark/Arc", {
 			Effect.withSpan("Arc.safeStoragePassword"),
 		)
 
-		/**
-		 * Copies Arc's cookies into each of Bark's profiles that `setCookies` sets them in, asking the
-		 * Keychain once, and says how many were set in the one that took the most.
-		 */
-		const importCookies = Effect.fn("Arc.importCookies")(function* (
-			setCookies: ReadonlyArray<(details: CookieDetails) => Effect.Effect<void, unknown>>,
-		) {
-			const password = yield* safeStoragePassword
-			const key = cookieKey(password)
-			const { rows, version } = yield* readCookieRows
-			const now = Date.now() / 1000
-			let encrypted = 0
-			let decrypted = 0
-			const cookies = rows.flatMap((row) => {
-				if (row.encrypted_value.length > 0) encrypted += 1
-				const value =
-					row.encrypted_value.length > 0
-						? decryptCookie(row.encrypted_value, key, version)
-						: row.value
-				if (value === null) return []
-				if (row.encrypted_value.length > 0) decrypted += 1
-				const details = cookieDetails(row, value, now)
-				return details === null ? [] : [details]
-			})
-			if (encrypted > 0 && decrypted === 0)
-				return yield* new ArcImportProblem({
-					message: "Sign-ins weren't imported: Arc's cookies couldn't be decrypted.",
-				})
-			const counts = yield* Effect.forEach(setCookies, (setCookie) =>
-				Effect.forEach(
-					cookies,
-					(details) =>
-						setCookie(details).pipe(
-							Effect.as(1),
-							Effect.orElseSucceed(() => 0),
-						),
-					{ concurrency: 32 },
-				).pipe(Effect.map((set) => set.reduce((sum: number, each) => sum + each, 0))),
+		/** Copies Arc's cookies into each of `homes` (`bringCookies`), asking the Keychain once. */
+		const importCookies = Effect.fn("Arc.importCookies")(function* (homes: ReadonlyArray<CookieHome>) {
+			const key = cookieKey(yield* safeStoragePassword)
+			const arcDir = yield* directory.pipe(
+				Effect.flatMap(Effect.fromOption),
+				Effect.mapError(() => new ArcImportProblem({ message: "Arc isn't on this computer." })),
 			)
-			return Math.max(0, ...counts)
+			const sidebar = yield* readSidebar(arcDir).pipe(Effect.orElseSucceed(() => ""))
+			return yield* bringCookies(arcDir, sidebar, key, homes).pipe(
+				Effect.provideService(FileSystem.FileSystem, fs),
+			)
 		})
 
 		return { directory, sidebarFile, readLibrary, readArchive, importCookies }

@@ -70,3 +70,31 @@ export const edgeStep = (edge: SidebarEdge): -1 | 1 =>
 		Match.when("Next", () => 1 as const),
 		Match.exhaustive,
 	)
+
+/** How long after a profile starts sliding in the panes beside it are let go: its spring has settled by then. */
+export const SLIDE_MS = 380
+
+/**
+ * The panes drawn while the sidebar slides, by the place each has along a strip as wide as the sidebar per place,
+ * and the place the strip goes to. Only profiles just shown are in it, so a jump past several is one pane's travel.
+ */
+export interface Strip<Id> {
+	readonly places: ReadonlyMap<Id, number>
+	readonly position: number
+}
+
+/** A place further than this from the one coming in is off the screen, even when switches come fast. */
+const STRIP_REACH = 2
+
+/**
+ * `strip` as it goes from profile `from` to `to`, which lies `direction` of it. A profile still on the strip is
+ * gone back to where it is; another comes in right beside the one it follows, so a switch made mid-slide carries on.
+ */
+export const stripTo = <Id>(strip: Strip<Id>, from: Id, to: Id, direction: -1 | 1): Strip<Id> => {
+	const at = strip.places.get(from) ?? strip.position
+	const position = strip.places.get(to) ?? at + direction
+	const places = new Map<Id, number>()
+	for (const [id, place] of strip.places)
+		if (place !== position && Math.abs(place - position) <= STRIP_REACH) places.set(id, place)
+	return { places: places.set(from, at).set(to, position), position }
+}

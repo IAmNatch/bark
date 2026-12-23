@@ -12,17 +12,20 @@
  * leave the list when it closes; their files stay in Downloads, as Chrome's do.
  */
 import { canRetry, type Download, type DownloadId, type ProfileId, THUMBNAIL_SCHEME } from "@bark/protocol"
-import { Effect, Fiber, FileSystem, Option, Schema } from "effect"
+import { Clock, Effect, Fiber, FileSystem, Option, Schema } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import { existsSync } from "node:fs"
 import { basename, join } from "node:path"
 import {
+	type Arrived,
 	freeName,
 	isRisky,
 	keptDownloads,
 	newDownloadId,
+	paced,
 	restoredDownloads,
 	SavedDownload,
+	secondsLeft,
 	thumbnailIdOf,
 	withDownload,
 } from "./download-files.ts"
@@ -47,6 +50,8 @@ const encodeSavedDownloads = Schema.encodeSync(Schema.fromJsonString(Schema.Arra
 
 /** Progress arrives many times a second; the UI hears of it at most this often. */
 const PROGRESS_INTERVAL_MS = 100
+/** A download of which nothing arrived for this long says no time left. */
+const STALLED_MS = 5000
 /** The list is written once it has rested this long. */
 const SAVE_DELAY_MS = 500
 const THUMBNAIL_MIN = 16
@@ -78,6 +83,8 @@ export interface DownloadsOptions {
 	readonly onChange: () => void
 	/** Called before a menu item acts, which then has the window to itself. */
 	readonly beforeMenuAction: () => void
+	/** Called when a finished download is opened whose file is no longer there. */
+	readonly onMissing: () => void
 	/** Shows a download's menu: the system's at the pointer, or the browser's own at `x`, `y` in the window. */
 	readonly popupMenu: (items: ReadonlyArray<MenuItem>, x: number, y: number) => void
 	/**
@@ -113,9 +120,19 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 	const pictures = new Map<string, Uint8Array>()
 	/** The downloads the Private profile started, by that profile: listed, and never written. */
 	const unsaved = new Map<DownloadId, ProfileId>()
+	/** What has arrived of each download still arriving, to tell how long the rest takes. */
+	const paces = new Map<DownloadId, ReadonlyArray<Arrived>>()
 	const progress = yield* makeTimer
 	const saving = yield* makeTimer
+	const stalling = yield* makeTimer
 	const heard = Effect.sync(options.onChange)
+	/** Forgets the pace of what stopped arriving: WebKit says nothing of it, and its time left would stay. */
+	const forgetStalled: Effect.Effect<void> = Effect.map(Clock.currentTimeMillis, (at) => {
+		const stalled = [...paces].filter(([, arrived]) => at - (arrived.at(-1)?.at ?? 0) >= STALLED_MS)
+		for (const [id] of stalled) paces.delete(id)
+		if (stalled.length > 0) options.onChange()
+		if (paces.size > 0) stalling.startIfIdle(STALLED_MS, forgetStalled)
+	})
 
 	const save = () =>
 		saving.restart(
@@ -280,6 +297,7 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 		const ended = (state: "Completed" | "Cancelled" | "Interrupted", kept?: KeptFile) =>
 			Effect.sync(() => {
 				items.delete(id)
+				paces.delete(id)
 				update(id, (each) => ({ ...each, ...progressed(), ...kept, state }))
 				// The Downloads stack in the Dock bounces, as it does for Safari's.
 				if (kept !== undefined) desktop.downloadFinished(kept.path)
@@ -319,13 +337,19 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 				(event) =>
 					DownloadEvent.$match(event, {
 						Updated: () =>
-							Effect.sync(() => {
+							Effect.map(Clock.currentTimeMillis, (at) => {
 								const state = item.state()
 								// An update can be queued when the engine finishes. Only Done can publish a
 								// terminal state, after the file is in place and marked as downloaded.
 								if (state !== "Progressing" && state !== "Paused") return
 								const before = find(id)?.state
 								update(id, (each) => ({ ...each, ...progressed(), state }))
+								if (state === "Paused") paces.delete(id)
+								else {
+									const now = { at, bytes: item.receivedBytes() }
+									paces.set(id, paced(paces.get(id) ?? [], now))
+									stalling.startIfIdle(STALLED_MS, forgetStalled)
+								}
 								changed(before !== state)
 							}),
 						Done: ({ state }) => done(state),
@@ -390,9 +414,19 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 		changed(true)
 	}
 
+	/** Shows the file in its folder, or Downloads when the file is not there. */
+	const reveal = (download: SavedDownload) =>
+		existsSync(download.path)
+			? desktop.reveal(download.path)
+			: desktop.openPath(desktop.path("downloads"))
+
 	return {
 		track,
-		list: (): Array<Download> => downloads.map(publicOf),
+		list: (): Array<Download> =>
+			downloads.map((each) => {
+				const left = secondsLeft(paces.get(each.id) ?? [], each.totalBytes)
+				return { ...publicOf(each), ...(left !== undefined && { secondsLeft: left }) }
+			}),
 		/** Forgets the downloads that started at or after `since` and are over, keeping their files. */
 		forgetSince: (since: number) => {
 			const forgotten = downloads.filter((each) => each.startedAt >= since && !items.has(each.id))
@@ -428,12 +462,11 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 		open: (id: DownloadId) => {
 			const download = completed(id)
 			if (download !== undefined) void runFork(openFile(download))
+			else if (find(id)?.state === "Completed") options.onMissing()
 		},
 		reveal: (id: DownloadId) => {
 			const download = find(id)
-			if (download === undefined) return
-			if (existsSync(download.path)) desktop.reveal(download.path)
-			else desktop.openPath(desktop.path("downloads"))
+			if (download !== undefined) reveal(download)
 		},
 		cancel: (id: DownloadId) => items.get(id)?.cancel(),
 		retry,
@@ -461,7 +494,7 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 					}),
 					MenuItem.Action({
 						label: desktop.revealLabel,
-						run: act(() => desktop.reveal(download.path)),
+						run: act(() => reveal(download)),
 					}),
 					...(canRetry(download)
 						? [MenuItem.Action({ label: "Retry Download", run: () => retry(id) })]

@@ -14,6 +14,7 @@ import {
 	archiveAfterLabel,
 	BrowserState,
 	drawsOwnButtons,
+	offersUnified,
 	isSearchTemplate,
 	keptLinkRouteText,
 	keptSiteSearch,
@@ -45,7 +46,7 @@ import { Match, Schema } from "effect"
 import { barkScreen } from "../tessera/screen.ts"
 import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
-import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
+import { DraftEvents, foundSetting, type PutBack, scrolledTo, SheetSignal, sheetSignals } from "./signals.ts"
 import {
 	activeProfileOf,
 	TsActionButton,
@@ -60,6 +61,7 @@ import { settingsStyles } from "../design/index.ts"
 
 const GeneralMessage = UiSchema.TaggedEnum({
 	Signaled: { signal: SheetSignal },
+	FoundSetting: { title: Schema.String },
 	ClickedAction: { id: ActionId },
 	ClickedAddressBar: { place: AddressBarPlace },
 	ClickedArchiveAfter: { after: ArchiveAfter },
@@ -444,9 +446,10 @@ export const windowButtonsDetail = (browser: Pick<BrowserState, "windowButtons" 
 				browser.addressBar === "Unified" ? "at the right of the top bar" : "at the top of the sidebar"
 			}. Turn off for a tiling window manager.`
 
-/** Off macOS, the row that shows or hides the window's buttons; macOS keeps its traffic lights. */
+/** The row that shows or hides the window's buttons where Bark draws them: macOS and Windows keep their own. */
 const WindowButtonsRow = (h: H, browser: BrowserState) => {
-	if (!drawsOwnButtons(browser.windowButtons)) return null
+	// In full screen Windows' own are gone (`Hidden`), but they are not Bark's to show.
+	if (!drawsOwnButtons(browser.windowButtons) || browser.platform === "win32") return null
 	const shown = browser.windowButtons === "Windows"
 	return TsRow(
 		h,
@@ -466,7 +469,7 @@ const ADDRESS_PLACES: ReadonlyArray<{ readonly value: AddressBarPlace; readonly 
 
 const General = (h: H, browser: BrowserState, model: GeneralModel): Array<Child> => {
 	const mac = isMac(browser)
-	const places = drawsOwnButtons(browser.windowButtons)
+	const places = offersUnified(browser.windowButtons)
 		? ADDRESS_PLACES
 		: ADDRESS_PLACES.filter(({ value }) => value !== "Unified")
 	return [
@@ -678,6 +681,7 @@ export const GeneralSettings = GeneralDef.make({
 		routeEdit: 0,
 	}),
 	update: {
+		FoundSetting: ($, { title }) => $.run(scrolledTo(title)),
 		Signaled: ($, { signal }) =>
 			SheetSignal.match(signal, {
 				// Opened, the template being typed is put back; the keyword and the route being added stay.
@@ -772,6 +776,9 @@ export const GeneralSettings = GeneralDef.make({
 			return save === null ? $.model : evolve($, { searchDraft: null }).run(save)
 		},
 	},
-	subscriptions: () => [sheetSignals((signal) => GeneralMessage.Signaled({ signal }))],
+	subscriptions: () => [
+		sheetSignals((signal) => GeneralMessage.Signaled({ signal })),
+		foundSetting((title) => GeneralMessage.FoundSetting({ title })),
+	],
 	view: (h, model) => TsPage(h).children(...General(h, h.props, model)),
 }).pipe(Component.provide(SendShellCommand.layer))

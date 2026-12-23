@@ -1,7 +1,10 @@
 import {
 	type BrowserState,
 	DEFAULT_PROFILE_ID,
+	type Backdrop,
 	PRESET_THEMES,
+	SHADER_STARTERS,
+	type ShaderProblem,
 	ProfileId,
 	type Profile,
 	type Theme,
@@ -14,6 +17,7 @@ import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
 import { mountOverlay as mount, runPlay as run } from "./test-play.ts"
+import { SHADER_WAIT_MS } from "./ThemeEditor.ts"
 import { ICON_PICKER_EXIT_MS, PALETTE_EXIT_MS, THEME_EDITOR_EXIT_MS } from "./overlay-exit.ts"
 import { testBrowser } from "./test-shell.ts"
 import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
@@ -263,10 +267,14 @@ it("edits colours within bounds, pages the themes and closes the theme editor af
 			expect(shell.sent[0]).toMatchObject({ _tag: "EditTheme", backdrop: { intensity: 0.5 } })
 			expect(shell.sent[0]).toHaveProperty("backdrop.colors.length", 2)
 
-			// Ten presets, the custom theme and the import make two pages of eight; Sunset is on the second.
+			// The custom theme and import follow the presets on the last page.
 			yield* play.expect(button("More themes")).toHaveAttribute("disabled")
 			yield* play.click(button("Import from Arc"))
 			expect(shell.sent[1]).toEqual({ _tag: "RunAction", id: "ImportArcThemes" })
+			yield* play.click(button("Previous themes"))
+			yield* play.expect(button("Afterglow")).toExist()
+			yield* play.click(button("Previous themes"))
+			yield* play.expect(button("Mint")).toExist()
 			yield* play.click(button("Previous themes"))
 			yield* play.expect(button("Previous themes")).toHaveAttribute("disabled")
 			yield* play.expect(button("Import from Arc")).toBeAbsent()
@@ -358,6 +366,163 @@ it("updates grain from the native dial and gives alignment feedback at the end o
 				{ _tag: "EditTheme", backdrop: { grain: 1 } },
 				{ _tag: "PlayHaptic", pattern: "Alignment" },
 			])
+		}),
+	))
+
+it("gives the theme a texture and takes it off again", () =>
+	run(
+		Effect.gen(function* () {
+			const { shell, play } = yield* mount
+			yield* shell.state({ ...testBrowser, overlay: { _tag: "ThemeEditor" } })
+			yield* play.expect(button("Smooth")).toHaveAttribute("aria-pressed", "true")
+			yield* play.click(button("Smooth"))
+			expect(shell.sent).toEqual([])
+			yield* play.click(button("Silk"))
+			expect(shell.sent).toMatchObject([{ _tag: "EditTheme", backdrop: { texture: "Silk" } }])
+
+			const silk = PRESET_THEMES.find((each) => each.id === "satin")!
+			yield* shell.state({
+				...testBrowser,
+				overlay: { _tag: "ThemeEditor" },
+				themeId: silk.id,
+				themes: PRESET_THEMES,
+			})
+			yield* play.expect(button("Silk")).toHaveAttribute("aria-pressed", "true")
+			yield* play.click(button("Smooth"))
+			const last = shell.sent.at(-1)
+			expect(last?._tag === "EditTheme" && "texture" in last.backdrop).toBe(false)
+		}),
+	))
+
+/** The theme editor over a window in a theme of the user's own, drawn as `look` says. */
+const editingTheme = (
+	look: Partial<Backdrop>,
+	checked?: { shader: string; problem: ShaderProblem | null },
+) => ({
+	...testBrowser,
+	themes: [
+		...PRESET_THEMES,
+		{
+			...custom,
+			look: ThemeLook.cases.Fixed.make({
+				backdrop: {
+					colors: ["#f2a0c0", "#a0c8f2"],
+					intensity: 1,
+					grain: 0.4,
+					scheme: "Light",
+					...look,
+				},
+			}),
+		},
+	],
+	themeId: custom.id,
+	overlay: { _tag: "ThemeEditor" as const, ...(checked && { checked }) },
+})
+const shaderCode = field("Shader code")
+const mine = "const SIZE = 2; // 1..5\nfn shade(p: vec2f, t: f32, aspect: f32) -> vec2f { return p * SIZE; }"
+
+it("writes a shader: starts from one, draws what is typed once typing pauses, and says what is wrong", () =>
+	run(
+		Effect.gen(function* () {
+			const { shell, play } = yield* mount
+			yield* shell.state(editingTheme({}))
+			yield* play.expect(shaderCode).toBeAbsent()
+			yield* play.click(button("Custom"))
+			// Choosing the texture draws the theme with the first starter, so there is something to change.
+			const [marble, dunes] = SHADER_STARTERS
+			yield* TestHost.settle
+			expect(shell.sent).toEqual([{ _tag: "EditThemeShader", id: custom.id, shader: marble.shader }])
+			yield* play.expect(shaderCode).toHaveValue(marble.shader)
+			yield* play.expect(button("Marble")).toHaveAttribute("aria-pressed", "true")
+			yield* play.expect(button("Yours")).toBeAbsent()
+			yield* play.click(button("Dunes"))
+			yield* TestHost.settle
+			expect(shell.sent.at(-1)).toEqual({
+				_tag: "EditThemeShader",
+				id: custom.id,
+				shader: dunes.shader,
+			})
+
+			// Only what is there when typing pauses goes to the window.
+			const broken = mine.replace("SIZE;", "SIZ;")
+			yield* play.type(shaderCode, broken.slice(0, -4))
+			yield* TestClock.adjust(SHADER_WAIT_MS / 2)
+			yield* play.type(shaderCode, broken)
+			yield* TestClock.adjust(SHADER_WAIT_MS / 2)
+			expect(shell.sent).toHaveLength(2)
+			yield* TestClock.adjust(SHADER_WAIT_MS)
+			yield* TestHost.settle
+			expect(shell.sent.slice(2)).toEqual([{ _tag: "EditThemeShader", id: custom.id, shader: broken }])
+
+			yield* shell.state(
+				editingTheme({}, { shader: broken, problem: { line: 2, message: "no definition: `SIZ`" } }),
+			)
+			yield* play.expect(Locator.text("Line 2: no definition: `SIZ`")).toExist()
+			yield* play.expect(shaderCode).toHaveValue(broken)
+
+			// Trying a starter keeps what was written one press away.
+			yield* play.click(button("Marble"))
+			yield* play.click(button("Yours"))
+			yield* play.expect(shaderCode).toHaveValue(broken)
+			yield* play.type(shaderCode, mine)
+			yield* TestClock.adjust(SHADER_WAIT_MS)
+			yield* shell.state(
+				editingTheme({ texture: "Custom", shader: mine }, { shader: mine, problem: null }),
+			)
+			yield* play.expect(Locator.text("Line 2: no definition: `SIZ`")).toBeAbsent()
+
+			// Escape puts the panel away before the editor.
+			yield* play.press("Escape")
+			yield* play.expect(shaderCode).toBeAbsent()
+			expect(tags(shell.sent)).not.toContain("CloseOverlay")
+			yield* play.press("Escape")
+			expect(tags(shell.sent).at(-1)).toBe("CloseOverlay")
+		}),
+	))
+
+it("slides a shader's numbers, in its code too, and follows the theme when an agent gives it another", () =>
+	run(
+		Effect.gen(function* () {
+			const { shell, play } = yield* mount
+			yield* shell.state(editingTheme({ texture: "Custom", shader: mine }))
+			yield* play.click(button("Custom"))
+			const size = HtmlLocator.role("slider", { name: "Size" })
+			yield* play.expect(size).toHaveValue("25")
+			yield* play.type(size, "50")
+			yield* TestHost.settle
+			const slid = mine.replace("SIZE = 2;", "SIZE = 3;")
+			yield* play.expect(shaderCode).toHaveValue(slid)
+			expect(shell.sent.at(-1)).toEqual({ _tag: "EditThemeShader", id: custom.id, shader: slid })
+
+			yield* shell.state(editingTheme({ texture: "Custom", shader: slid }))
+			const another = SHADER_STARTERS[2].shader
+			yield* shell.state(editingTheme({ texture: "Custom", shader: another }))
+			yield* play.expect(shaderCode).toHaveValue(another)
+			yield* play.expect(size).toBeAbsent()
+			// Another texture puts the panel away; so does another theme.
+			yield* play.click(button("Silk"))
+			yield* play.expect(shaderCode).toBeAbsent()
+			expect(shell.sent.at(-1)).toMatchObject({ _tag: "EditTheme", backdrop: { texture: "Silk" } })
+		}),
+	))
+
+it("asks for no shader once its theme is not the one worn", () =>
+	run(
+		Effect.gen(function* () {
+			const { shell, play } = yield* mount
+			const typed = `${mine}\n`
+			for (const away of ["Silk", custom.name]) {
+				yield* shell.state(editingTheme({ texture: "Custom", shader: mine }))
+				yield* play.click(button("Custom"))
+				yield* play.type(shaderCode, typed)
+				yield* play.click(button(away))
+				yield* TestClock.adjust(SHADER_WAIT_MS * 2)
+				yield* TestHost.settle
+				yield* shell.state(testBrowser)
+				yield* TestClock.adjust(THEME_EDITOR_EXIT_MS)
+			}
+			expect(tags(shell.sent)).toEqual(expect.arrayContaining(["EditTheme", "SelectTheme"]))
+			expect(shell.sent).not.toContainEqual({ _tag: "EditThemeShader", id: custom.id, shader: typed })
 		}),
 	))
 
@@ -478,5 +643,17 @@ it("applies window opacity as a fraction and disables the slider when unsupporte
 				settingsOn("Appearance", { ...twoProfiles, windowTranslucency: "Unsupported" }),
 			)
 			yield* play.expect(opacity).toHaveAttribute("disabled")
+		}),
+	))
+
+it("turns off auto-archiving inactive tabs from General settings", () =>
+	withBrowserPlay(({ play }, browser) =>
+		Effect.gen(function* () {
+			browser.runUserAction("ShowSettings", "Ui")
+			yield* publish
+			const never = HtmlLocator.role("radio", { name: "Never" })
+			yield* play.click(never)
+			yield* publishUntil("archive after Never", () => browser.state().archive.after === "Never")
+			yield* play.expect(never).toHaveAttribute("aria-checked", "true")
 		}),
 	))

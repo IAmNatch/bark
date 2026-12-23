@@ -4,7 +4,7 @@
  * contract while `Onboarding.ts` is `barkScreen`.
  */
 import { UI } from "@mapletechlabs/tessera/ui"
-import { Schema } from "effect"
+import { Equal, Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { NativeClass } from "../native-contract.ts"
 import type { Drawn } from "./overlays.ts"
@@ -114,6 +114,10 @@ export const OnboardingView = UI.extension({
 	platforms: ["web"],
 })
 
+type ObView = typeof OnboardingView.props.Type
+/** Shows what comes next on the parts already drawn, or says that they have to be drawn again. */
+type Update<A> = (next: A) => boolean
+
 const decodeOb = Schema.decodeUnknownOption(OnboardingView.props)
 const decodeKey = Schema.decodeUnknownOption(Schema.Struct({ key: Schema.String }))
 
@@ -123,10 +127,15 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 		{
 			create: (kit, fire) => {
 				const node = kit.el("div", { class: NativeClass.obLayer })
+				kit.append(node, kit.el("div", { class: NativeClass.obWindow, "aria-hidden": "true" }))
 				let obBox: typeof node | undefined
 				let stepNode: typeof node | undefined
-				let lastStepKey = ""
+				let stepKey: string | undefined
+				/** What the step holds, and how it takes the next view of the same step. */
+				let contents: Array<typeof node> = []
+				let updateStep: Update<ObView> = () => false
 				let dotsNode: typeof node | undefined
+				let dots: ObView["dots"] | undefined
 				let lastFocusRev = 0
 
 				const renderNote = (note: typeof ObNoteData.Type) => {
@@ -205,6 +214,328 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 					return wrap
 				}
 
+				/** Draws what a step holds into `step`, and how it takes the step's next view (`updateStep`). */
+				const drawStep = (v: ObView, step: typeof node) => {
+					contents = []
+					const put = (part: typeof node) => {
+						contents.push(part)
+						kit.append(step, part)
+					}
+					const h1 = kit.el("h1", { class: "ob-title", id: "ob-title" })
+					const title = kit.text(v.title)
+					kit.append(h1, title)
+					const detail = kit.el("p", { class: "ob-detail" })
+					const detailText = kit.text(v.detail)
+					kit.append(detail, detailText)
+					put(h1)
+					put(detail)
+
+					const blocks: Array<Update<ObView["blocks"][number]>> = []
+					let privacy: typeof node | undefined
+					for (const block of v.blocks) {
+						// A block with nothing that changes in place is drawn again when it does.
+						let update: Update<typeof block> = (next) => Equal.equals(next, block)
+						if (block._tag === "Skeleton") {
+							const skel = kit.el("div", {
+								class: "ob-parts ob-skeleton",
+								"aria-hidden": "true",
+							})
+							for (let i = 0; i < block.count; i++)
+								kit.append(skel, kit.el("span", { class: "ob-bone" }))
+							put(skel)
+						} else if (block._tag === "Parts") {
+							const classOf = (extra: string) =>
+								extra === "" ? "ob-parts" : `ob-parts ${extra}`
+							const rows: Array<Update<typeof ObPartRowData.Type>> = []
+							const parts = kit.el("div", {
+								class: classOf(block.extraClass),
+								role: block.role ?? undefined,
+								"aria-label": block.ariaLabel ?? undefined,
+							})
+							for (const row of block.rows) {
+								const btn = kit.el("button", {
+									type: "button",
+									class: `${NativeClass.obPart} ${row.extraClass}`,
+									role: row.role ?? undefined,
+									"aria-checked": row.checked === null ? undefined : ariaFlag(row.checked),
+									"aria-pressed": ariaFlag(row.pressed),
+								})
+								const sw = kit.el("span", {
+									class: "ob-part-swatch",
+									"aria-hidden": row.swatchLetter !== null ? "true" : undefined,
+								})
+								if (row.swatchGlyph !== null) {
+									kit.append(
+										sw,
+										kit.el("span", {
+											class: `icon icon-${row.swatchGlyph}`,
+											"aria-hidden": "true",
+										}),
+									)
+								} else if (row.swatchLetter !== null) {
+									const letter = kit.el("span", { class: "ob-tile-letter" })
+									kit.append(letter, kit.text(row.swatchLetter))
+									kit.append(sw, letter)
+								}
+								const txt = kit.el("span", { class: "ob-part-text" })
+								const tSpan = kit.el("span", { class: "ob-part-title" })
+								const titleText = kit.text(row.title)
+								kit.append(tSpan, titleText)
+								const mSpan = kit.el("span", { class: "ob-part-meta" })
+								const metaText = kit.text(row.meta)
+								kit.append(mSpan, metaText)
+								kit.append(txt, tSpan)
+								kit.append(txt, mSpan)
+								kit.append(btn, sw)
+								kit.append(btn, txt)
+								if (row.tiles !== null) kit.append(btn, renderTiles(row.tiles))
+								const tick = kit.el("span", { class: "ob-tick" })
+								kit.append(
+									tick,
+									kit.el("span", { class: "icon icon-check", "aria-hidden": "true" }),
+								)
+								kit.append(btn, tick)
+								const id = row.id
+								const enterId = row.enterAction
+								if (enterId !== null) {
+									kit.on(
+										btn,
+										{
+											click: (_payload, onMessage) =>
+												fire("clickPart", { id }, onMessage),
+											keydown: (payload, onMessage) => {
+												const k = decodeKey(payload)
+												return k._tag === "Some" && k.value.key === "Enter"
+													? fire("enterPart", { id: enterId }, onMessage)
+													: false
+											},
+										},
+										{ keydown: { preventDefault: true } },
+									)
+								} else {
+									kit.on(btn, {
+										click: (_payload, onMessage) => fire("clickPart", { id }, onMessage),
+									})
+								}
+								kit.append(parts, btn)
+								rows.push((next) => {
+									const { checked, pressed, title, meta } = row
+									if (!Equal.equals({ ...next, checked, pressed, title, meta }, row))
+										return false
+									kit.setText(titleText, next.title)
+									kit.setText(metaText, next.meta)
+									if (next.checked !== null)
+										kit.attr(btn, "aria-checked", ariaFlag(next.checked))
+									kit.attr(btn, "aria-pressed", ariaFlag(next.pressed))
+									return true
+								})
+							}
+							update = (next) => {
+								if (
+									next._tag !== "Parts" ||
+									next.role !== block.role ||
+									next.ariaLabel !== block.ariaLabel ||
+									next.rows.length !== rows.length
+								)
+									return false
+								kit.attr(parts, "class", classOf(next.extraClass))
+								return next.rows.every((row, i) => rows[i]?.(row) === true)
+							}
+							if (block.extraClass === "ob-usage") {
+								privacy = kit.el("div", { class: NativeClass.obPrivacy })
+								kit.append(privacy, parts)
+								put(privacy)
+							} else put(parts)
+						} else if (block._tag === "Note") {
+							if (block.note._tag === "Privacy" && privacy) {
+								kit.append(
+									privacy,
+									kit.el("div", { class: "ob-divider", "aria-hidden": "true" }),
+								)
+								kit.append(privacy, renderNote(block.note))
+							} else put(renderNote(block.note))
+						} else if (block._tag === "Progress") {
+							const prog = kit.el("div", { class: "ob-progress" })
+							const bar = kit.el("div", {
+								class: NativeClass.obBar,
+								role: "progressbar",
+								"aria-label": "Import progress",
+								"aria-valuemin": block.valueMin ?? undefined,
+								"aria-valuemax": block.valueMax ?? undefined,
+								"aria-valuenow": block.valueNow ?? undefined,
+							})
+							const fill = kit.el("span", {
+								class: "ob-bar-fill",
+								"data-fraction": String(block.fraction),
+							})
+							kit.append(bar, fill)
+							kit.append(prog, bar)
+							let keychain: typeof node | undefined
+							const showKeychain = (shown: boolean) => {
+								if (shown === (keychain !== undefined)) return
+								if (keychain !== undefined) kit.remove(keychain)
+								keychain = shown ? renderNote({ _tag: "Keychain" }) : undefined
+								if (keychain !== undefined) kit.append(prog, keychain)
+							}
+							showKeychain(block.showKeychain)
+							put(prog)
+							update = (next) => {
+								if (next._tag !== "Progress") return false
+								kit.attr(bar, "aria-valuemin", next.valueMin ?? undefined)
+								kit.attr(bar, "aria-valuemax", next.valueMax ?? undefined)
+								kit.attr(bar, "aria-valuenow", next.valueNow ?? undefined)
+								kit.attr(fill, "data-fraction", String(next.fraction))
+								showKeychain(next.showKeychain)
+								return true
+							}
+						} else if (block._tag === "Skipped") {
+							const p = kit.el("p", { class: "ob-detail ob-skipped" })
+							kit.append(p, kit.text(block.text))
+							put(p)
+						} else if (block._tag === "Problems") {
+							const ul = kit.el("ul", { class: "ob-problems" })
+							for (const prob of block.items) {
+								const li = kit.el("li")
+								kit.append(li, kit.text(prob))
+								kit.append(ul, li)
+							}
+							put(ul)
+						} else if (block._tag === "ThemePreview") {
+							const nameP = kit.el("p", { class: "ob-theme-name", "aria-live": "polite" })
+							const nameText = kit.text(block.themeName)
+							kit.append(nameP, nameText)
+							const buttons: Array<typeof node> = []
+
+							const swatches = kit.el("div", {
+								class: "ob-swatches",
+								role: "group",
+								"aria-label": "Themes",
+							})
+							for (const sw of block.swatches) {
+								const btn = kit.el("button", {
+									type: "button",
+									class: NativeClass.obSwatch,
+									title: sw.name,
+									"data-theme": sw.id,
+									"aria-label": sw.name,
+									"aria-pressed": ariaFlag(sw.selected),
+								})
+								const id = sw.id
+								kit.on(btn, {
+									click: (_payload, onMessage) => fire("pickTheme", { id }, onMessage),
+								})
+								buttons.push(btn)
+								kit.append(swatches, btn)
+							}
+							put(swatches)
+							put(nameP)
+							update = (next) => {
+								if (
+									next._tag !== "ThemePreview" ||
+									next.swatches.length !== buttons.length ||
+									next.swatches.some((sw, i) => sw.id !== block.swatches[i]?.id)
+								)
+									return false
+								kit.setText(nameText, next.themeName)
+								buttons.forEach((button, i) => {
+									const sw = next.swatches[i]
+									if (!sw) return
+									kit.attr(button, "aria-pressed", ariaFlag(sw.selected))
+									kit.attr(button, "aria-label", sw.name)
+									kit.attr(button, "title", sw.name)
+								})
+								return true
+							}
+						}
+						blocks.push(update)
+					}
+
+					const footer = v.footer
+					let updateFooter: Update<ObView["footer"]> = (next) => next === null
+					if (footer !== null) {
+						const foot = kit.el("footer", { class: "ob-footer" })
+						if (footer.aside !== null) {
+							const aside = kit.el("span", { class: "ob-aside" })
+							kit.append(aside, kit.text(footer.aside))
+							kit.append(foot, aside)
+						}
+						let secondary: typeof foot | undefined
+						if (footer.showNotNow) {
+							const notNow = kit.el("button", {
+								type: "button",
+								class: NativeClass.obButton,
+							})
+							kit.append(notNow, kit.text("Not Now"))
+							kit.on(
+								notNow,
+								{
+									click: (_payload, onMessage) => fire("notNow", {}, onMessage),
+									keydown: (payload, onMessage) => {
+										const k = decodeKey(payload)
+										return k._tag === "Some" && k.value.key === "Enter"
+											? fire("enterNotNow", {}, onMessage)
+											: false
+									},
+								},
+								{ keydown: { preventDefault: true } },
+							)
+							secondary = notNow
+						}
+						const primary = kit.el("button", {
+							type: "button",
+							class: "ob-button primary",
+							"aria-disabled": ariaFlag(footer.primaryDisabled),
+						})
+						const label = kit.el("span")
+						const labelText = kit.text(footer.primaryLabel)
+						kit.append(label, labelText)
+						const kbd = kit.el("kbd", { "aria-hidden": "true" })
+						kit.append(kbd, kit.text("↵"))
+						kit.append(primary, label)
+						kit.append(primary, kbd)
+						kit.on(primary, {
+							click: (_payload, onMessage) => fire("primary", {}, onMessage),
+						})
+						kit.append(foot, primary)
+						if (secondary) kit.append(foot, secondary)
+						put(foot)
+						updateFooter = (next) => {
+							if (
+								next === null ||
+								next.aside !== footer.aside ||
+								next.showNotNow !== footer.showNotNow
+							)
+								return false
+							kit.setText(labelText, next.primaryLabel)
+							kit.attr(primary, "aria-disabled", ariaFlag(next.primaryDisabled))
+							return true
+						}
+					}
+
+					updateStep = (next) => {
+						kit.setText(title, next.title)
+						kit.setText(detailText, next.detail)
+						return (
+							next.blocks.length === blocks.length &&
+							next.blocks.every((block, i) => blocks[i]?.(block) === true) &&
+							updateFooter(next.footer)
+						)
+					}
+				}
+
+				const renderDots = (at: ObView["dots"]) => {
+					const row = kit.el("div", {
+						class: NativeClass.obDots,
+						"data-index": String(at.index),
+						role: "img",
+						"aria-label": `Step ${at.index + 1} of ${at.count}`,
+					})
+					for (let i = 0; i < at.count; i++)
+						kit.append(row, kit.el("span", { class: i > at.index ? "ob-dot after" : "ob-dot" }))
+					kit.append(row, kit.el("span", { class: "ob-dot-here" }))
+					return row
+				}
+
 				return {
 					node,
 					set: (args) => {
@@ -216,11 +547,12 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								kit.remove(obBox)
 								obBox = undefined
 								stepNode = undefined
-								lastStepKey = ""
+								stepKey = undefined
 							}
 							if (dotsNode !== undefined) {
 								kit.remove(dotsNode)
 								dotsNode = undefined
+								dots = undefined
 							}
 							return
 						}
@@ -230,257 +562,39 @@ export const welcomeExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								"aria-labelledby": "ob-title",
 								tabindex: "-1",
 							})
+							kit.append(
+								obBox,
+								kit.el("div", { class: NativeClass.obLogo, "aria-hidden": "true" }),
+							)
 							kit.append(node, obBox)
 						}
 						const obClasses = [NativeClass.ob, `ob-${v.step.toLowerCase()}`]
 						if (v.leaving) obClasses.push(NativeClass.leaving)
 						kit.attr(obBox, "class", obClasses.join(" "))
 
-						// Recreate step container when stepKey changes so Rune plays enter animation afresh.
-						if (stepNode !== undefined) kit.remove(stepNode)
-						lastStepKey = v.stepKey
-						stepNode = kit.el("div", { class: NativeClass.obStep, "data-step-key": lastStepKey })
-
-						const h1 = kit.el("h1", { class: "ob-title", id: "ob-title" })
-						kit.append(h1, kit.text(v.title))
-						const detail = kit.el("p", { class: "ob-detail" })
-						kit.append(detail, kit.text(v.detail))
-						kit.append(stepNode, h1)
-						kit.append(stepNode, detail)
-
-						for (const block of v.blocks) {
-							if (block._tag === "Skeleton") {
-								const skel = kit.el("div", {
-									class: "ob-parts ob-skeleton",
-									"aria-hidden": "true",
-								})
-								for (let i = 0; i < block.count; i++)
-									kit.append(skel, kit.el("span", { class: "ob-bone" }))
-								kit.append(stepNode, skel)
-							} else if (block._tag === "Parts") {
-								const parts = kit.el("div", {
-									class:
-										block.extraClass === "" ? "ob-parts" : `ob-parts ${block.extraClass}`,
-									role: block.role ?? undefined,
-									"aria-label": block.ariaLabel ?? undefined,
-								})
-								for (const row of block.rows) {
-									const btn = kit.el("button", {
-										type: "button",
-										class: `${NativeClass.obPart} ${row.extraClass}`,
-										role: row.role ?? undefined,
-										"aria-checked":
-											row.checked === null ? undefined : ariaFlag(row.checked),
-										"aria-pressed": ariaFlag(row.pressed),
-									})
-									const sw = kit.el("span", {
-										class: "ob-part-swatch",
-										"aria-hidden": row.swatchLetter !== null ? "true" : undefined,
-									})
-									if (row.swatchGlyph !== null) {
-										kit.append(
-											sw,
-											kit.el("span", {
-												class: `icon icon-${row.swatchGlyph}`,
-												"aria-hidden": "true",
-											}),
-										)
-									} else if (row.swatchLetter !== null) {
-										const letter = kit.el("span", { class: "ob-tile-letter" })
-										kit.append(letter, kit.text(row.swatchLetter))
-										kit.append(sw, letter)
-									}
-									const txt = kit.el("span", { class: "ob-part-text" })
-									const tSpan = kit.el("span", { class: "ob-part-title" })
-									kit.append(tSpan, kit.text(row.title))
-									const mSpan = kit.el("span", { class: "ob-part-meta" })
-									kit.append(mSpan, kit.text(row.meta))
-									kit.append(txt, tSpan)
-									kit.append(txt, mSpan)
-									kit.append(btn, sw)
-									kit.append(btn, txt)
-									if (row.tiles !== null) kit.append(btn, renderTiles(row.tiles))
-									const tick = kit.el("span", { class: "ob-tick" })
-									kit.append(
-										tick,
-										kit.el("span", { class: "icon icon-check", "aria-hidden": "true" }),
-									)
-									kit.append(btn, tick)
-									const id = row.id
-									const enterId = row.enterAction
-									if (enterId !== null) {
-										kit.on(
-											btn,
-											{
-												click: (_payload, onMessage) =>
-													fire("clickPart", { id }, onMessage),
-												keydown: (payload, onMessage) => {
-													const k = decodeKey(payload)
-													return k._tag === "Some" && k.value.key === "Enter"
-														? fire("enterPart", { id: enterId }, onMessage)
-														: false
-												},
-											},
-											{ keydown: { preventDefault: true } },
-										)
-									} else {
-										kit.on(btn, {
-											click: (_payload, onMessage) =>
-												fire("clickPart", { id }, onMessage),
-										})
-									}
-									kit.append(parts, btn)
-								}
-								kit.append(stepNode, parts)
-							} else if (block._tag === "Note") {
-								kit.append(stepNode, renderNote(block.note))
-							} else if (block._tag === "Progress") {
-								const prog = kit.el("div", { class: "ob-progress" })
-								const bar = kit.el("div", {
-									class: NativeClass.obBar,
-									role: "progressbar",
-									"aria-label": "Import progress",
-									"aria-valuemin": block.valueMin ?? undefined,
-									"aria-valuemax": block.valueMax ?? undefined,
-									"aria-valuenow": block.valueNow ?? undefined,
-								})
-								kit.append(
-									bar,
-									kit.el("span", {
-										class: "ob-bar-fill",
-										"data-fraction": String(block.fraction),
-									}),
-								)
-								kit.append(prog, bar)
-								if (block.showKeychain) kit.append(prog, renderNote({ _tag: "Keychain" }))
-								kit.append(stepNode, prog)
-							} else if (block._tag === "Skipped") {
-								const p = kit.el("p", { class: "ob-detail ob-skipped" })
-								kit.append(p, kit.text(block.text))
-								kit.append(stepNode, p)
-							} else if (block._tag === "Problems") {
-								const ul = kit.el("ul", { class: "ob-problems" })
-								for (const prob of block.items) {
-									const li = kit.el("li")
-									kit.append(li, kit.text(prob))
-									kit.append(ul, li)
-								}
-								kit.append(stepNode, ul)
-							} else if (block._tag === "ThemePreview") {
-								const win = kit.el("div", {
-									class: NativeClass.obWindow,
-									"aria-hidden": "true",
-								})
-								const side = kit.el("span", { class: "ob-window-side" })
-								kit.append(side, kit.el("span", { class: "ob-window-lights" }))
-								kit.append(side, kit.el("span", { class: "ob-window-field" }))
-								const favs = kit.el("span", { class: "ob-window-favorites" })
-								kit.append(favs, kit.el("span"))
-								kit.append(favs, kit.el("span"))
-								kit.append(favs, kit.el("span"))
-								kit.append(side, favs)
-								kit.append(side, kit.el("span", { class: "ob-window-row" }))
-								kit.append(side, kit.el("span", { class: "ob-window-row selected" }))
-								kit.append(side, kit.el("span", { class: "ob-window-row short" }))
-								const page = kit.el("span", { class: "ob-window-page" })
-								kit.append(page, kit.el("span", { class: "wide" }))
-								kit.append(page, kit.el("span"))
-								kit.append(page, kit.el("span", { class: "short" }))
-								kit.append(win, side)
-								kit.append(win, page)
-								kit.append(stepNode, win)
-
-								const nameP = kit.el("p", { class: "ob-theme-name", "aria-live": "polite" })
-								kit.append(nameP, kit.text(block.themeName))
-								kit.append(stepNode, nameP)
-
-								const swatches = kit.el("div", {
-									class: "ob-swatches",
-									role: "group",
-									"aria-label": "Themes",
-								})
-								for (const sw of block.swatches) {
-									const btn = kit.el("button", {
-										type: "button",
-										class: NativeClass.obSwatch,
-										title: sw.name,
-										"data-theme": sw.id,
-										"aria-label": sw.name,
-										"aria-pressed": ariaFlag(sw.selected),
-									})
-									const id = sw.id
-									kit.on(btn, {
-										click: (_payload, onMessage) => fire("pickTheme", { id }, onMessage),
-									})
-									kit.append(swatches, btn)
-								}
-								kit.append(stepNode, swatches)
-							}
-						}
-
-						if (v.footer !== null) {
-							const foot = kit.el("footer", { class: "ob-footer" })
-							if (v.footer.aside !== null) {
-								const aside = kit.el("span", { class: "ob-aside" })
-								kit.append(aside, kit.text(v.footer.aside))
-								kit.append(foot, aside)
-							}
-							if (v.footer.showNotNow) {
-								const notNow = kit.el("button", {
-									type: "button",
-									class: NativeClass.obButton,
-								})
-								kit.append(notNow, kit.text("Not Now"))
-								kit.on(
-									notNow,
-									{
-										click: (_payload, onMessage) => fire("notNow", {}, onMessage),
-										keydown: (payload, onMessage) => {
-											const k = decodeKey(payload)
-											return k._tag === "Some" && k.value.key === "Enter"
-												? fire("enterNotNow", {}, onMessage)
-												: false
-										},
-									},
-									{ keydown: { preventDefault: true } },
-								)
-								kit.append(foot, notNow)
-							}
-							const primary = kit.el("button", {
-								type: "button",
-								class: "ob-button primary",
-								"aria-disabled": ariaFlag(v.footer.primaryDisabled),
+						// Rune plays the entrance whenever `ob-step` is a new part, so a step keeps its own for as
+						// long as it is on screen. What changes on it is changed in place, which keeps keyboard
+						// focus and Rune's motion too, or drawn again inside it when it has other parts.
+						if (stepNode === undefined || stepKey !== v.stepKey) {
+							if (stepNode !== undefined) kit.remove(stepNode)
+							stepNode = kit.el("div", {
+								class: NativeClass.obStep,
+								"data-step-key": v.stepKey,
 							})
-							const label = kit.el("span")
-							kit.append(label, kit.text(v.footer.primaryLabel))
-							const kbd = kit.el("kbd", { "aria-hidden": "true" })
-							kit.append(kbd, kit.text("↵"))
-							kit.append(primary, label)
-							kit.append(primary, kbd)
-							kit.on(primary, {
-								click: (_payload, onMessage) => fire("primary", {}, onMessage),
-							})
-							kit.append(foot, primary)
-							kit.append(stepNode, foot)
+							stepKey = v.stepKey
+							kit.append(obBox, stepNode)
+							drawStep(v, stepNode)
+						} else if (!updateStep(v)) {
+							for (const part of contents) kit.remove(part)
+							drawStep(v, stepNode)
 						}
 
-						kit.append(obBox, stepNode)
-
-						if (dotsNode !== undefined) kit.remove(dotsNode)
-						dotsNode = kit.el("div", {
-							class: NativeClass.obDots,
-							"data-index": String(v.dots.index),
-							role: "img",
-							"aria-label": `Step ${v.dots.index + 1} of ${v.dots.count}`,
-						})
-						for (let i = 0; i < v.dots.count; i++) {
-							kit.append(
-								dotsNode,
-								kit.el("span", { class: i > v.dots.index ? "ob-dot after" : "ob-dot" }),
-							)
+						if (dotsNode === undefined || !Equal.equals(dots, v.dots)) {
+							if (dotsNode !== undefined) kit.remove(dotsNode)
+							dots = v.dots
+							dotsNode = renderDots(v.dots)
+							kit.append(node, dotsNode)
 						}
-						kit.append(dotsNode, kit.el("span", { class: "ob-dot-here" }))
-						kit.append(node, dotsNode)
 
 						if (v.focusRev !== lastFocusRev) {
 							lastFocusRev = v.focusRev

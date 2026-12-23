@@ -704,7 +704,7 @@ wrap_find_handler! {
             browser: Option<&mut Browser>,
             _identifier: ::std::os::raw::c_int,
             count: ::std::os::raw::c_int,
-            _selection_rect: Option<&Rect>,
+            selection_rect: Option<&Rect>,
             active_match_ordinal: ::std::os::raw::c_int,
             final_update: ::std::os::raw::c_int,
         ) {
@@ -719,6 +719,9 @@ wrap_find_handler! {
                 let moved = active_match_ordinal > 0 && active_match_ordinal != search.active;
                 if moved {
                     search.active = active_match_ordinal;
+                    search.rect = selection_rect
+                        .filter(|rect| rect.height > 0)
+                        .map(|rect| (rect.y, rect.y + rect.height));
                 }
                 if final_update == 1 {
                     search.matches = Some(count);
@@ -728,10 +731,10 @@ wrap_find_handler! {
                 let step =
                     count > 0 && search.active == 0 && !std::mem::replace(&mut search.stepped, true);
                 let again = step.then(|| (search.text.clone(), search.forward));
-                Some((search.request, search.matches?, search.active, again))
+                Some((search.request, search.matches?, search.active, search.rect, again))
             })
             .flatten();
-            let Some((request, matches, active, again)) = told else { return };
+            let Some((request, matches, active, rect, again)) = told else { return };
             if let Some((text, forward)) = again {
                 // The active match is told as the step lands, unless the shell asked another search,
                 // or none, meanwhile.
@@ -760,6 +763,7 @@ wrap_find_handler! {
                     "found": matches > 0,
                     "matches": matches,
                     "active": active,
+                    "rect": rect.map(|(top, bottom)| json!({ "top": top, "bottom": bottom })),
                 }),
             );
         }
@@ -1385,6 +1389,9 @@ wrap_dev_tools_message_observer! {
             let Some(id) = page_of(browser) else { return 0 };
             let driven = driven(id);
             if !driven {
+                if message.is_some_and(unused_runtime_event) {
+                    return 1;
+                }
                 if !hears_frames(id) {
                     return 0;
                 }

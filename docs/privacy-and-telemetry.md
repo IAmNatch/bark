@@ -12,12 +12,13 @@ install keeps the choice it had. A first launch closed before it answers stays u
 is not asked again: Settings ▸ Privacy answers it.
 
 - **Usage events.** Which features are used (`action_used` from the menu or the UI, `command_used` for the
-  sidebar's and Settings' controls), how the browser looks at launch (`app_launched`: counts of profiles,
-  tabs by zone, folders and extensions, and where the address bar is), installs and updates, agents
-  connecting, and a process crashing or being killed (`process_gone`: its kind, such as `Renderer` or
-  `GPU`, and why, such as `crashed` or `oom`, never the page it showed). With them, on the install's person in Maple, what it runs on: Bark's, Electron's and
-  Chromium's versions, the platform, the chip's architecture and the system's version. `usage.ts` decides what is sent, and never sends a page's address or title, a name, an
-  extension's id or anything typed.
+  sidebar's and Settings' controls), how the browser looks at launch (`app_launched`: counts of profiles, tabs
+  by zone, folders and extensions, and where the address bar is), installs and updates, agents connecting, and
+  a process crashing or being killed (`process_gone`: its kind, such as `Renderer` or `GPU`, and why, such as
+  `crashed` or `oom`, never the page it showed). With them, on the install's person in Maple, what it runs on:
+  Bark's, Chromium's and WebKit's versions, the platform, the chip's architecture and the system's version.
+  `usage.ts` decides what is sent, and never sends a page's address or title, a name, an extension's id or
+  anything typed.
 - **Spans and logs.** The shell's own spans (`Browser.startProfile`, `Arc.readLibrary`…) and its warnings
   and errors, with their stacks, so a failure on someone's Mac can be seen. An exception or rejection
   nothing caught is logged as an error too, the first 20 of a run (`failures.ts`). A failure to start is
@@ -38,12 +39,12 @@ downloads EasyList and EasyPrivacy from easylist.to. It contacts ublockorigin.gi
 uBlock lists you enable in Settings ▸ Privacy. List requests use HTTPS `GET` without cookies or an id.
 You can turn off all downloads and keep using the bundled domain list. See [Ad and tracker blocking](content-blocking.md).
 
-A native crash leaves a minidump in the profile's `Crashpad` folder (`crashReporter`, which uploads
-nothing); only the `process_gone` event says one happened.
+Bark writes no crash dump of its own and uploads none: macOS keeps its report of a native crash in
+`~/Library/Logs/DiagnosticReports`, and only the `process_gone` event says one happened.
 
 Settings ▸ Privacy ▸ Share anonymous usage turns off usage events, spans and logs at once (what is still
 waiting to be sent included), leaving only the daily count above; Privacy policy beside it opens the policy.
-A `telemetry.json` that cannot be read counts as asked and off. Run as `electron .`, nothing is sent unless
+A `telemetry.json` that cannot be read counts as asked and off. Run from the workspace, nothing is sent unless
 `BARK_TELEMETRY=1`; `BARK_TELEMETRY=0` turns everything off, including the daily count.
 
 Bark carries no Maple key. It posts to `events.barkbrowser.com`, a Cloudflare Worker (`apps/events`) that

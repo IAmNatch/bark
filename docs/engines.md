@@ -11,7 +11,7 @@ Windows and Linux have development builds with Chromium.
 Install Bun 1.5 or later (`bun upgrade --canary` until it is released) and a current stable Rust
 toolchain. On Windows use the MSVC toolchain
 with Visual Studio C++ Build Tools, CMake and the Windows SDK. On Linux use an X11 or XWayland
-session with a Vulkan driver, a C/C++ toolchain, pkg-config, GLib and Chromium's runtime
+session with a Vulkan driver, a C/C++ toolchain, CMake, Ninja, pkg-config, GLib and Chromium's runtime
 dependencies including GTK, NSS, ALSA and libxkbcommon-x11. On Debian and Ubuntu, install
 `libxkbcommon-dev` for linking and `libxkbcommon-x11-0` at runtime. The launcher selects X11 for Rune
 so it can embed Chromium child windows. A native Wayland session needs XWayland.
@@ -274,7 +274,23 @@ The [AppKit adapter](../apps/shell/native/macos/AppHost.swift) stacks website vi
 detached command gets a [document](../apps/ui/src/rune/Document.ts) with its own Effect UI subscriptions,
 key handlers and Metal layer. The [panel recipes](../apps/ui/src/rune/Panels.ts) position popovers
 from Rune's hit rectangles. WebKit draws website content including the live page inside a Little Arc
-or Peek window.
+or Peek window. Two seconds after a surface last showed anything (a palette that closed, a hidden view),
+its layer [gives back its drawables](../apps/ui/native/rune/Frames.swift), each the size of the window, but
+for the one it last showed, and takes them again with its next frame. The window's own layer does the same
+two seconds after the window last drew (`WindowRest`), while it goes on showing its last frame.
+
+Nothing in a window at rest should draw: every frame is one of the whole window, for Bark and for
+WindowServer. The open Favorite's [ring](../apps/ui/native/rune/src/metal.rs) turns twice as the Favorite
+opens and then rests. An agent's [orb](../apps/ui/native/rune/Orb.swift) moves for as long as the agent holds
+its tab, so its motion is no frame of Rune's: a Metal shader draws one six-second round of it, once for each
+accent and size, as the frames of one small image, and Core Animation plays them at 30 a second in a layer of
+its own. The layer is over Rune's and under the pages and panels, where Rune last drew the orb and cut to its
+list ([orb.rs](../apps/ui/native/rune/src/orb.rs)). With Reduce Motion it shows the first frame. A part that
+breathes for long (`breathe`: a download's arrow) is stepped at 10 to 30 frames a second, the fewest that
+look smooth ([dress.rs](../apps/ui/native/rune/src/dress.rs)). Start Bark with `BARK_RUNE_FPS=1` to print how
+many frames the window and each
+surface drew in every second.
+
 [Native toasts](../apps/ui/native/rune/Toast.swift) sit above the page, pass clicks
 through, announce their text to assistive technology and respect Reduce Motion.
 On macOS 26 and later, toasts, the zoom readout and [link previews](../apps/ui/native/rune/LinkPreview.swift)
@@ -339,7 +355,7 @@ where it goes, so a file the person has yet to be asked about writes nothing. It
 itself (Retry) goes to the address out of sight in the profile's store, as a tab would, so the site
 gets its cookies. The macOS desktop handles file dragging and Dock progress.
 
-Bark builds window shortcuts and the [macOS menu bar](../apps/shell/src/macos/app-menu.ts)
+Bark builds window shortcuts and the [macOS menu bar](../apps/shell/src/app-menu.ts)
 from the [action registry](../packages/protocol/src/actions.ts). The [native menu](../apps/shell/native/macos/Menu.swift)
 sends choices to Bark, which handles them for the focused window.
 AppKit matches only the keys registered for that window.
@@ -424,7 +440,7 @@ stopped load) is ended from `isLoading`, so no tab spins for ever.
   (`PageMenus` in [`PageEngine.swift`](../apps/shell/native/webkit/PageEngine.swift), `Session.setPageMenu`).
   WebKit's menu opens with no time to ask the shell, so each profile's items wait in the native process.
 - A link that launches Bark reaches the shell from the app's launcher
-  ([`launcher.swift`](../apps/shell/native/launcher.swift)): those it heard before the shell started in
+  ([`Launcher.swift`](../apps/shell/native/macos/Launcher.swift)): those it heard before the shell started in
   `BARK_LAUNCH_LINKS`, and any after down the shell's standard input, until the window's process takes
   over as Bark.
 - A load that fails shows Bark's error page under Chromium's name for the failure

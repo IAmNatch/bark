@@ -1116,6 +1116,7 @@ export class PageLifecycle extends Context.Service<PageLifecycle>()("bark/browse
 			closePage,
 			closeAsking,
 			letPagesGoForQuit,
+			takeSnapshot,
 			contextMenu,
 			watch,
 			hearPresses,

@@ -83,6 +83,7 @@ const page = (options: PageOptions = {}) => {
 	const timers: Array<{ id: number; fn: () => void; delay: number }> = []
 	const idleCallbacks: Array<{ id: number; fn: () => void }> = []
 	const scheduledDelays: Array<number> = []
+	let now = 0
 	let nextTimer = 1
 	let nextIdle = 1
 	let onMutate: ((records?: ReadonlyArray<unknown>) => void) | undefined
@@ -94,7 +95,9 @@ const page = (options: PageOptions = {}) => {
 		observe(target: unknown, opts: unknown) {
 			observedTargets.push({ target, options: opts })
 		}
-		disconnect() {}
+		disconnect() {
+			observedTargets.length = 0
+		}
 	}
 
 	const document = {
@@ -121,6 +124,7 @@ const page = (options: PageOptions = {}) => {
 	}
 
 	const scope = {
+		performance: { now: () => now },
 		get innerWidth() {
 			return width
 		},
@@ -131,7 +135,9 @@ const page = (options: PageOptions = {}) => {
 		MutationObserver: FakeMutationObserver,
 		getComputedStyle: (target: FakeElement) => target.style,
 		matchMedia: (query: string) => ({
-			matches: query === "(prefers-color-scheme: dark)" ? prefersDark : false,
+			get matches() {
+				return query === "(prefers-color-scheme: dark)" && prefersDark
+			},
 			addEventListener: (_type: string, fn: Listener) => mediaListeners.push(fn),
 		}),
 		addEventListener: (type: string, fn: Listener) =>
@@ -170,6 +176,7 @@ const page = (options: PageOptions = {}) => {
 		while (timers.length > 0 || idleCallbacks.length > 0) {
 			const next = timers.shift()
 			if (next) {
+				now += next.delay
 				next.fn()
 				continue
 			}
@@ -410,6 +417,25 @@ describe("darkPageScript", () => {
 		expect(p.posts).toEqual([["dark", { nativeDark: true }]])
 	})
 
+	it("keeps a single timer through a burst of theme mutations", () => {
+		const p = page()
+		for (let i = 0; i < 60; i++) p.mutate(undefined, false)
+		expect(p.scheduledDelays).toEqual([450])
+		p.body.style.backgroundColor = "rgb(16, 16, 16)"
+		p.flush()
+		expect(p.posts.at(-1)).toEqual(["dark", { nativeDark: true }])
+	})
+
+	it("checks late styles at idle without forcing layout in the load handler", () => {
+		const p = page()
+		const initial = p.hitTests()
+		p.body.style.backgroundColor = "rgb(16, 16, 16)"
+		p.fireWin("load")
+		expect(p.hitTests()).toBe(initial)
+		p.flush()
+		expect(p.posts.at(-1)).toEqual(["dark", { nativeDark: true }])
+	})
+
 	it("reports only when native darkness changes across dynamic theme toggles and BFCache restores", () => {
 		const p = page({
 			body: { backgroundColor: "rgb(19, 19, 20)", color: "rgb(227, 227, 227)" },
@@ -474,11 +500,23 @@ describe("darkPageScript", () => {
 			prefersDark: false,
 			body: { backgroundColor: "rgb(19, 19, 20)", color: "rgb(227, 227, 227)" },
 		})
+		light.mutate()
+		light.setViewport(800, 600)
+		expect(light.observedTargets).toHaveLength(0)
+		expect(light.scheduledDelays).toEqual([])
 		expect(light.hitTests()).toBe(0)
 		expect(light.posts).toEqual([])
 		light.setPrefersDark(true)
 		expect(light.posts).toEqual([["dark", { nativeDark: true }]])
 		expect(light.hitTests()).toBe(2)
+
+		expect(light.observedTargets.length).toBeGreaterThan(0)
+		light.mutate(undefined, false)
+		light.setPrefersDark(false)
+		expect(light.observedTargets).toHaveLength(0)
+		expect(light.hitTests()).toBe(2)
+		light.setPrefersDark(true)
+		expect(light.observedTargets.length).toBeGreaterThan(0)
 
 		// Switching tabs back and forth without mutations does zero probes.
 		const afterDetect = light.hitTests()

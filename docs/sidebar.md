@@ -63,12 +63,14 @@ profile; a tab that is closed, archived, moved away or put in a split leaves the
 are not picked: ⌘-click one to open it.
 
 Shortcuts: ⌘S slides the sidebar away, ⌘D pins or unpins the tab, ⇧⌘C copies its URL (⌥⇧⌘C as a
-Markdown link) and says so in a toast at the page's foot, ⇧⌘2 copies a screenshot of it, ⌘1 to ⌘8 go to the
+Markdown link; Copy Clean URL, in the palette and the File menu, leaves out `utm_source`, `fbclid` and other
+parameters that only track who follows it) and says so in a toast at the page's foot, ⇧⌘2 copies a screenshot of it, ⌘1 to ⌘8 go to the
 tab at that place (⌘9 to the last), counting other profiles’ Favorites while they are [shared](profiles.md),
 and ⌃1 to ⌃9 to the profile at that place. As in Arc and Chrome, ⇧⌘R reloads without the cache, ⌘+, ⌘- and ⌘0 zoom, ⌥⌘U views the page’s source and ⌘P prints. ⌘/ (or Help ▸ Keyboard Shortcuts) lists them all, searchable.
 
 As in Arc, ⌥⌘↓ and ⌥⌘↑ go to the next and previous tab, ⇧⌘K clears Today, ⌥⌘V opens what the clipboard holds
-in a new tab (a link, or a search for anything else; macOS only for now, as Rune cannot read the clipboard on
+in a new tab (a link, or a search for anything else; several links open together in a new Pinned folder, as
+from the [palette](palette.md); macOS only for now, as Rune cannot read the clipboard on
 Windows and Linux), and ⌥⌘N opens a Little Arc. ⌃⇥ is the **tab switcher**:
 a tap goes back to the tab used before, and held, ⌃ shows the five most recent tabs of this session as cards
 (a split is one card), newest first. ⌃⇥ again moves on, ⌃⇧⇥ or ⌃` back, both wrapping (⌃` is Bark's only while the switcher is open: otherwise it is the page's, VS Code for the Web's terminal among them); letting go of ⌃
@@ -159,11 +161,8 @@ tabs and folders under it, and another shows them again; a chevron at the name's
 the name is pointed at. The choice is kept per profile in `profiles.json`. Collapsed, only the open Pinned
 tab stays listed under the name (with the other half of its split, if it is in one). Rename the profile or
 change its icon with a double-click on its name, F2 or ⌘Return on it, or **Edit Name and Icon…** in its
-menu; the name's tooltip says so. A click waits out a double-click (half a second, the interval the
-native host pairs clicks within) before it folds anything, and clicks right after a double-click, or after
-a second click the host did not pair, are let go until half a second passes with none, so renaming never
-folds Pinned on the way. Return on the focused name folds it at once, and so does Space in the web host;
-the native host presses the name on Space as a click does, so there it folds after the same half-second. A
+menu. Each click toggles Pinned immediately. On a double-click, the second click restores the original
+state before the editor opens. Return and Space on the focused name also toggle Pinned immediately. A
 profile with nothing pinned has nothing to fold (Return on its name renames it), and the Private profile's
 name does not fold. A new folder opens collapsed Pinned, as it is named where it shows.
 
@@ -176,4 +175,6 @@ Quitting, relaunching or updating brings the window back as it was: every tab, F
 Today, in its place, with its groups, splits and folders, and the tab on screen shown again. Each tab
 comes back asleep and wakes where it was, with up to 50 pages of Back and Forward either side (their
 addresses and titles, not form or scroll state). The tabs ⇧⌘T can bring back are kept too, in
-`closed-tabs.json`. The Private profile does not come back: nothing of it was kept (see [Profiles](profiles.md)).
+`closed-tabs.json`. On Windows the window opens where it was too, at its size and maximized if it was
+(`window.json`, which [the host](../apps/ui/native/rune/src/place.rs) keeps); if that display is gone, it opens
+in the middle of the main one. The Private profile does not come back: nothing of it was kept (see [Profiles](profiles.md)).

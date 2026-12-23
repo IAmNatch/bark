@@ -78,13 +78,13 @@ class WaitForFirstBeat extends Command.Service<WaitForFirstBeat>()("intro/WaitFo
 }
 
 class WaitForBuild extends Command.Service<WaitForBuild>()("intro/WaitForBuild", {
-	args: {},
+	args: { onboarding: Schema.Boolean },
 	success: IntroMessage,
 	mode: "switch",
 }) {
 	static readonly layer = this.toLayer(
-		Effect.succeed(() =>
-			Effect.sleep(`${INTRO_BEATS.reveal} seconds`).pipe(
+		Effect.succeed(({ onboarding }) =>
+			Effect.sleep(`${onboarding ? INTRO_BEATS.invitation : INTRO_BEATS.reveal} seconds`).pipe(
 				Effect.as(IntroMessage.CompletedWaitForBuild()),
 			),
 		),
@@ -128,7 +128,7 @@ const changedBrowserState = IntroDef.update("ChangedBrowserState", ($, { state }
 	// Asked for with the browser showing: the window is up, so it builds at once.
 	const rebuild = () =>
 		$.evolve({ phase: "Building", replay: true, onboarding, scheme })
-			.run(WaitForBuild.make({}))
+			.run(WaitForBuild.make({ onboarding }))
 			.run(WaitForFirstBeat.make({}))
 			.run(started)
 	// With steps to follow, the cover fades in first and holds still while they are rehearsed, as at launch.
@@ -149,7 +149,7 @@ const changedBrowserState = IntroDef.update("ChangedBrowserState", ($, { state }
 		Match.when("Covering", () =>
 			asked ? $.model : $.evolve({ phase: "Opening" }).run(WaitForOpening.make({})),
 		),
-		Match.when("Building", () =>
+		Match.when(Match.is("Building", "Invitation"), () =>
 			// Closed before it was built: skipped, or another overlay opened over it. Its sound goes with it.
 			asked
 				? $.model
@@ -182,14 +182,16 @@ const IntroNoDeps = IntroDef.make({
 	update: {
 		ChangedBrowserState: changedBrowserState,
 		RequestedSkip: ($) =>
-			$.model.phase !== "Building" && $.model.phase !== "Covering"
+			$.model.phase !== "Building" && $.model.phase !== "Covering" && $.model.phase !== "Invitation"
 				? $.model
 				: $.model.onboarding
 					? $.evolve({ phase: "Onboarding" }).run(FadeIntroSound.make({}))
 					: $.run(closeOverlay),
 		CompletedWaitForWindow: ($) =>
 			$.model.phase === "Covering"
-				? $.evolve({ phase: "Building" }).run(WaitForBuild.make({})).run(WaitForFirstBeat.make({}))
+				? $.evolve({ phase: "Building" })
+						.run(WaitForBuild.make({ onboarding: $.model.onboarding }))
+						.run(WaitForFirstBeat.make({}))
 				: $.model,
 		// Skipped before its first beat, it stays silent.
 		CompletedWaitForFirstBeat: ($) =>
@@ -198,7 +200,7 @@ const IntroNoDeps = IntroDef.make({
 			$.model.phase !== "Building"
 				? $.model
 				: $.model.onboarding
-					? $.evolve({ phase: "Onboarding" })
+					? $.evolve({ phase: "Invitation" })
 					: $.evolve({ phase: "Built" }).run(closeOverlay),
 		FinishedOnboarding: ($) =>
 			$.model.phase === "Onboarding"
@@ -218,6 +220,10 @@ const IntroNoDeps = IntroDef.make({
 		),
 		(model.phase === "Building" || model.phase === "Covering") &&
 			HtmlSubscription.onDocument("keydown", () => IntroMessage.RequestedSkip()),
+		model.phase === "Invitation" &&
+			HtmlSubscription.onDocument("keydown", ({ key }) =>
+				key === "Enter" || key === " " || key === "Escape" ? IntroMessage.RequestedSkip() : undefined,
+			),
 	],
 	view: (h, model) => {
 		const active = model.phase !== "Starting" && model.phase !== "Idle"

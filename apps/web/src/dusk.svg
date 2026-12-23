@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 340" preserveAspectRatio="none">
+	<defs>
+		<radialGradient id="sky" cx="73%" cy="74%" r="77%" gradientTransform="translate(0 -.37) scale(1 1.5)">
+			<stop stop-color="#fff5a8"/>
+			<stop offset=".14" stop-color="#ffb16c"/>
+			<stop offset=".28" stop-color="#fb7985"/>
+			<stop offset=".46" stop-color="#955298"/>
+			<stop offset=".67" stop-color="#483774"/>
+			<stop offset="1" stop-color="#201e48"/>
+		</radialGradient>
+		<linearGradient id="lake">
+			<stop offset=".38" stop-color="#48346c"/>
+			<stop offset=".64" stop-color="#f98b8e"/>
+			<stop offset=".73" stop-color="#ffcf85"/>
+			<stop offset=".8" stop-color="#ed7c8b"/>
+			<stop offset="1" stop-color="#604184"/>
+		</linearGradient>
+		<linearGradient id="shade">
+			<stop stop-color="#17152e" stop-opacity=".85"/>
+			<stop offset=".36" stop-color="#191529" stop-opacity=".48"/>
+			<stop offset=".65" stop-color="#17162b" stop-opacity="0"/>
+		</linearGradient>
+		<linearGradient id="trail" x2="1" y2="0">
+			<stop stop-color="#fff4cc"/>
+			<stop offset="1" stop-color="#ffe2e5" stop-opacity="0"/>
+		</linearGradient>
+		<path id="star" d="M0-6Q.6-.6 4 0Q.6.6 0 6Q-.6.6-4 0Q-.6-.6 0-6" fill="#fff5d5"/>
+		<path id="fir" d="M0 0l-4 22 2-1-6 14 4-2-8 17 5-2-9 16 6-2-11 19 18-3v12h6V78l17 3-10-19 6 2-9-16 5 2-8-17 4 2-6-14 2 1z"/>
+	</defs>
+	<path fill="url(#sky)" d="M0 0H1000V340H0z"/>
+	<g fill="#fff6e3">
+		<circle cx="727" cy="199" r="52" fill="#fff8ca"/>
+		<circle cx="727" cy="199" r="62" opacity=".1"/>
+		<path d="M462 106L634 14 463 108z" fill="url(#trail)"/>
+		<circle cx="462" cy="107" r="2"/>
+		<use href="#star" x="555" y="146"/>
+		<use href="#star" x="342" y="48"/>
+		<use href="#star" x="893" y="79"/>
+		<use href="#star" transform="translate(628 85) scale(.7)"/>
+		<use href="#star" transform="translate(128 37) scale(.55)"/>
+		<path d="M34 79h2m218 197h2m39-237h1m117 23h2m48-40h1m92 3h2m43 101h1m97-99h2m71 76h1m50-59h2m45 82h1m95-96h2M78 311h2m231-104h2m24-88h1m19 137h2m72-61h1m77-72h2m77-55h1m151 10h2m96-47h1m91 67h1m30-30h2" stroke="#fffadf" stroke-linecap="round" stroke-width="1.5" opacity=".8"/>
+	</g>
+	<!-- Thin clouds and overlapping ridgelines beyond the lake. -->
+	<path fill="#fff3cd" opacity=".45" d="M783 161q45-7 67-6l42-4 52 3-58 1-28 4zM505 192l120-9 60 5-75-1zM713 128l40-5 49-2z"/>
+	<path fill="#d96578" d="M0 199Q234 142 395 204T585 194L612 199 635 191 694 216 730 225 749 217 766 220 819 194 834 195 872 172 925 183 1000 140V268H0Z"/>
+	<path fill="#984979" d="M0 209Q260 164 474 218L533 188 576 205 589 202 650 231 692 239H749L793 214 829 208 874 192 891 194 949 168 1000 172V261H0Z"/>
+	<path fill="url(#lake)" d="M0 238H1000V340H0Z"/>
+	<path stroke="#fff4b1" stroke-linecap="round" stroke-width="2" d="M696 241h53m-40 4h53m-78 3h45m-16 5h28m-56 4h35m-15 4h46m-55 6h37m-13 6h29m-49 5h30m-2 9h15m-38 7h30"/>
+	<path fill="#59376d" d="M0 171L246 165 334 195 421 184 483 213 521 218 553 237 646 249 452 253 0 300ZM824 231L922 186 1000 144V249L765 246Z"/>
+	<g fill="#382554">
+		<use href="#fir" transform="translate(491 211) scale(.45)"/>
+		<use href="#fir" transform="translate(478 194) scale(.7)"/>
+		<use href="#fir" transform="translate(468 206) scale(.54)"/>
+		<use href="#fir" transform="translate(503 225) scale(.37)"/>
+		<use href="#fir" transform="translate(522 239) scale(.3)"/>
+		<path d="M0 206C207 148 401 211 486 243S605 256 634 268L455 274 192 330H0Z"/>
+	</g>
+	<g fill="#1b172f">
+		<path d="M0 246Q162 225 292 279T558 307C685 305 741 246 829 244C916 244 934 219 1000 201V340H0Z"/>
+		<use href="#fir" transform="translate(978 87) scale(1.7)"/>
+		<use href="#fir" transform="translate(935 144) scale(1.16)"/>
+		<use href="#fir" transform="translate(911 181) scale(.8)"/>
+		<use href="#fir" transform="translate(893 198) scale(.55)"/>
+		<use href="#fir" transform="translate(999 116) scale(1.33)"/>
+	</g>
+	<path fill="url(#shade)" d="M0 0H1000V340H0z"/>
+</svg>

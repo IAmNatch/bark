@@ -116,9 +116,7 @@ describe("updatedCardOf", () => {
 	})
 
 	it("opens the release's notes and Bark's repository", () => {
-		expect(updatedCardUrl("WhatsNew", "0.2.1")).toBe(
-			"https://github.com/Makisuo/bark-releases/releases/tag/v0.2.1",
-		)
+		expect(updatedCardUrl("WhatsNew", "0.2.1")).toBe("https://barkbrowser.com/releases/0.2.1")
 		expect(updatedCardUrl("Star", "0.2.1")).toBe("https://github.com/Makisuo/bark")
 	})
 })

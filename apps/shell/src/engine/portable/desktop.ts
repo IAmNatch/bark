@@ -2,7 +2,7 @@
  * The desktop of a portable host (`Desktop`): stand-ins for what its host does not do itself, the paths
  * of its profile, and the app's quit, which the browser may guard and hold.
  */
-import { Deferred, Effect, FiberSet, Layer, Stream } from "effect"
+import { Deferred, Effect, FiberSet, Layer, Option, Stream } from "effect"
 import { join } from "node:path"
 import { Desktop, DesktopFailed, type DesktopDefinition } from "@bark/engine/desktop"
 import { ChromeTransport, events } from "./transport.ts"
@@ -45,6 +45,7 @@ export type HostDesktop = Partial<
 		DesktopDefinition,
 		| "platform"
 		| "drawsWindowButtons"
+		| "drawsCaption"
 		| "revealLabel"
 		| "reportsAppResignation"
 		| "floatsSidebar"
@@ -74,6 +75,7 @@ export type HostDesktop = Partial<
 		| "trash"
 		| "thumbnail"
 		| "pixels"
+		| "texture"
 		| "memory"
 		| "processMemory"
 		| "downloadFinished"
@@ -99,6 +101,16 @@ const animateOnTimer = (durationMs: number, move: (progress: number) => number) 
 	}, FRAME_MS)
 	return () => clearInterval(timer)
 }
+
+/** With no native side to build a shader, one with its function in it is let in. */
+const standInTexture: DesktopDefinition["texture"] = ({ shader }) =>
+	Effect.succeed({
+		problem:
+			shader === undefined || /\bfn\s+shade\b/.test(shader)
+				? null
+				: { line: null, message: "write `fn shade(p: vec2f, t: f32, aspect: f32) -> vec2f`" },
+		picture: Option.none(),
+	})
 
 export const portableDesktop = (host: HostDesktop = {}) =>
 	Layer.effect(
@@ -179,6 +191,7 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 			return Desktop.of({
 				platform,
 				drawsWindowButtons: host.drawsWindowButtons ?? platform !== "darwin",
+				drawsCaption: host.drawsCaption ?? false,
 				revealLabel: host.revealLabel ?? "Show in Folder",
 				reportsAppResignation: host.reportsAppResignation ?? false,
 				// A host that puts no native page over the UI, as in tests, has nothing to cut.
@@ -204,7 +217,6 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 					...(host.readText ? [] : (["ReadClipboard"] as const)),
 					...(host.unsupported ?? []),
 				],
-				popupAppMenu: () => {},
 				choose: host.choose ?? (() => Effect.succeedNone),
 				ask: (window, box) =>
 					counted(() => (host.ask ? host.ask(window, box) : Effect.succeed(box.cancelButton ?? 0))),
@@ -232,6 +244,7 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 				setDockIcon: host.setDockIcon ?? (() => false),
 				thumbnail: host.thumbnail ?? (() => Effect.succeedNone),
 				pixels: host.pixels ?? (() => Effect.succeedNone),
+				texture: host.texture ?? standInTexture,
 				...(host.memory && { memory: host.memory }),
 				...(host.processMemory && { processMemory: host.processMemory }),
 				...(host.holdFrame && { holdFrame: host.holdFrame }),

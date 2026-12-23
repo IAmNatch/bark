@@ -4,10 +4,12 @@
  * pointer/input semantics while its screen is `barkScreen`.
  */
 import { UI } from "@mapletechlabs/tessera/ui"
+import { ThemeTexture } from "@bark/protocol"
 import { Schema } from "effect"
 import { ariaFlag } from "../aria.ts"
 import { NativeClass } from "../native-contract.ts"
 import type { Drawn } from "./overlays.ts"
+import { makeShaderPanel, ShaderPanelData, shaderPanelEvents } from "./shader-panel.ts"
 
 const decodePoint = Schema.decodeUnknownOption(Schema.Struct({ x: Schema.Finite, y: Schema.Finite }))
 const decodeValue = Schema.decodeUnknownOption(Schema.Struct({ value: Schema.String }))
@@ -47,8 +49,11 @@ export const ThemeEditorOverlay = UI.extension({
 		places: Schema.Array(ThemePlaceData),
 		canPrevPage: Schema.Boolean,
 		canNextPage: Schema.Boolean,
+		texture: ThemeTexture,
 		intensity: Schema.Finite,
 		grain: Schema.Finite,
+		/** The panel a shader is written in, while it is open. */
+		shader: Schema.NullOr(ShaderPanelData),
 	}),
 	events: {
 		dismiss: Schema.Struct({}),
@@ -61,7 +66,9 @@ export const ThemeEditorOverlay = UI.extension({
 		selectTheme: Schema.Struct({ id: Schema.String }),
 		deleteTheme: Schema.Struct({ id: Schema.String }),
 		importArcThemes: Schema.Struct({}),
+		selectTexture: Schema.Struct({ texture: ThemeTexture }),
 		changeIntensity: Schema.Struct({ value: Schema.Finite }),
+		...shaderPanelEvents,
 	},
 	platforms: ["web"],
 })
@@ -117,7 +124,7 @@ const SiteBoostData = Schema.Union([
 const SiteCodeEditorData = Schema.Struct({
 	host: Schema.String,
 	css: Schema.String,
-	js: Schema.String,
+	js: Schema.NullOr(Schema.String),
 	changed: Schema.Boolean,
 })
 
@@ -191,12 +198,18 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 				const glowNodes: Array<typeof node> = []
 				const padDynamic: Array<typeof node> = []
 				const modeBtns = new Map<string, typeof node>()
+				const textureBtns = new Map<string, typeof node>()
 				let removeBtn: typeof node | undefined
 				let addBtn: typeof node | undefined
 				let prevBtn: typeof node | undefined
 				let nextBtn: typeof node | undefined
 				let themesList: typeof node | undefined
 				const placeNodes: Array<typeof node> = []
+				let shaderPanel: ReturnType<typeof makeShaderPanel<typeof node>> | undefined
+				const closeShaderPanel = () => {
+					if (shaderPanel !== undefined) kit.remove(shaderPanel.node)
+					shaderPanel = undefined
+				}
 
 				return {
 					node,
@@ -222,6 +235,7 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							padDynamic.length = 0
 							placeNodes.length = 0
 							modeBtns.clear()
+							textureBtns.clear()
 							padNode = undefined
 							themesRow = undefined
 							themesList = undefined
@@ -231,6 +245,7 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							addBtn = undefined
 							prevBtn = undefined
 							nextBtn = undefined
+							closeShaderPanel()
 							return
 						}
 						kit.attr(node, "class", v.leaving ? `shown ${NativeClass.leaving}` : "shown")
@@ -358,6 +373,33 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							kit.append(themesRow, themesList)
 							kit.append(themesRow, nextBtn)
 
+							const textures = kit.el("div", {
+								class: "te-textures",
+								role: "group",
+								"aria-label": "Texture",
+							})
+							for (const texture of ThemeTexture.literals) {
+								const custom = texture === "Custom"
+								const btn = kit.el("button", {
+									type: "button",
+									class: "te-texture",
+									"data-texture": texture,
+									"aria-label": texture,
+									title: custom ? "Custom: write a shader" : texture,
+								})
+								if (custom)
+									kit.append(
+										btn,
+										kit.el("span", { class: "icon icon-sliders", "aria-hidden": "true" }),
+									)
+								kit.on(btn, {
+									click: (_payload, onMessage) =>
+										fire("selectTexture", { texture }, onMessage),
+								})
+								textureBtns.set(texture, btn)
+								kit.append(textures, btn)
+							}
+
 							const dials = kit.el("div", { class: "te-dials" })
 							const wave = kit.el("label", { class: "te-wave", title: "Intensity" })
 							kit.append(
@@ -411,6 +453,7 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 
 							kit.append(popover, padNode)
 							kit.append(popover, themesRow)
+							kit.append(popover, textures)
 							kit.append(popover, dials)
 							kit.append(node, popover)
 						}
@@ -450,6 +493,11 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 								padDynamic.push(hNode)
 								kit.append(padNode, hNode, padButtonsRef)
 							}
+						}
+						for (const [texture, btn] of textureBtns) {
+							const on = v.texture === texture
+							kit.attr(btn, "class", on ? "te-texture selected" : "te-texture")
+							kit.attr(btn, "aria-pressed", ariaFlag(on))
 						}
 						if (removeBtn !== undefined)
 							kit.attr(removeBtn, "disabled", v.canRemoveColor ? undefined : "")
@@ -533,6 +581,14 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 						if (dialNode !== undefined) {
 							kit.attr(dialNode, "aria-valuenow", String(Math.round(v.grain * 100)))
 							kit.attr(dialNode, "data-value", v.grain.toFixed(3))
+						}
+						if (v.shader === null) closeShaderPanel()
+						else {
+							if (shaderPanel === undefined) {
+								shaderPanel = makeShaderPanel(kit, fire)
+								kit.append(node, shaderPanel.node)
+							}
+							shaderPanel.set(v.shader, v.dark, v.leaving)
 						}
 					},
 				}
@@ -636,11 +692,11 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							if (
 								codeMode &&
 								cssArea !== undefined &&
-								jsArea !== undefined &&
+								(jsArea !== undefined) === (v.code.js !== null) &&
 								saveBtn !== undefined
 							) {
 								kit.prop(cssArea, "value", v.code.css)
-								kit.prop(jsArea, "value", v.code.js)
+								if (jsArea) kit.prop(jsArea, "value", v.code.js)
 								kit.attr(saveBtn, "disabled", v.code.changed ? undefined : "")
 								return
 							}
@@ -685,35 +741,36 @@ export const panelExtensions: ReadonlyArray<readonly [string, Drawn]> = [
 							kit.append(cssLabel, cssArea)
 							kit.append(editor, cssLabel)
 
-							const jsLabel = kit.el("label", { class: "boost-code-label" })
-							kit.append(jsLabel, kit.text("JavaScript"))
-							jsArea = kit.el("textarea", {
-								class: "boost-code-field",
-								spellcheck: "false",
-								autocomplete: "off",
-								placeholder: "document.title = …",
-							})
-							kit.prop(jsArea, "value", v.code.js)
-							kit.on(jsArea, {
-								input: (payload, onMessage) => {
-									const iv = decodeValue(payload)
-									return iv._tag === "Some"
-										? fire("updateJs", { value: iv.value.value }, onMessage)
-										: false
-								},
-							})
-							kit.append(jsLabel, jsArea)
-							kit.append(editor, jsLabel)
+							if (v.code.js !== null) {
+								const jsLabel = kit.el("label", { class: "boost-code-label" })
+								kit.append(jsLabel, kit.text("JavaScript"))
+								jsArea = kit.el("textarea", {
+									class: "boost-code-field",
+									spellcheck: "false",
+									autocomplete: "off",
+									placeholder: "document.title = …",
+								})
+								kit.prop(jsArea, "value", v.code.js)
+								kit.on(jsArea, {
+									input: (payload, onMessage) => {
+										const iv = decodeValue(payload)
+										return iv._tag === "Some"
+											? fire("updateJs", { value: iv.value.value }, onMessage)
+											: false
+									},
+								})
+								kit.append(jsLabel, jsArea)
+								kit.append(editor, jsLabel)
 
-							const note = kit.el("p", { class: "boost-code-note" })
-							kit.append(
-								note,
-								kit.text(
-									"The JavaScript runs in the site's own pages as they load, in every frame of the site. Saving a change to it reloads the page.",
-								),
-							)
-							kit.append(editor, note)
-
+								const note = kit.el("p", { class: "boost-code-note" })
+								kit.append(
+									note,
+									kit.text(
+										"The JavaScript runs in the site's own pages as they load, in every frame of the site. Saving a change to it reloads the page.",
+									),
+								)
+								kit.append(editor, note)
+							}
 							const buttons = kit.el("div", { class: "boost-code-buttons" })
 							const delBtn = kit.el("button", {
 								type: "button",

@@ -14,6 +14,7 @@ import {
 	rgbOf,
 	type Theme,
 	type ThemeColor,
+	textureOf,
 	MIN_WINDOW_OPACITY,
 } from "@bark/protocol"
 import { luminanceOf } from "./contrast.ts"
@@ -66,11 +67,25 @@ const readableStop = (color: ThemeColor, scheme: Scheme) => {
 	return fits(color) ? color : hexOfHsl(fitLightness(hslOfHex(color), scheme === "Light" ? 1 : 0, fits))
 }
 
+/** A texture is drawn between colours, so a theme of one is given a neighbour to draw it with. */
+const texturedColors = (backdrop: Backdrop): ReadonlyArray<ThemeColor> => {
+	const { colors, scheme } = backdrop
+	const [only] = colors
+	if (only === undefined || colors.length > 1 || textureOf(backdrop) === "Smooth") return colors
+	const { h, s, l } = hslOfHex(only)
+	return [
+		only,
+		hexOfHsl({ h: (h + 28) % 360, s, l: scheme === "Light" ? Math.min(0.95, l + 0.1) : l * 0.4 }),
+	]
+}
+
 /**
  * The colours as the window shows them, as Arc's are: blended with the scheme's neutral by the
  * intensity, preserving the chosen colours wherever they support the scheme's ink.
  */
-export const blendedColors = ({ colors, intensity, scheme }: Backdrop): ReadonlyArray<ThemeColor> => {
+export const blendedColors = (backdrop: Backdrop): ReadonlyArray<ThemeColor> => {
+	const { intensity, scheme } = backdrop
+	const colors = texturedColors(backdrop)
 	const amount = clamp(intensity, 0, 1)
 	const neutral = rgbOf(NEUTRAL[scheme])
 	return colors.map((color) => {

@@ -7,7 +7,16 @@
  * Every point and box is in the page's own space: from its top left corner, y growing down.
  */
 import { Match, Schema } from "effect"
-import { alongSplit, evenSizes, normalSizes, paneSpans, SPLIT_GAP, SplitOrientation } from "./split.ts"
+import type { Split, TabId } from "./index.ts"
+import {
+	MAX_SPLIT_TABS,
+	alongSplit,
+	evenSizes,
+	normalSizes,
+	paneSpans,
+	SPLIT_GAP,
+	SplitOrientation,
+} from "./split.ts"
 
 /**
  * What a drop does: a new pane at `index` among the panes, in a split laid out `orientation` (the split's
@@ -76,6 +85,19 @@ export interface DropScene {
 	/** A sidebar is docked against the page's left edge, so the first `SIDEBAR_DROP_BAND` is still its. */
 	readonly sidebarLeft: boolean
 }
+
+/** Use the same page geometry for the drag preview and the release, even before the preview paints. */
+export const tabDropScene = (
+	split: Split | undefined,
+	dragged: TabId,
+	sidebarLeft: boolean,
+): Omit<DropScene, "width" | "height"> => ({
+	sizes: split?.sizes ?? [1],
+	orientation: split?.orientation ?? "Horizontal",
+	link: false,
+	full: split !== undefined && split.tabs.length >= MAX_SPLIT_TABS && !split.tabs.includes(dragged),
+	sidebarLeft,
+})
 
 /** Where each pane sits in the page, in order, with `orientation` saying which way they run. */
 export const paneBoxes = (

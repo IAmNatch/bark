@@ -2,7 +2,15 @@ import { waitFor } from "./wait-for.ts"
 import { type BrowserState, type Download, DownloadId, type Theme, ThemeId } from "@bark/protocol"
 import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
-import { blurredDisc, downloadsBox, editorBox, pickerBox, tileColumns, waveWidth } from "./Cards.ts"
+import {
+	blurredDisc,
+	downloadsBox,
+	editorBox,
+	pickerBox,
+	shaderBox,
+	tileColumns,
+	waveWidth,
+} from "./Cards.ts"
 import type { Patch } from "./Host.ts"
 import { documentFixture } from "./fixture.ts"
 
@@ -43,7 +51,7 @@ const download = (id: string, state: Download["state"], receivedBytes: number, t
 
 it("hangs the theme editor by the page's foot and keeps it inside a short window", () => {
 	// `.te-popover`: `left: calc(var(--page-left) + 14px)`, `bottom: 16px`, 292 wide.
-	expect(editorBox(testBrowser, 900)).toEqual({ left: 274, top: 472, width: 292, height: 412 })
+	expect(editorBox(testBrowser, 900)).toEqual({ left: 274, top: 432, width: 292, height: 452 })
 	// `max-height: calc(100vh - 32px)`.
 	expect(editorBox(testBrowser, 300)).toMatchObject({ top: 16, height: 268 })
 	expect(editorBox({ ...testBrowser, sidebarVisible: false }, 900).left).toBe(22)
@@ -64,6 +72,19 @@ it("puts the profile editor above its anchor, below it for want of room, and ins
 		top: 14,
 	})
 	expect(pickerBox({ x: 500, y: 600 }, grids, { width: 600, height: 900 }).left).toBe(600 - 268)
+})
+
+it("puts the shader's panel beside the theme editor's popover, and over it with no room there", () => {
+	const beside = shaderBox(testBrowser, { width: 1440, height: 900 })
+	expect(beside).toEqual({ left: 274 + 292 + 10, top: 432, width: 520, height: 452 })
+	// Narrower first, down to 300; then it comes back over the popover, whole.
+	const narrower = shaderBox(testBrowser, { width: 1000, height: 900 })
+	expect(narrower.left).toBe(576)
+	expect(narrower.width).toBeLessThan(520)
+	const over = shaderBox(testBrowser, { width: 700, height: 900 })
+	expect(over.width).toBe(300)
+	expect(over.left + over.width).toBe(700 - 8 - 8)
+	expect(shaderBox(testBrowser, { width: 200, height: 900 }).left).toBeGreaterThanOrEqual(8)
 })
 
 it("sizes the downloads card as `.dl-card` does and its tiles as the grid's columns", () => {
@@ -117,7 +138,7 @@ it("draws the theme editor's handles, swatches and dials from the theme being ed
 			left: String(box.left),
 			top: String(box.top),
 			width: "292",
-			height: "412",
+			height: "452",
 			radius: "20",
 		})
 		// `.te-handle`: a white ring of 3 round a 22 dot of its colour; the primary's is 4 round 32.
@@ -143,6 +164,19 @@ it("draws the theme editor's handles, swatches and dials from the theme being ed
 		// `--knob-grain`: the knob wears the grain it sets, and never less than that of 0.4.
 		expect(Number(named("te-dial")[0]?.attrs.knobGrain)).toBeCloseTo(0.6 * 0.55)
 		expect(inside(named("te-dial")[0]).every((part) => part?.attrs.hidden === "1")).toBe(true)
+		// The theme in each texture, in its own colours: the plain one is the gradient, the rest the shader's.
+		const textures = named("te-texture").map((each) => each.attrs)
+		expect(textures.map((each) => each.texture)).toEqual([
+			undefined,
+			"mesh",
+			"silk",
+			"aurora",
+			"halo",
+			"dither",
+			"custom",
+		])
+		expect(new Set(textures.map((each) => each.fill)).size).toBe(1)
+		expect(textures.filter((each) => each.after?.includes("ink-text"))).toHaveLength(1)
 		// The blank page is lit by each colour through the blur its glow has on the web.
 		const page = named("te-page-blank")[0]?.attrs
 		expect(page?.lights?.split(";")).toHaveLength(3)

@@ -165,6 +165,7 @@ export class SiteControls extends Context.Service<SiteControls>()("bark/browser/
 			focusOverlay: () => overlayView.page.focus(),
 			activeTab: () => current().activeTabId,
 			pageOf,
+			runFork,
 		})
 
 		const zoomSite = (direction: ZoomDirection, contents = active()) => {
@@ -262,6 +263,7 @@ export class SiteControls extends Context.Service<SiteControls>()("bark/browser/
 			driven: drivenOrOpenedByDriven,
 			sessionOf: (id) =>
 				id === undefined ? current().session : profiles.find((each) => each.id === id)?.session,
+			showToast: (kind) => toasts.show(kind),
 			publish,
 		})
 		const { downloads } = downloadBucket
@@ -397,6 +399,7 @@ export class SiteControls extends Context.Service<SiteControls>()("bark/browser/
 			zoomSite,
 			setSiteMuted,
 			actions: {
+				ToggleMute: toggleSiteMuted,
 				PauseAllMedia: mediaControls.pauseAll,
 				FindInPage: find.open,
 				FindNext: () => find.again(true),

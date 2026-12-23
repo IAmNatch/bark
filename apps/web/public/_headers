@@ -2,6 +2,10 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# Bark's renderer is in a folder named by its contents (scripts/rune.ts).
+/rune/*
+  Cache-Control: public, max-age=31536000, immutable
+
 # The pictures keep their names when they are taken again, so they are checked for after a day.
 /shots/*
   Cache-Control: public, max-age=86400

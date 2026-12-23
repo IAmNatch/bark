@@ -345,6 +345,9 @@ export const makeView = (
 			target = history.index >= 0 ? history.index : undefined
 			send({ op: "reload", id, fromOrigin: true })
 		},
+		stop: () => {
+			if (loading) send({ op: "stop", id })
+		},
 		forceReload: () => navigate(url, history.index),
 		focus: () => send({ op: "focus", id }),
 		close: (how: PageClose = "Now") =>
@@ -574,7 +577,12 @@ export const makeView = (
 				bus.emit(
 					PageEvent.FoundInPage(
 						event.found && event.matches !== undefined && event.active !== undefined
-							? { requestId: event.request, active: event.active, matches: event.matches }
+							? {
+									requestId: event.request,
+									active: event.active,
+									matches: event.matches,
+									...(event.rect != null && { rect: event.rect }),
+								}
 							: {
 									requestId: event.request,
 									active: 0,

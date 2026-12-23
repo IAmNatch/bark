@@ -16,6 +16,10 @@
 			// The Rune build prepends the widget prelude and links the Settings sheets.
 			"entry": ["native/rune/widget-prelude.js", "scripts/settings-player.ts"]
 		},
+		"apps/web": {
+			// Encodes the page's pictures (`scripts/shots.ts`), from Homebrew.
+			"ignoreBinaries": ["cwebp"]
+		},
 		"apps/shell": {
 			// Native packaging tools supplied by Rust and Debian, and Xcode's Swift compiler, which the native
 			// command line's contract test runs (`commands.test.ts`).

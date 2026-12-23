@@ -8,6 +8,7 @@ import { Boost } from "./boost.ts"
 import { FolderId } from "./folders.ts"
 import { SiteBlocking } from "./content-blocking.ts"
 import { ProfileId } from "./profile.ts"
+import { ShaderProblem } from "./shader.ts"
 import { TabId } from "./tab-id.ts"
 import { SplitDropTarget } from "./split-drop.ts"
 
@@ -94,7 +95,12 @@ export const Overlay = Schema.TaggedUnion({
 		anchor: Rect,
 		screenshot: Schema.optionalKey(Schema.Struct({ id: Schema.Int, result: ScreenshotResult })),
 	},
-	ThemeEditor: {},
+	/** `checked` is the last shader it asked to draw the theme with (`EditThemeShader`), and what is wrong with it. */
+	ThemeEditor: {
+		checked: Schema.optionalKey(
+			Schema.Struct({ shader: Schema.String, problem: Schema.NullOr(ShaderProblem) }),
+		),
+	},
 	EditProfile: { id: ProfileId, anchor: Rect },
 	/** The bottom bar's plus menu (new tab, new profile, theme, import), above the plus at `anchor`. */
 	NewMenu: { anchor: Rect },
@@ -344,6 +350,14 @@ export type SitePermissions = typeof SitePermissions.Type
  */
 export const SiteDarkMode = Schema.Literals(["Auto", "Dark", "Light"])
 export type SiteDarkMode = typeof SiteDarkMode.Type
+
+/** Auto, the opposite of the current automatic appearance, the other choice, then Auto again. */
+export const nextSiteDarkMode = (setting: SiteDarkMode, autoDark: boolean): SiteDarkMode => {
+	const opposite = autoDark ? "Light" : "Dark"
+	if (setting === "Auto") return opposite
+	if (setting === opposite) return autoDark ? "Dark" : "Light"
+	return "Auto"
+}
 
 /** The active tab's site, as the site controls show it. */
 export const Site = Schema.Struct({

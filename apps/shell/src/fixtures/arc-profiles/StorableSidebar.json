@@ -1,0 +1,113 @@
+{
+	"sidebar": {
+		"containers": [
+			{
+				"global": {}
+			},
+			{
+				"topAppsContainerIDs": [
+					{
+						"default": true
+					},
+					"home-top",
+					{
+						"custom": {
+							"_0": {
+								"machineID": "mac-one",
+								"directoryBasename": "Profile 5"
+							}
+						}
+					},
+					"work-top"
+				],
+				"spaces": [
+					"home",
+					{
+						"id": "home",
+						"title": "Home",
+						"profile": {
+							"default": true
+						},
+						"containerIDs": ["pinned", "home-pinned"]
+					},
+					"work",
+					{
+						"id": "work",
+						"title": "Work",
+						"profile": {
+							"custom": {
+								"_0": {
+									"machineID": "mac-one",
+									"directoryBasename": "Profile 5"
+								}
+							}
+						},
+						"containerIDs": ["pinned", "work-pinned"]
+					}
+				],
+				"items": [
+					"home-top",
+					{
+						"id": "home-top",
+						"title": null,
+						"childrenIds": [],
+						"data": {
+							"itemContainer": {}
+						}
+					},
+					"work-top",
+					{
+						"id": "work-top",
+						"title": null,
+						"childrenIds": [],
+						"data": {
+							"itemContainer": {}
+						}
+					},
+					"home-pinned",
+					{
+						"id": "home-pinned",
+						"title": null,
+						"childrenIds": ["mail"],
+						"data": {
+							"itemContainer": {}
+						}
+					},
+					"work-pinned",
+					{
+						"id": "work-pinned",
+						"title": null,
+						"childrenIds": ["work-mail"],
+						"data": {
+							"itemContainer": {}
+						}
+					},
+					"mail",
+					{
+						"id": "mail",
+						"title": "Mail",
+						"childrenIds": [],
+						"data": {
+							"tab": {
+								"savedURL": "https://mail.example/",
+								"savedTitle": "Mail"
+							}
+						}
+					},
+					"work-mail",
+					{
+						"id": "work-mail",
+						"title": "Work Mail",
+						"childrenIds": [],
+						"data": {
+							"tab": {
+								"savedURL": "https://mail.example/",
+								"savedTitle": "Work Mail"
+							}
+						}
+					}
+				]
+			}
+		]
+	}
+}

@@ -80,6 +80,12 @@ export const setActiveThemeMode = (
 ): SavedThemes =>
 	changeActiveTheme(saved, (theme) => withMode(theme, backdropOf(theme, appearance), mode), newId)
 
+/** Puts a theme among the user's, in place of the one with its id, and shows it when it is to be worn. */
+export const putTheme = (saved: SavedThemes, theme: Theme, wear: boolean): SavedThemes => {
+	const added = addThemes(saved, [theme])
+	return wear ? { ...added, themeId: theme.id } : added
+}
+
 /** Deletes one of the user's themes; the window goes back to the default if it was showing it. */
 export const deleteTheme = (saved: SavedThemes, id: ThemeId): SavedThemes => ({
 	themeId: saved.themeId === id ? DEFAULT_THEME_ID : saved.themeId,

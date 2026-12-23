@@ -6,6 +6,8 @@ import {
 	type MessageBox,
 	type SystemMemory,
 } from "@bark/engine/desktop"
+import { ShaderProblem } from "@bark/protocol"
+import { backdropPaint } from "@bark/ui/rune/Styles"
 import type { SyncPlatform } from "../sync/host.ts"
 
 type NativeDesktop = Pick<
@@ -252,6 +254,40 @@ export const nativeDesktop = (
 		downloadFinished: (path) => send("downloadFinished", { value: path }),
 	}
 }
+
+const decodeTexture = Schema.decodeUnknownEffect(
+	Schema.Struct({
+		problem: Schema.NullOr(ShaderProblem),
+		png: Schema.NullOr(Schema.Uint8ArrayFromBase64),
+	}),
+)
+
+/**
+ * A theme's backdrop checked and pictured by the native process (`theme_pictures.rs`), on every platform and
+ * in a headless run too: it asks nobody anything. Told what `backdropPaint` tells the window.
+ */
+export const nativeTexture =
+	(
+		// BOUNDARY: the native side's answer, decoded here.
+		request: (request: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown>,
+	): DesktopDefinition["texture"] =>
+	(backdrop, picture) => {
+		const look = backdropPaint(backdrop)
+		return request({
+			op: "texture",
+			id: 0,
+			...(look.shader !== undefined && { shader: look.shader }),
+			...(picture && { look }),
+		}).pipe(
+			Effect.timeoutOrElse({
+				duration: NATIVE_REQUEST_TIMEOUT,
+				orElse: () => Effect.fail("The native side did not answer texture"),
+			}),
+			Effect.flatMap(decodeTexture),
+			Effect.map(({ problem, png }) => ({ problem, picture: Option.fromNullishOr(png) })),
+			Effect.mapError((cause) => new DesktopFailed({ cause })),
+		)
+	}
 
 /** Decodes a base64 PNG reply from a picture fetch/scale request within `NATIVE_REQUEST_TIMEOUT`. */
 export const pictureReply = (answer: Effect.Effect<unknown, unknown>) =>

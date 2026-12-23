@@ -3,7 +3,7 @@
  * own place in it (its paths, the system's appearance, being the default browser). Like `Engine`, the
  * browser reaches it only through this service.
  */
-import type { AppMenu, DefaultBrowserRoute, HostFeature, Scheme } from "@bark/protocol"
+import type { Backdrop, DefaultBrowserRoute, HostFeature, Scheme, ShaderProblem } from "@bark/protocol"
 import { Context, Data, type Effect, type Option, type Stream } from "effect"
 import type { HostWindow } from "./Engine.ts"
 
@@ -64,9 +64,22 @@ export interface SystemMemory {
 	readonly available?: number
 }
 
+/** What the host made of a theme's backdrop (`Desktop.texture`). */
+export interface TextureAnswer {
+	/** Why its shader cannot be drawn, if it has one that cannot. */
+	readonly problem: ShaderProblem | null
+	/** A PNG of a window in it, when one was asked for and the host can draw one. */
+	readonly picture: Option.Option<Uint8Array>
+}
+
 export interface DesktopDefinition {
 	/** Window controls, focus reporting and file manager terminology come from the desktop. */
 	readonly drawsWindowButtons: boolean
+	/**
+	 * Whether the system draws them over the window's top right instead, on what the UI draws there: Windows,
+	 * whose host gives the main window no title bar (`Titlebar` in `native/rune/src/main.rs`).
+	 */
+	readonly drawsCaption: boolean
 	readonly reportsAppResignation: boolean
 	/**
 	 * Whether the hidden sidebar can come out over the page (`floating-sidebar.ts`): the host cuts the pages
@@ -95,11 +108,6 @@ export interface DesktopDefinition {
 	readonly drawsMenus?: boolean
 	/** What the UI offers of the app and its desktop that this host cannot do; the browser leaves it out. */
 	readonly unsupported?: ReadonlyArray<HostFeature>
-	/**
-	 * Shows the app menu's `menu`, or all of it with each menu as a submenu when `null`, at `x`, `y` in
-	 * `window`: off macOS the system draws no menu bar, and the unified top bar opens its menus with this.
-	 */
-	readonly popupAppMenu: (menu: AppMenu | null, window: HostWindow, x: number, y: number) => void
 	/** Asks which one with a menu at the pointer: the chosen one's id, or none when it is dismissed. */
 	readonly choose: (
 		window: HostWindow,
@@ -148,6 +156,11 @@ export interface DesktopDefinition {
 	 * system cannot decode it.
 	 */
 	readonly pixels: (image: Uint8Array, size: number) => Effect.Effect<Option.Option<Uint8Array>>
+	/**
+	 * Checks the backdrop's shader, if it has one, and with `picture` draws a window in it: the sidebar and
+	 * a page, away from any window on screen.
+	 */
+	readonly texture: (backdrop: Backdrop, picture: boolean) => Effect.Effect<TextureAnswer, DesktopFailed>
 
 	/** The app's directories. */
 	readonly path: (name: "userData" | "appData" | "downloads") => string

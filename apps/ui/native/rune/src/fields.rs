@@ -1,12 +1,13 @@
 use super::contract::cls;
 use super::{Id, Item, Tree, a11y, paint, utf16_end, utf16_start};
+use rune::time::Instant;
 use rune::{Color, Cursor, El, Key, KeyEvent, ScrollSpec, TextEdit, col, row, text_input};
 use rune_kit::{ScrollBar, ScrollBarStyle};
 use serde_json::json;
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::hash::{BuildHasher, RandomState};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 // Effect can acknowledge a keystroke after Rune has already drawn the next
 // one. Ignore echoes without keeping copies of text (including passwords).

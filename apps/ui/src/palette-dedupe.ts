@@ -51,6 +51,22 @@ export const dedupeKeys = (url: string, title: string): ReadonlyArray<string> =>
 	return named && TITLE_AND_HOST_HOSTS.has(host) ? [page, `${host}|${title.toLowerCase()}`] : [page]
 }
 
+/** The keys of each page asked for, while it is in the state or the history: a key typed asks for them all. */
+const keysOf = new WeakMap<
+	object,
+	{ readonly url: string; readonly title: string; readonly keys: ReadonlyArray<string> }
+>()
+
+/** `dedupeKeys` of a page that is asked for again on every key typed: its address is parsed once. */
+export const pageKeys = (page: { readonly url: string; readonly title: string }): ReadonlyArray<string> => {
+	const known = keysOf.get(page)
+	if (known !== undefined && known.url === page.url && known.title === page.title) return known.keys
+	const { url, title } = page
+	const keys = dedupeKeys(url, title)
+	keysOf.set(page, { url, title, keys })
+	return keys
+}
+
 export interface DedupeRow {
 	readonly keys: ReadonlyArray<string>
 	readonly score: number

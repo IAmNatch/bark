@@ -14,8 +14,9 @@ below follow it, rather than gliding past. A collapsed folder still shows its ta
 does. Drag tabs into a folder by dropping them on its row (they go first) or between the tabs in it, and out by dropping them anywhere else. The top half of a folder's row, when it is first in Pinned or in
 its folder, drops before it, and the profile's name above Pinned drops at the very top; drag a folder's row to move it
 with all it holds, into another folder too. A tab's menu also has **Move to Folder** and **Remove from
-Folder**. A folder's menu has Rename, Collapse or Expand, New Folder Inside, **Remove Folder, Keep Tabs**
-(its tabs and folders take its place) and **Delete Folder and Its Tabs**. Pinning a tab with ⌘D puts it at
+Folder**. A folder's menu has Rename, Collapse or Expand, New Folder Inside, **Copy Links** (the pages it
+keeps, one a line, those in its folders too; pasted into the [palette](palette.md) they open as a folder
+again), **Remove Folder, Keep Tabs** (its tabs and folders take its place, and the folders stay collapsed if it was) and **Delete Folder and Its Tabs**. Pinning a tab with ⌘D puts it at
 the end of Pinned, outside any folder.
 
 ### Previewing a collapsed folder

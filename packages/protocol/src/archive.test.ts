@@ -1,8 +1,35 @@
 import { describe, expect, it } from "vitest"
-import { LITTLE_ARC_ARCHIVE_AFTER, littleArcArchiveAfterLabel, littleArcExpired } from "./archive.ts"
+import {
+	ARCHIVE_AFTER,
+	archiveAfterLabel,
+	archiveAfterMs,
+	LITTLE_ARC_ARCHIVE_AFTER,
+	littleArcArchiveAfterLabel,
+	littleArcExpired,
+} from "./archive.ts"
 
 const HOUR = 60 * 60 * 1000
 const opened = Date.UTC(2026, 11, 16, 9)
+
+describe("archiveAfter", () => {
+	it("offers 12 hours, 24 hours, 7 days, 30 days and Never", () => {
+		expect(ARCHIVE_AFTER.map(archiveAfterLabel)).toEqual([
+			"12 hours",
+			"24 hours",
+			"7 days",
+			"30 days",
+			"Never",
+		])
+	})
+
+	it("returns milliseconds for each duration and null for Never", () => {
+		expect(archiveAfterMs("12Hours")).toBe(12 * HOUR)
+		expect(archiveAfterMs("24Hours")).toBe(24 * HOUR)
+		expect(archiveAfterMs("7Days")).toBe(7 * 24 * HOUR)
+		expect(archiveAfterMs("30Days")).toBe(30 * 24 * HOUR)
+		expect(archiveAfterMs("Never")).toBeNull()
+	})
+})
 
 describe("littleArcExpired", () => {
 	it("archives a Little Arc left alone for as long as the setting says", () => {

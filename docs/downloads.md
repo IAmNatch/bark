@@ -4,7 +4,7 @@ As in Arc, a download goes straight to Downloads, with no dialog, and into the b
 foot (`apps/shell/src/downloads.ts`), which remembers the last 100 in `downloads.json`. As in Safari and
 Chrome, a finished file is marked as from the internet, so the system looks at it before it first runs:
 the `com.apple.quarantine` attribute on macOS, which Gatekeeper reads, and the `Zone.Identifier` stream
-on Windows (`apps/shell/src/quarantine.ts`). Electron marks nothing itself. A kind of file that runs code
+on Windows (`apps/shell/src/quarantine.ts`). A kind of file that runs code
 (an installer, an app, a script or a shortcut: `.dmg`, `.pkg`, `.sh`, `.command`, `.exe`, `.msi` and the
 like, but not archives) waits, paused, while Bark asks whether to keep it, Discard being the default, and
 Bark asks again before it opens one. A download that waits for an answer (this one, or one from a tab an
@@ -13,6 +13,14 @@ whole before anyone answers: kept, it takes its own name; discarded, it is delet
 
 Closing the tab a download came from, or the tab going to sleep, does not stop the download: on
 Chromium the tab's browser stays open out of sight until the download ends.
+
+**Clear List**, in the big view, forgets every download but those still arriving; the files stay.
+
+While one arrives the bucket says how much of it has, then, after two seconds, how long the rest takes at
+the pace of the last ten ("12 min left · 1.2 GB"), until nothing more arrives for five.
+
+A finished file that has since been moved or deleted stays in the bucket until the next launch: opening it
+says "File was moved or deleted", and Show in Finder shows the Downloads folder instead.
 
 A download that was cancelled or cut off (by a dropped connection, or by quitting) has Retry in the
 bucket and in its menu, which downloads it again in the profile it came from and puts it back at the

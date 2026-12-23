@@ -11,7 +11,7 @@ mod native;
 pub use native::{overlay, poll_presses, shape_overlay};
 pub use native::{adopt, attach, container, hide, open_link};
 #[cfg(target_os = "windows")]
-pub use native::{popup, popup_close, popup_fullscreen, popup_title};
+pub use native::{popup, popup_close, popup_fullscreen, popup_title, room};
 /// The modifier keys held as a mouse button went down, named as the page's `MouseEvent` names them:
 /// `meta` is the Windows key, or Super.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -93,6 +93,38 @@ impl Layout {
             }
         }
     }
+}
+/// The pointer on one of the main window's caption buttons, and whether it is pressed.
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptionButton {
+    Minimize,
+    Maximize,
+    Close,
+}
+/// The room the main window's caption buttons take at its top right, in pixels, or none while it has none.
+/// An overlay lies over them, and lets the pointer through there to what Windows presses.
+#[cfg(target_os = "windows")]
+pub fn caption(room: Option<(i32, i32)>) {
+    native::caption(room)
+}
+/// Moves the main window with the pointer, from a press on the overlay `id` over its title bar's place: as the
+/// title bar's own would, snapping and all. The overlay hears its press end.
+#[cfg(target_os = "windows")]
+pub fn move_window(id: i64) {
+    let child = LAYOUT.with_borrow(|l| l.pages.get(&id).and_then(|page| page.child));
+    native::move_window(child)
+}
+/// What a double click on the title bar does: maximizes the main window, or restores it.
+#[cfg(target_os = "windows")]
+pub fn double_click_title() {
+    native::toggle_maximized()
+}
+/// Hears which caption button the pointer comes on to, or none, and whether it is pressed: the overlay over
+/// them shows it. Call it once the main window is attached.
+#[cfg(target_os = "windows")]
+pub fn on_caption(heard: impl Fn(Option<(CaptionButton, bool)>) + 'static) {
+    native::on_caption(Box::new(heard))
 }
 thread_local! { static LAYOUT: RefCell<Layout> = RefCell::default(); }
 pub fn window(id: i64, handle: Option<raw_window_handle::RawWindowHandle>) {

@@ -1,4 +1,4 @@
-import { DEFAULT_PROFILE_ID, DEFAULT_THEME_ID } from "@bark/protocol"
+import { DEFAULT_PROFILE_ID, DEFAULT_THEME_ID, SettingsSection } from "@bark/protocol"
 import { HtmlLocator } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { Effect, Layer, Option } from "effect"
@@ -6,6 +6,7 @@ import { BlockingLists } from "../../shell/src/blocking/content-blocking.ts"
 import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
 import { SearchSuggest } from "../../shell/src/search-suggest.ts"
+import { settingsIn } from "./settings/settings-search.ts"
 import { MENU_EXIT_MS, PALETTE_EXIT_MS } from "./overlay-exit.ts"
 import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 import { mountOverlay, runPlay } from "./test-play.ts"
@@ -587,5 +588,53 @@ it("shows only the active profile's observed website storage when expanded", () 
 			})
 			yield* play.expect(origin).toBeAbsent()
 			expect(shell.sent).toEqual([{ _tag: "RefreshWebsiteStorage" }])
+		}),
+	))
+
+it("finds a setting by what it is called or by another word for it, and goes to its section", () =>
+	withBrowserPlay(({ play }, browser) =>
+		Effect.gen(function* () {
+			browser.runUserAction("ShowSettings", "Ui")
+			yield* publish
+			const search = field("Search settings")
+			const heading = (name: string) => HtmlLocator.role("heading", { name })
+			yield* play.type(search, "cookies")
+			yield* play.expect(tab("Clear browsing data")).toHaveAttribute("aria-selected", "true")
+			yield* play.expect(tab("General")).toBeAbsent()
+			yield* play.expect(heading("Privacy")).toExist()
+
+			yield* play.type(search, "archive")
+			yield* play.click(tab("Archive Little Arcs after"))
+			yield* play.expect(tab("Archive Little Arcs after")).toHaveAttribute("aria-selected", "true")
+			yield* play.expect(heading("General")).toExist()
+
+			yield* play.type(search, "nothing like it")
+			yield* play.expect(Locator.text("No settings match.")).toExist()
+
+			// Escape empties the search, and only then closes the sheet.
+			yield* play.press("Escape")
+			yield* play.expect(tab("General")).toHaveAttribute("aria-selected", "true")
+			expect(browser.state().overlay?._tag).toBe("Settings")
+			yield* play.press("Escape")
+			yield* publish
+			expect(browser.state().overlay).toBeNull()
+		}),
+	))
+
+it("finds every setting under the name its page gives it", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mountOverlay
+			for (const section of SettingsSection.literals) {
+				const state = {
+					...testBrowser,
+					overlay: { _tag: "Settings", section },
+					windowButtons: "Windows",
+					sync: { connected: false, busy: false, lastSync: null, problem: null },
+				} as const
+				yield* shell.state(state)
+				for (const { title } of settingsIn(section, state))
+					yield* play.expect(Locator.text(title)).toExist()
+			}
 		}),
 	))

@@ -27,6 +27,7 @@ import {
 	type LittleArcId,
 	MAX_SPLIT_TABS,
 	Overlay,
+	pageTopOf,
 	type Peek,
 	type PermissionPrompt,
 	type SidePanel,
@@ -202,6 +203,7 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 			watch,
 			layout,
 			tearingDown,
+			runFork,
 		})
 
 		const peekCard = makePeeks({
@@ -285,7 +287,7 @@ export class SecondaryWindows extends Context.Service<SecondaryWindows>()("bark/
 			contextMenu,
 			showIn,
 			tabLeft: () => sidebar.left(),
-			addressBar: () => prefs().addressBar,
+			pageTop: () => pageTopOf(prefs().addressBar, desktop.drawsCaption),
 			nextToastId: () => toasts.nextId(),
 			promptWaiting: (id) => hooks.littlePrompt(id) !== null,
 			promptsLeft: (id) => hooks.littlePromptsLeft(id),
