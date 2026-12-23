@@ -18,7 +18,7 @@
  * as events made in the process, which a headless window takes too.
  */
 import { execFileSync, spawn } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs"
 import { dlopen, FFIType } from "bun:ffi"
 import { Option, Schema } from "effect"
 import { homedir, tmpdir } from "node:os"
@@ -264,7 +264,8 @@ const run = async (engine: Engine) => {
 	const address = await serveCheck(true)
 	// Stopped while the check site started: no process is made that nothing would stop.
 	if (stopping) return false
-	const profile = mkdtempSync(join(tmpdir(), `bark-rune-${engine}-`))
+	// By its real path (macOS's `/var` is a link): Chromium refuses a profile that is not under its root.
+	const profile = realpathSync.native(mkdtempSync(join(tmpdir(), `bark-rune-${engine}-`)))
 	// What the Electron Bark left, whose sign-in the run brings over (`checkElectronSignIns`).
 	writeElectronFixture(profile)
 	// An extension with a popup, opened from its button (`checkExtensionPopup`).

@@ -25,7 +25,10 @@ const profile = ProfileId.make("work")
 
 // Real adapter and native line with a fixed primary catalog. Only the native process
 // is simulated on the WebKit side. Replies can arrive out of order.
-const fixture = (storage: "Memory" | "Persistent" = "Persistent") => {
+const fixture = (
+	storage: "Memory" | "Persistent" = "Persistent",
+	keeps: { readonly persistent: boolean; readonly persistentUnderRoot?: boolean } = { persistent: true },
+) => {
 	const sent: Array<Record<string, unknown>> = []
 	const line = nativeLine(
 		(message) => {
@@ -51,11 +54,12 @@ const fixture = (storage: "Memory" | "Persistent" = "Persistent") => {
 	const second = line.pages(webKit, root)
 	const layer = nativeLayers({
 		chrome: { ...line.chromeEvents, send: () => {}, quit: line.quit },
-		host: { root, persistent: true, idStep: 1 },
+		host: { root, ...keeps, idStep: 1 },
 		engines: [
 			{
 				...primary,
 				hooks: {
+					...(primary.hooks?.storesUnderRoot && { storesUnderRoot: true }),
 					privateExtensions: true,
 					extensionRuntime: () => ({
 						popupDocument: Option.none(),
@@ -227,3 +231,21 @@ it("falls back through live selection history when a selected tab is removed or 
 		}).pipe(Effect.scoped, Effect.provide(layer)),
 	)
 })
+
+it.each([
+	["a smoke run", { persistent: false, persistentUnderRoot: true }, true, false],
+	["a run that keeps nothing", { persistent: false }, false, false],
+	["a person's Bark", { persistent: true }, true, true],
+] as const)(
+	"keeps on disk, in %s, only the stores it may",
+	async (_, keeps, chromiumOnDisk, webKitOnDisk) => {
+		const { layer, setup, sent } = fixture("Persistent", keeps)
+		await Effect.runPromise(setup.pipe(Effect.scoped, Effect.provide(layer)))
+		const onDisk = (engine: string) =>
+			sent
+				.filter((each) => each.engine === engine && each.op === "create" && each.profile === profile)
+				.map((each) => typeof each.store === "string")
+		expect(onDisk("chromium")).toEqual([chromiumOnDisk])
+		expect(onDisk("webkit")).toEqual([webKitOnDisk])
+	},
+)

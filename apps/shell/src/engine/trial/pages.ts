@@ -1440,23 +1440,9 @@ export const checkExtensionPopup = Effect.fn("Trial.checkExtensionPopup")(functi
 		)
 	const extension = () =>
 		runnableExtensions(browser.state()).find((each) => each.name === POPUP_CHECK_EXTENSION)
-	// The package is installed even when Chrome has kept every unpacked extension off
-	// in the disposable profile. Only an enabled action can exercise popup placement.
-	const shown = yield* Effect.sync(() => extension() !== undefined).pipe(
-		Effect.repeat({ schedule: Schedule.spaced(100), until: Boolean }),
-		Effect.timeout("20 seconds"),
-		Effect.orElseSucceed(() => false),
-	)
+	yield* until("the extension to run", () => extension() !== undefined)
 	const id = extension()?.id
-	if (!shown || id === undefined) {
-		const fixture = browser.state().extensions.find((each) => each.name === POPUP_CHECK_EXTENSION)
-		if (!fixture) return yield* Effect.die("The profile catalog lost the popup fixture")
-		console.log(
-			"Extension popup placement skipped because the fixture has no active runtime",
-			fixture.runtimes,
-		)
-		return
-	}
+	if (id === undefined) return yield* Effect.die("The popup fixture went")
 	if (extension()?.pinned !== true) browser.run(ShellCommand.cases.ToggleExtensionPinned.make({ id }))
 	yield* until("the extension's button", () => extension()?.pinned === true && button() !== 0)
 	// What each popup shown since the last press hung from.
