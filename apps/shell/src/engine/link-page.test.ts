@@ -32,6 +32,7 @@ interface Press {
 	readonly before?: number
 }
 type Listener = (event: FakeEvent) => void
+type Site = "leaves" | "cancels" | "stops" | "cancels and stops"
 type Keys = { shift: boolean; alt: boolean; meta: boolean; ctrl: boolean }
 /** What the script posts, as the shell's `LinkReport` decodes it. */
 type Post = { channel: string; payload: { _tag: string; url: string; keys: Keys } }
@@ -45,9 +46,19 @@ const frame = ({ sub = false, mac = true }: { readonly sub?: boolean; readonly m
 	const posts: Array<Post> = []
 	/** Whether each post said it came from the top frame (`top`), kept apart from what the tests compare. */
 	const tops: Array<boolean | undefined> = []
-	const listeners = new Map<string, Array<Listener>>()
-	const on = (scope: string) => (type: string, listener: Listener) =>
-		listeners.set(`${scope}:${type}`, [...(listeners.get(`${scope}:${type}`) ?? []), listener])
+	const listeners = new Map<string, Array<{ readonly listener: Listener; readonly capture: boolean }>>()
+	const heardBy = (scope: string, type: string) => listeners.get(`${scope}:${type}`) ?? []
+	const on =
+		(scope: string) =>
+		(type: string, listener: Listener, capture = false) =>
+			listeners.set(`${scope}:${type}`, [...heardBy(scope, type), { listener, capture }])
+	const off =
+		(scope: string) =>
+		(type: string, listener: Listener, capture = false) =>
+			listeners.set(
+				`${scope}:${type}`,
+				heardBy(scope, type).filter((each) => each.listener !== listener || each.capture !== capture),
+			)
 	class Node {
 		constructor(readonly parent: Node | null = null) {}
 		path(): Array<Node> {
@@ -97,6 +108,7 @@ const frame = ({ sub = false, mac = true }: { readonly sub?: boolean; readonly m
 			},
 			clearTimeout: (id: number) => timers.delete(id),
 			addEventListener: on("window"),
+			removeEventListener: off("window"),
 			// An iframe's window has the page's above it; the top frame's is its own.
 			get top(): object {
 				return sub ? {} : this
@@ -109,8 +121,11 @@ const frame = ({ sub = false, mac = true }: { readonly sub?: boolean; readonly m
 		},
 	}
 	runInNewContext(`(${installLinks.toString()})(${mac})(post)`, context)
-	const fire = (scope: string, type: string, event: FakeEvent) => {
-		for (const listener of listeners.get(`${scope}:${type}`) ?? []) listener(event)
+	/** Runs the listeners on the way down, then `site`'s handlers, then those on the way up, unless it stopped. */
+	const fire = (scope: string, type: string, event: FakeEvent, site?: () => "stopped" | void) => {
+		for (const { listener, capture } of heardBy(scope, type)) if (capture) listener(event)
+		if (site?.() === "stopped") return
+		for (const { listener, capture } of heardBy(scope, type)) if (!capture) listener(event)
 	}
 	const mouse = (target: Node | null, held: Held = {}) => ({
 		composedPath: () => target?.path() ?? [],
@@ -134,8 +149,8 @@ const frame = ({ sub = false, mac = true }: { readonly sub?: boolean; readonly m
 		move: (target: Node | null, held?: Held) => fire("window", "mousemove", mouse(target, held)),
 		key: (held: Held) => fire("window", "keydown", mouse(null, held)),
 		keyUp: (held: Held) => fire("window", "keyup", mouse(null, held)),
-		/** The test can cancel this event before the next task, as a site's handler would. */
-		undo: (target: Node | null = null, overrides: FakeEvent = {}) => {
+		/** `site` is what the page's own handlers do with the press. */
+		undo: (target: Node | null = null, overrides: FakeEvent = {}, site: Site = "leaves") => {
 			const event = {
 				...mouse(target, { metaKey: mac, ctrlKey: !mac }),
 				key: "z",
@@ -144,8 +159,10 @@ const frame = ({ sub = false, mac = true }: { readonly sub?: boolean; readonly m
 				timeStamp: now,
 				...overrides,
 			}
-			fire("window", "keydown", event)
-			return event
+			fire("window", "keydown", event, () => {
+				event.defaultPrevented = site === "cancels" || site === "cancels and stops"
+				return site === "stops" || site === "cancels and stops" ? "stopped" : undefined
+			})
 		},
 		/** A person's key, as the engine makes it (trusted), or a script's. */
 		typed: (key: string, isTrusted = true, repeat = false) =>
@@ -415,7 +432,7 @@ it.each([
 ])("reports a trusted $keys as unused only outside editors and after site handlers run", ({ mac }) => {
 	const page = frame({ mac })
 	const undos = () => page.payloads().filter((each) => each._tag === "Undo")
-	page.undo().defaultPrevented = true
+	page.undo(null, {}, "cancels")
 	page.tick(0)
 	page.undo(page.editor())
 	page.tick(0)
@@ -439,22 +456,39 @@ it.each([
 	expect(undos()).toHaveLength(4)
 })
 
-it("says nothing of a ⌘Z it hears after its time to answer is up, so it cannot answer the next one", () => {
+it("answers a ⌘Z as the press ends, however late the page's timers run", () => {
 	const page = frame()
 	const undos = () => page.payloads().filter((each) => each._tag === "Undo")
 	page.undo()
+	expect(undos()).toEqual([{ _tag: "Undo", kept: false }])
+	page.undo(null, {}, "cancels")
+	expect(undos().at(-1)).toEqual({ _tag: "Undo", kept: true })
+	page.tick(UNDO_ANSWER_MS * 2)
+	expect(undos()).toHaveLength(2)
+})
+
+it("answers a ⌘Z the site stopped on its way in the next task, and only for that press", () => {
+	const page = frame()
+	const undos = () => page.payloads().filter((each) => each._tag === "Undo")
+	page.undo(null, {}, "cancels and stops")
+	page.typed("a")
+	expect(undos()).toEqual([])
+	page.tick(1_000)
+	expect(undos()).toEqual([{ _tag: "Undo", kept: true }])
+	page.undo(null, {}, "stops")
+	page.tick(0)
+	expect(undos().at(-1)).toEqual({ _tag: "Undo", kept: false })
+	expect(undos()).toHaveLength(2)
+})
+
+it("says nothing of a stopped ⌘Z once its time to answer is up, so it cannot answer the next one", () => {
+	const page = frame()
+	const undos = () => page.payloads().filter((each) => each._tag === "Undo")
+	page.undo(null, {}, "stops")
 	page.tick(UNDO_ANSWER_MS)
 	expect(undos()).toEqual([])
 	page.undo(page.editor())
-	page.tick(UNDO_ANSWER_MS - 1)
 	expect(undos()).toEqual([{ _tag: "Undo", kept: true }])
-})
-
-it("still answers a ⌘Z it could only get to a second later, as a hidden page's timers run", () => {
-	const page = frame()
-	page.undo()
-	page.tick(1_000)
-	expect(page.payloads().filter((each) => each._tag === "Undo")).toEqual([{ _tag: "Undo", kept: false }])
 })
 
 it("answers a ⌘Z the host was slow to hand on, whenever it was pressed", () => {

@@ -132,7 +132,7 @@ export const installLinks = (mac: boolean) => (post: Post) => {
 		"keydown",
 		(event) => {
 			// Capture the editing target during dispatch, while composedPath() is available.
-			// Read defaultPrevented in the next task so the site's handlers have all run.
+			// Read defaultPrevented only once the site's handlers have run.
 			if (
 				event.isTrusted &&
 				event.metaKey === mac &&
@@ -153,10 +153,23 @@ export const installLinks = (mac: boolean) => (post: Post) => {
 						)
 				// Timed from here, not from the press: the key may have waited on the host, which the shell allows for.
 				const heard = performance.now()
-				window.setTimeout(() => {
-					// Too late: the shell may have given up on this press, and the answer would settle the next one.
-					if (performance.now() - heard >= UNDO_ANSWER) return
+				let answered = false
+				const answer = () => {
+					if (answered) return
+					answered = true
 					post("link", { _tag: "Undo", kept: editing || event.defaultPrevented })
+				}
+				// Added as the press goes out, so it comes after the site's own handlers, and in the same task: a
+				// timer in a busy page can come seconds later, too late to answer.
+				const last = (each: Event) => {
+					if (each === event) answer()
+				}
+				window.addEventListener("keydown", last)
+				// A site that stopped the press on its way leaves the answer to the next task.
+				window.setTimeout(() => {
+					window.removeEventListener("keydown", last)
+					// Too late: the shell may have given up on this press, and the answer would settle the next one.
+					if (performance.now() - heard < UNDO_ANSWER) answer()
 				}, 0)
 			}
 			// A key held down from the palette (Enter) repeats into the page it opened: not the person's.
